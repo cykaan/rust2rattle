@@ -42,7 +42,8 @@ pub(crate) fn run(
     thin: bool,
 ) -> Result<(), String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let rattle = fs::canonicalize(rattle).map_err(|e| format!("{}: {e}", rattle.display()))?;
+    // Kısayol çözülmez: `MODULE.bazel`'deki yol kullanıcının verdiği gibi kalsın (ör. ../rattle-tr).
+    let rattle = std::path::absolute(rattle).map_err(|e| format!("{}: {e}", rattle.display()))?;
     let module_dir = rattle.join("rattle");
     if !module_dir.join("MODULE.bazel").exists() {
         return Err(format!(
