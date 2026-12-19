@@ -195,9 +195,11 @@ engeli olanlar, Rattle'a çevrilmiş ama henüz Rattle'da derlenmemiş bir küt�
 Yazılanlar: `MODULE.bazel` (Rattle yerel modül olarak; Rattle'ın Rust derleyici ayarlarının aynısı;
 kabukların crates.io kütüphaneleri `crate_universe` ile), `.bazelrc`, `.bazelversion`, `.bazelignore`
 ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğu olmayan crate'lere
-`_kanitli` (kanıtlı) kütüphane ve testi, Rust tarafı için `rust_library` (`<crate>_rust`). İlk satırı
+`.kanitli` (kanıtlı) kütüphane ve testi, Rust tarafı için `rust_library` (`<crate>_rust`). İlk satırı
 `# rust2rattle port üretti` olmayan (elle yazılmış) dosyalara dokunulmaz. İkinci çalıştırma hiçbir
 şeyi değiştirmez.
+
+Çevrilmiş kütüphaneler (rattle-tr `kutuphaneler/`: memchr, num-traits, unicode-ident, glam) varsa `port` bunları kendisi bağlar: `MODULE.bazel`'e `rattle_kutuphaneler` modülü, `BUILD.bazel`'e `@rattle_kutuphaneler//<paket>:<crate>` girer. Kütüphanenin kanıtlı hedefi yoksa (memchr ve glam ham işaretçi kullandığı için elle kanıt ister) crate'in `.kanitli` hedefi de yazılmaz. Rattle'a giren bir crate'in klasörü `.bazelignore`'daysa oradan çıkarılır.
 
 ## Rattle'ın kütüphanesine göre kabuklama (`kabukla --rattle`)
 

@@ -108,7 +108,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             syn::Type::Path(p) => p.path.is_ident("str"),
             _ => false,
         };
-        if let (true, Some((_, t, _))) = (on_slice, &i.trait_) {
+        // `rust2rattle port` bunları Rattle derlemesinde kapatır: `#[cfg(not(feature = "rattle"))]`.
+        let off_in_rattle = i.attrs.iter().any(|a| {
+            let t = quote_tokens(a).replace(' ', "");
+            t.contains("not(feature=\"rattle\")")
+        });
+        if let (true, false, Some((_, t, _))) = (on_slice, off_in_rattle, &i.trait_) {
             let name = t
                 .segments
                 .last()
@@ -123,7 +128,64 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 );
             }
         }
+        // Rattle: "a constant can't depend on a generic parameter, except to forward a bound's constant"
+        // (memchr `const LOOP_SIZE: usize = 4 * V::BYTES`, num-traits `const ZERO: Self = Wrapping(T::ZERO)`).
+        let params: Vec<String> = i
+            .generics
+            .type_params()
+            .map(|p| p.ident.to_string())
+            .collect();
+        if !params.is_empty() && !off_in_rattle {
+            for item in &i.items {
+                let syn::ImplItem::Const(c) = item else {
+                    continue;
+                };
+                let forward = matches!(&c.expr, syn::Expr::Path(p) if p.path.segments.len() == 2);
+                let text = quote::ToTokens::to_token_stream(&c.expr).to_string();
+                let uses = params.iter().any(|p| text.contains(&format!("{p} ::")));
+                if uses && !forward {
+                    self.block(
+                        c.ident.span(),
+                        format!("`const {}` üreteç parametresine dayanıyor: Rattle'da yok (yalnız `T::X`'i aynen aktarmak olur)", c.ident),
+                    );
+                }
+            }
+        }
         visit::visit_item_impl(self, i);
+    }
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        // `#[cfg(any())]` hiç derlenmez (rattle-tr kopyaları SIMD kodunu böyle kapatır).
+        let attrs: &[syn::Attribute] = match item {
+            syn::Item::Impl(x) => &x.attrs,
+            syn::Item::Struct(x) => &x.attrs,
+            syn::Item::Enum(x) => &x.attrs,
+            syn::Item::Fn(x) => &x.attrs,
+            syn::Item::Mod(x) => &x.attrs,
+            syn::Item::Const(x) => &x.attrs,
+            syn::Item::Static(x) => &x.attrs,
+            syn::Item::Trait(x) => &x.attrs,
+            syn::Item::Union(x) => &x.attrs,
+            syn::Item::Use(x) => &x.attrs,
+            syn::Item::Macro(x) => &x.attrs,
+            _ => &[],
+        };
+        let never = attrs
+            .iter()
+            .any(|a| a.path().is_ident("cfg") && quote_tokens(a).replace(' ', "") == "any()");
+        if !never {
+            visit::visit_item(self, item);
+        }
+    }
+    fn visit_item_enum(&mut self, e: &'ast syn::ItemEnum) {
+        for a in e.attrs.iter().filter(|a| a.path().is_ident("repr")) {
+            let t = a.meta.to_token_stream().to_string();
+            for bad in ["C", "u128", "i128"] {
+                if t.split(|c: char| !c.is_alphanumeric()).any(|w| w == bad) {
+                    self.block(e.ident.span(), format!("`#[repr({bad})]` bir enum'da"));
+                }
+            }
+        }
+        visit::visit_item_enum(self, e);
     }
     fn visit_item_union(&mut self, u: &'ast syn::ItemUnion) {
         self.block(u.ident.span(), format!("`union {}`", u.ident));
@@ -153,7 +215,9 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             .unwrap_or_else(proc_macro2::Span::call_site);
         if p.is_ident("repr") {
             let t = a.meta.to_token_stream().to_string();
-            for bad in ["C", "packed", "u128", "i128"] {
+            // `repr(C)` ve 128 bitlik `repr` yalnız enum'da yok (REFERENCE: "... `repr(C)` or 128-bit `repr`
+            // on an enum"); onlara `visit_item_enum` bakar. Yapıda `repr(C)` olur (glam Rattle'da derlendi).
+            for bad in ["packed"] {
                 if t.split(|c: char| !c.is_alphanumeric()).any(|w| w == bad) {
                     self.block(span, format!("`#[repr({bad})]`"));
                 }
