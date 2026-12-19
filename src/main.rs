@@ -1,0 +1,568 @@
+//! İkiz Ayıklayıcı: bir Rust projesindeki fonksiyonları tarar ve hangilerinin Rattle'a
+//! olduğu gibi taşınabileceğini (saf), hangilerinin dışa bağlı olduğunu raporlar.
+//!
+//! Kullanım: `ikiz <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use syn::visit::{self, Visit};
+
+/// İşletim sistemine dokunan std modülleri: Rattle'ın std'sinde var ama kanıtı zor; engel değil, not.
+const OS_MODULES: &[&str] = &["fs", "net", "process", "env", "io", "time", "thread", "os", "sync"];
+/// Rattle'ın core/alloc/std kütüphanesinde de bulunan makrolar (rattle/library'den alındı).
+const OK_MACROS: &[&str] = &[
+    "vec", "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "matches",
+    "panic", "unreachable", "todo", "unimplemented", "format", "format_args", "print", "println", "eprint",
+    "eprintln", "write", "writeln", "dbg", "concat", "stringify", "include_str", "line", "file", "column",
+    "module_path", "env", "option_env", "cfg", "compile_error", "thread_local",
+];
+
+#[derive(Debug)]
+struct Func {
+    krate: String,
+    name: String,
+    file: String,
+    line: usize,
+    lines: usize,
+    floats: bool,
+    os: bool,
+    reasons: BTreeSet<String>,
+    calls: BTreeSet<String>,
+}
+
+struct Crate {
+    name: String,
+    dir: PathBuf,
+    external: HashSet<String>,
+}
+
+fn main() {
+    let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
+    let (funcs, skipped) = analyze(Path::new(&root));
+    print!("{}", report(&root, &funcs, &skipped));
+}
+
+/// Bütün crate'leri bulur, fonksiyonları toplar ve dolaylı bağımlılıkları işler.
+fn analyze(root: &Path) -> (Vec<Func>, Vec<String>) {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut funcs = Vec::new();
+    let mut skipped = Vec::new();
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut parsed = Vec::new();
+        for f in files {
+            let text = fs::read_to_string(&f).unwrap_or_default();
+            match syn::parse_file(&text) {
+                Ok(ast) => {
+                    let rel = f.strip_prefix(root).unwrap_or(&f).display().to_string();
+                    let (imports, globs) = imports(&ast);
+                    let globs: Vec<String> = globs.into_iter().filter(|g| c.external.contains(g)).collect();
+                    parsed.push((rel, ast, imports, globs));
+                }
+                Err(e) => skipped.push(format!("{} ({e})", f.display())),
+            }
+        }
+        // 1. geçiş: crate'in kendi tipleri ve dış tipte alanları.
+        let mut ctx = CrateCtx { c, local_types: HashSet::new(), ext_fields: HashMap::new() };
+        for (_, ast, _, _) in &parsed {
+            let mut t = TypeNames(&mut ctx.local_types);
+            t.visit_file(ast);
+        }
+        for (_, ast, imports, globs) in &parsed {
+            let mut fv = FieldVisitor { ctx: &ctx, imports, globs, found: Vec::new() };
+            fv.visit_file(ast);
+            for (ty, field, why) in fv.found {
+                ctx.ext_fields.entry(ty).or_default().insert(field, why);
+            }
+        }
+        // 2. geçiş: fonksiyonlar.
+        for (rel, ast, imports, globs) in &parsed {
+            let mut v = ItemVisitor { ctx: &ctx, file: rel.clone(), imports, globs, impl_ty: None, out: &mut funcs };
+            v.visit_file(ast);
+        }
+    }
+    propagate(&mut funcs);
+    (funcs, skipped)
+}
+
+/// Kökten başlayarak `[package]` içeren her Cargo.toml'u bir crate sayar.
+fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
+    let manifest = dir.join("Cargo.toml");
+    if let Ok(text) = fs::read_to_string(&manifest) {
+        if let Ok(doc) = text.parse::<toml::Table>() {
+            if let Some(pkg) = doc.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
+                let mut external = HashSet::new();
+                collect_deps(&doc, &mut external);
+                out.push(Crate { name: pkg.replace('-', "_"), dir: dir.to_path_buf(), external });
+            }
+        }
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if p.is_dir() && !name.starts_with('.') && name != "target" {
+            find_crates(&p, out);
+        }
+    }
+}
+
+/// `path = ...` ile gelen bağımlılıklar projenin kendi kodudur; geri kalanı dış kütüphanedir.
+fn collect_deps(doc: &toml::Table, out: &mut HashSet<String>) {
+    for (key, val) in doc {
+        let Some(table) = val.as_table() else { continue };
+        if key.ends_with("dependencies") && key != "dev-dependencies" {
+            for (dep, spec) in table {
+                let local = spec.as_table().is_some_and(|t| t.contains_key("path"));
+                if !local {
+                    // `package = "..."` ile yeniden adlandırılmışsa kodda anahtar adı kullanılır.
+                    out.insert(dep.replace('-', "_"));
+                }
+            }
+        } else if key == "target" {
+            for cfg in table.values().filter_map(|v| v.as_table()) {
+                collect_deps(cfg, out);
+            }
+        }
+    }
+}
+
+fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    entries.sort();
+    for p in entries {
+        if p.is_dir() && !crate_dirs.contains(&p) {
+            rust_files(&p, crate_dirs, out);
+        } else if p.extension().is_some_and(|e| e == "rs") {
+            out.push(p);
+        }
+    }
+}
+
+/// `use` satırlarından: kısa ad → hangi kökten geldiği (örn. `Vec3` → `glam`).
+/// Ayrıca `use kök::...::*` satırlarının köklerini döndürür.
+fn imports(ast: &syn::File) -> (HashMap<String, Vec<String>>, Vec<String>) {
+    fn walk(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut HashMap<String, Vec<String>>, globs: &mut Vec<String>) {
+        match tree {
+            syn::UseTree::Path(p) => {
+                prefix.push(p.ident.to_string());
+                walk(&p.tree, prefix, out, globs);
+                prefix.pop();
+            }
+            syn::UseTree::Name(n) => {
+                let mut full = prefix.clone();
+                full.push(n.ident.to_string());
+                out.insert(n.ident.to_string(), full);
+            }
+            syn::UseTree::Rename(r) => {
+                let mut full = prefix.clone();
+                full.push(r.ident.to_string());
+                out.insert(r.rename.to_string(), full);
+            }
+            syn::UseTree::Glob(_) => globs.extend(prefix.first().cloned()),
+            syn::UseTree::Group(g) => g.items.iter().for_each(|t| walk(t, prefix, out, globs)),
+        }
+    }
+    let (mut out, mut globs) = (HashMap::new(), Vec::new());
+    for item in &ast.items {
+        if let syn::Item::Use(u) = item {
+            walk(&u.tree, &mut Vec::new(), &mut out, &mut globs);
+        }
+    }
+    (out, globs)
+}
+
+struct CrateCtx<'a> {
+    c: &'a Crate,
+    /// Crate'in kendi tanımladığı tip adları (glob ile gelen dış adlardan ayırmak için).
+    local_types: HashSet<String>,
+    /// Tip → (alan → neden): dış kütüphane tipinde alanlar, örn. `World.world` → rapier3d.
+    ext_fields: HashMap<String, HashMap<String, String>>,
+}
+
+/// Prelude'da olan, glob'dan gelmiş sayılmaması gereken adlar.
+const PRELUDE: &[&str] = &[
+    "Self", "Vec", "String", "Option", "Some", "None", "Result", "Ok", "Err", "Box", "Default", "Clone", "Copy",
+    "Debug", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Iterator", "IntoIterator", "From", "Into", "Fn",
+    "FnMut", "FnOnce", "Sized", "Send", "Sync", "Drop", "ToString", "AsRef", "AsMut", "ToOwned", "Extend",
+];
+
+struct TypeNames<'a>(&'a mut HashSet<String>);
+impl<'ast> Visit<'ast> for TypeNames<'_> {
+    fn visit_item_struct(&mut self, i: &'ast syn::ItemStruct) {
+        self.0.insert(i.ident.to_string());
+    }
+    fn visit_item_enum(&mut self, i: &'ast syn::ItemEnum) {
+        self.0.insert(i.ident.to_string());
+        for v in &i.variants {
+            self.0.insert(v.ident.to_string());
+        }
+    }
+    fn visit_item_trait(&mut self, i: &'ast syn::ItemTrait) {
+        self.0.insert(i.ident.to_string());
+    }
+    fn visit_item_type(&mut self, i: &'ast syn::ItemType) {
+        self.0.insert(i.ident.to_string());
+    }
+    fn visit_item_const(&mut self, i: &'ast syn::ItemConst) {
+        self.0.insert(i.ident.to_string());
+    }
+    fn visit_item_static(&mut self, i: &'ast syn::ItemStatic) {
+        self.0.insert(i.ident.to_string());
+    }
+    fn visit_generics(&mut self, g: &'ast syn::Generics) {
+        for t in g.type_params() {
+            self.0.insert(t.ident.to_string());
+        }
+    }
+}
+
+struct FieldVisitor<'a> {
+    ctx: &'a CrateCtx<'a>,
+    imports: &'a HashMap<String, Vec<String>>,
+    globs: &'a [String],
+    found: Vec<(String, String, String)>,
+}
+impl<'ast> Visit<'ast> for FieldVisitor<'_> {
+    fn visit_item_struct(&mut self, i: &'ast syn::ItemStruct) {
+        for (n, f) in i.fields.iter().enumerate() {
+            let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, None);
+            b.visit_type(&f.ty);
+            if let Some(why) = b.reasons.into_iter().next() {
+                let name = f.ident.as_ref().map(|x| x.to_string()).unwrap_or(n.to_string());
+                self.found.push((i.ident.to_string(), name, why));
+            }
+        }
+    }
+}
+
+struct ItemVisitor<'a> {
+    ctx: &'a CrateCtx<'a>,
+    file: String,
+    imports: &'a HashMap<String, Vec<String>>,
+    globs: &'a [String],
+    impl_ty: Option<String>,
+    out: &'a mut Vec<Func>,
+}
+
+impl ItemVisitor<'_> {
+    fn add(&mut self, ident: &syn::Ident, sig: &syn::Signature, body: &syn::Block, attrs: &[syn::Attribute]) {
+        // Testler taşınmaz; onlar sözleşmelerin kaynağı olacak.
+        if attrs.iter().any(|a| a.path().is_ident("test")) {
+            return;
+        }
+        let name = match &self.impl_ty {
+            Some(t) => format!("{t}::{ident}"),
+            None => ident.to_string(),
+        };
+        let start = ident.span().start().line;
+        let end = body.brace_token.span.close().end().line;
+        let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
+        if sig.unsafety.is_some() {
+            b.reasons.insert("unsafe fonksiyon".into());
+        }
+        if sig.asyncness.is_some() {
+            b.reasons.insert("async".into());
+        }
+        b.visit_signature(sig);
+        b.visit_block(body);
+        self.out.push(Func {
+            krate: self.ctx.c.name.clone(),
+            name,
+            file: self.file.clone(),
+            line: start,
+            lines: end.saturating_sub(start) + 1,
+            floats: b.floats,
+            os: b.os,
+            reasons: b.reasons,
+            calls: b.calls,
+        });
+    }
+}
+
+impl<'ast> Visit<'ast> for ItemVisitor<'_> {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        self.add(&f.sig.ident, &f.sig, &f.block, &f.attrs);
+    }
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        let prev = self.impl_ty.take();
+        if let syn::Type::Path(p) = &*i.self_ty {
+            self.impl_ty = p.path.segments.last().map(|s| s.ident.to_string());
+        }
+        // `impl dış::Trait for Tip` kendi başına dışa bağlılık sayılmaz; metodun gövdesine bakılır.
+        for item in &i.items {
+            if let syn::ImplItem::Fn(f) = item {
+                self.add(&f.sig.ident, &f.sig, &f.block, &f.attrs);
+            }
+        }
+        self.impl_ty = prev;
+    }
+    fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+        let prev = self.impl_ty.replace(t.ident.to_string());
+        for item in &t.items {
+            if let syn::TraitItem::Fn(f) = item {
+                if let Some(body) = &f.default {
+                    self.add(&f.sig.ident, &f.sig, body, &f.attrs);
+                }
+            }
+        }
+        self.impl_ty = prev;
+    }
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        // `#[cfg(test)] mod tests` taşınmaz.
+        if m.attrs.iter().any(|a| a.path().is_ident("cfg") && quote_tokens(a).contains("test")) {
+            return;
+        }
+        visit::visit_item_mod(self, m);
+    }
+}
+
+fn quote_tokens(a: &syn::Attribute) -> String {
+    match &a.meta {
+        syn::Meta::List(l) => l.tokens.to_string(),
+        _ => String::new(),
+    }
+}
+
+struct BodyVisitor<'a> {
+    ctx: &'a CrateCtx<'a>,
+    c: &'a Crate,
+    imports: &'a HashMap<String, Vec<String>>,
+    globs: &'a [String],
+    impl_ty: Option<String>,
+    reasons: BTreeSet<String>,
+    calls: BTreeSet<String>,
+    floats: bool,
+    os: bool,
+}
+
+impl<'a> BodyVisitor<'a> {
+    fn new(ctx: &'a CrateCtx<'a>, imports: &'a HashMap<String, Vec<String>>, globs: &'a [String], impl_ty: Option<String>) -> Self {
+        BodyVisitor { ctx, c: ctx.c, imports, globs, impl_ty, reasons: BTreeSet::new(), calls: BTreeSet::new(), floats: false, os: false }
+    }
+
+    /// Bir yolun tam kökünü bulur (`Vec3::new` → `glam::Vec3::new`) ve sınıflar.
+    fn check(&mut self, segs: Vec<String>) {
+        let Some(first) = segs.first() else { return };
+        let full = match self.imports.get(first) {
+            Some(imp) => imp.iter().cloned().chain(segs.iter().skip(1).cloned()).collect(),
+            None => segs.clone(),
+        };
+        let root = full[0].as_str();
+        if matches!(root, "std" | "core" | "alloc") {
+            if full.get(1).is_some_and(|m| OS_MODULES.contains(&m.as_str())) {
+                self.os = true;
+            }
+        } else if self.c.external.contains(root) {
+            self.reasons.insert(format!("dış kütüphane: {root}"));
+        } else if let Some(g) = self.globs.first() {
+            // shortcut: büyük harfle başlayan, crate'te tanımlı olmayan ad dış glob'dan gelmiş sayılır; küçük harfli glob fonksiyonları kaçabilir.
+            let is_type = root.starts_with(|ch: char| ch.is_ascii_uppercase());
+            if segs.len() == full.len() && is_type && !self.ctx.local_types.contains(root) && !PRELUDE.contains(&root) {
+                self.reasons.insert(format!("dış kütüphane: {g} (glob)"));
+            }
+        }
+        if matches!(segs.last().map(String::as_str), Some("f32" | "f64")) {
+            self.floats = true;
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for BodyVisitor<'_> {
+    fn visit_path(&mut self, p: &'ast syn::Path) {
+        let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+        // Çağrı anahtarı: `Tip::ad` ya da serbest fonksiyon için yalnız `ad`.
+        // Tek kelimelik adlar değişken de olabilir; onlar yalnız `visit_expr_call`'da sayılır.
+        if let [.., ty, name] = segs.as_slice() {
+            let ty = if ty == "Self" { self.impl_ty.clone().unwrap_or_default() } else { ty.clone() };
+            self.calls.insert(format!("{ty}::{name}"));
+            self.calls.insert(format!("{ty}/{name}")); // `rr_nav::f` gibi crate adıyla çağrı
+        }
+        self.check(segs);
+        visit::visit_path(self, p);
+    }
+    fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+        if let syn::Expr::Path(p) = &*c.func {
+            if let [one] = p.path.segments.iter().collect::<Vec<_>>().as_slice() {
+                self.calls.insert(format!("{}/{}", self.c.name, one.ident));
+            }
+        }
+        visit::visit_expr_call(self, c);
+    }
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        self.calls.insert(format!(".{}/{}", self.c.name, m.method));
+        visit::visit_expr_method_call(self, m);
+    }
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        let name = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if !OK_MACROS.contains(&name.as_str()) {
+            self.reasons.insert(format!("makro: {name}!"));
+        }
+        visit::visit_macro(self, m);
+    }
+    fn visit_expr_field(&mut self, e: &'ast syn::ExprField) {
+        if let (syn::Expr::Path(base), Some(ty)) = (&*e.base, &self.impl_ty) {
+            if base.path.is_ident("self") {
+                let field = match &e.member {
+                    syn::Member::Named(i) => i.to_string(),
+                    syn::Member::Unnamed(i) => i.index.to_string(),
+                };
+                if let Some(why) = self.ctx.ext_fields.get(ty).and_then(|m| m.get(&field)) {
+                    self.reasons.insert(format!("{why} (self.{field})"));
+                }
+            }
+        }
+        visit::visit_expr_field(self, e);
+    }
+    fn visit_expr_unsafe(&mut self, u: &'ast syn::ExprUnsafe) {
+        self.reasons.insert("unsafe blok".into());
+        visit::visit_expr_unsafe(self, u);
+    }
+    fn visit_expr_await(&mut self, a: &'ast syn::ExprAwait) {
+        self.reasons.insert("async".into());
+        visit::visit_expr_await(self, a);
+    }
+    fn visit_lit_float(&mut self, _: &'ast syn::LitFloat) {
+        self.floats = true;
+    }
+}
+
+/// Std'de de bulunan yaygın metot adları: `x.len()` gibi bir çağrı projedeki aynı adlı metoda bağlanmaz.
+const STD_METHODS: &[&str] = &[
+    "new", "len", "is_empty", "get", "get_mut", "push", "pop", "insert", "remove", "iter", "iter_mut", "into_iter",
+    "map", "clone", "from", "into", "default", "unwrap", "min", "max", "abs", "sqrt", "contains", "as_str",
+    "to_string", "eq", "cmp", "partial_cmp", "hash", "fmt", "next", "extend", "clear", "sum", "collect", "update",
+];
+
+/// Dışa bağlı bir fonksiyonu çağıran fonksiyon da dışa bağlıdır.
+// shortcut: metot çağrıları (`x.ad()`) tipe göre değil, aynı crate içinde ada göre eşleniyor; başka crate'in tipinin metodu kaçabilir, tip çözümü gerekirse rust-analyzer'a geçilir.
+fn propagate(funcs: &mut [Func]) {
+    loop {
+        let mut blocked: HashSet<String> = HashSet::new();
+        for f in funcs.iter().filter(|f| !f.reasons.is_empty()) {
+            match f.name.rsplit_once("::") {
+                Some((_, m)) => {
+                    blocked.insert(f.name.clone());
+                    if !STD_METHODS.contains(&m) {
+                        blocked.insert(format!(".{}/{m}", f.krate));
+                    }
+                }
+                None => {
+                    blocked.insert(format!("{}/{}", f.krate, f.name));
+                }
+            }
+        }
+        let mut changed = false;
+        for f in funcs.iter_mut() {
+            let me = f.name.rsplit("::").next().unwrap_or(&f.name).to_string();
+            let hit: Vec<String> = f
+                .calls
+                .iter()
+                .filter(|c| blocked.contains(*c) && c.trim_start_matches('.').rsplit(['/', ':']).next() != Some(me.as_str()))
+                .cloned()
+                .collect();
+            for c in hit {
+                changed |= f.reasons.insert(format!("dolaylı: {}()", c.trim_start_matches('.').rsplit('/').next().unwrap_or(c.as_str())));
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+fn report(root: &str, funcs: &[Func], skipped: &[String]) -> String {
+    let mut by_crate: BTreeMap<&str, Vec<&Func>> = BTreeMap::new();
+    for f in funcs {
+        by_crate.entry(&f.krate).or_default().push(f);
+    }
+    let mut s = format!("# İkiz raporu: `{root}`\n\n");
+    s += "Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `unsafe`/`async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. ";
+    s += "\"kayan nokta\" ve \"işletim sistemi\" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.\n\n";
+    s += "| Crate | Fonksiyon | Taşınabilir | Dışa bağlı |\n|---|---:|---:|---:|\n";
+    for (c, fs) in &by_crate {
+        let ok = fs.iter().filter(|f| f.reasons.is_empty()).count();
+        s += &format!("| {c} | {} | {ok} | {} |\n", fs.len(), fs.len() - ok);
+    }
+    let total_ok = funcs.iter().filter(|f| f.reasons.is_empty()).count();
+    s += &format!("| **Toplam** | **{}** | **{total_ok}** | **{}** |\n\n", funcs.len(), funcs.len() - total_ok);
+
+    let mut causes: BTreeMap<String, usize> = BTreeMap::new();
+    for f in funcs {
+        let keys: BTreeSet<String> = f
+            .reasons
+            .iter()
+            .map(|r| match r.split_once(" (self.") {
+                _ if r.starts_with("dolaylı") => "dolaylı (bağlı bir fonksiyonu çağırıyor)".to_string(),
+                Some((base, _)) => format!("{base} (dış tipte alan üzerinden)"),
+                None => r.clone(),
+            })
+            .collect();
+        for k in keys {
+            *causes.entry(k).or_default() += 1;
+        }
+    }
+    let mut causes: Vec<_> = causes.into_iter().collect();
+    causes.sort_by(|a, b| b.1.cmp(&a.1));
+    s += "## En sık engeller\n\n";
+    for (r, n) in causes.iter().take(12) {
+        s += &format!("- {r}: {n} fonksiyon\n");
+    }
+
+    for (c, fs) in &by_crate {
+        s += &format!("\n## {c}\n\n### Taşınabilir\n\n");
+        let mut ok: Vec<_> = fs.iter().filter(|f| f.reasons.is_empty()).collect();
+        ok.sort_by_key(|f| (f.lines, f.name.clone()));
+        if ok.is_empty() {
+            s += "_yok_\n";
+        }
+        for f in ok {
+            let fl = format!("{}{}", if f.floats { " · kayan nokta" } else { "" }, if f.os { " · işletim sistemi" } else { "" });
+            s += &format!("- `{}` — {}:{} ({} satır{fl})\n", f.name, f.file, f.line, f.lines);
+        }
+        s += "\n### Dışa bağlı\n\n";
+        for f in fs.iter().filter(|f| !f.reasons.is_empty()) {
+            let rs: Vec<_> = f.reasons.iter().take(3).cloned().collect();
+            let more = if f.reasons.len() > 3 { format!(" +{}", f.reasons.len() - 3) } else { String::new() };
+            s += &format!("- `{}` — {}{more}\n", f.name, rs.join(", "));
+        }
+    }
+    if !skipped.is_empty() {
+        s += "\n## Okunamayan dosyalar\n\n";
+        for k in skipped {
+            s += &format!("- {k}\n");
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ornek_proje() {
+        let (funcs, skipped) = analyze(Path::new("tests/ornek"));
+        assert!(skipped.is_empty());
+        let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n} yok"));
+        assert!(get("topla").reasons.is_empty());
+        assert!(get("Nokta::uzaklik").reasons.is_empty());
+        assert!(get("Nokta::uzaklik").floats);
+        assert!(get("vektor").reasons.contains("dış kütüphane: glam"));
+        assert!(get("dosya_oku").reasons.is_empty() && get("dosya_oku").os, "std::fs Rattle'da var");
+        assert!(get("yaz").reasons.is_empty(), "println! Rattle'da var");
+        assert!(get("makrolu").reasons.contains("makro: serde_json!"));
+        assert!(get("makrolu_sarici").reasons.iter().any(|r| r.starts_with("dolaylı")));
+        assert!(get("sarici").reasons.iter().any(|r| r.starts_with("dolaylı")));
+        assert!(get("yerel_crate").reasons.is_empty(), "path bağımlılığı dış sayılmamalı");
+        assert!(funcs.iter().all(|f| f.name != "test_gizli"));
+        assert!(get("Dunya::ilerlet").reasons.iter().any(|r| r.contains("self.motor")), "dış tipte alan");
+        assert!(get("Dunya::say").reasons.is_empty(), "dış olmayan alan");
+        assert!(get("Dunya::yeni").reasons.contains("dış kütüphane: glam (glob)"));
+    }
+}

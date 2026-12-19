@@ -1,0 +1,37 @@
+# İkiz: Ayıklayıcı
+
+Bir Rust projesini tarar ve her fonksiyon için şunu söyler: Rattle'a neredeyse olduğu gibi kopyalanabilir mi (taşınabilir), yoksa dışa mı bağlı?
+
+```sh
+cargo run --release -- /rust/projesinin/yolu > rapor.md
+```
+
+## Neye bakar
+
+Bir fonksiyon şu durumlarda **dışa bağlı** sayılır:
+
+- **Dış kütüphane:** `Cargo.toml`'da `path = ...` ile gelmeyen bir kütüphaneyi kullanıyorsa. Bu, üç yoldan olabilir: doğrudan çağırarak, `use x::*` ile toplu içe aktararak ya da dış tipte bir alana (`self.alan`) dokunarak.
+- **Makro:** Rattle'ın standart kütüphanesinde olmayan bir makro kullanıyorsa (`format!`, `println!`, `vec!` gibi olanlar Rattle'da da var).
+- **`unsafe` ya da `async`.**
+- **Dolaylı:** Dışa bağlı başka bir fonksiyonu çağırıyorsa.
+
+Şu iki durum ise engel değildir, rapora sadece not olarak düşülür:
+
+- **Kayan nokta (`f32`/`f64`):** Rattle'da var, ama kanıtı daha zor.
+- **İşletim sistemi (`std::fs`, `std::net`, `std::thread`…):** Rattle'ın std'sinde var, ama kanıtı daha zor.
+
+Testler (`#[test]`, `#[cfg(test)]`) taşınmaz, raporda da yer almaz. İleride sözleşmeler bunlardan çıkarılacak.
+
+## Bilinen sınırlar
+
+- Metot çağrıları (`x.ad()`) tipe göre değil, aynı crate içinde ada göre eşlenir. Bu yüzden rapor bazen temkinli davranıp bir fonksiyonu gereğinden fazla "dolaylı" sayabilir.
+- `use x::*` ile gelen adlardan yalnız büyük harfle başlayanlar (tipler) dış sayılır.
+- Makroların içindeki kod okunmaz.
+
+## Test
+
+```sh
+cargo test
+```
+
+`tests/ornek` küçük bir örnek projedir; her kuralın bir örneği oradadır.
