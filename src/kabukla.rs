@@ -122,7 +122,7 @@ pub(crate) fn after_attrs(ts: TokenStream) -> Option<TokenTree> {
 }
 
 /// Öğenin başındaki `#[...]` gruplarının içleri.
-fn leading_attrs(ts: TokenStream) -> Vec<proc_macro2::Group> {
+pub(crate) fn leading_attrs(ts: TokenStream) -> Vec<proc_macro2::Group> {
     let mut out = Vec::new();
     let mut it = ts.into_iter();
     while let Some(TokenTree::Punct(p)) = it.next() {

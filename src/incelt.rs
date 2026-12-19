@@ -3,7 +3,7 @@
 //! "Extract into function" düzeltmesiyle yeni fonksiyona çıkarır (tipleri o yazar); yeni fonksiyon
 //! gerçekten safsa asıl dosyaya taşır, değilse geri alır.
 
-use super::kabukla::{after_attrs, fn_reasons, idents, Text};
+use super::kabukla::{after_attrs, fn_reasons, idents, leading_attrs, Text};
 use super::*;
 use proc_macro2::TokenTree;
 use quote::ToTokens;
@@ -11,8 +11,9 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-/// Kısa parçaya fonksiyon açmaya değmez.
+/// Kısa parçaya fonksiyon açmaya değmez: en az bu kadar satır, ifade ise bu kadar karakter.
 const MIN_LINES: usize = 3;
+const MIN_EXPR_CHARS: usize = 60;
 const FOOTER: &str = "\n// Dış kütüphanelere dokunan kısım";
 
 /// rust-analyzer ile LSP konuşması.
@@ -221,6 +222,12 @@ struct Finder<'a> {
     out: Vec<Cand>,
 }
 
+/// `+=` gibi: sol taraf yer gösterir.
+fn assigns(op: &syn::BinOp) -> bool {
+    use syn::BinOp as B;
+    matches!(op, B::AddAssign(_) | B::SubAssign(_) | B::MulAssign(_) | B::DivAssign(_) | B::RemAssign(_) | B::BitXorAssign(_) | B::BitAndAssign(_) | B::BitOrAssign(_) | B::ShlAssign(_) | B::ShrAssign(_))
+}
+
 /// `#[cfg(...)]` gibi özniteliği olan satır.
 fn has_attrs(s: &syn::Stmt) -> bool {
     matches!(s.to_token_stream().into_iter().next(), Some(TokenTree::Punct(p)) if p.as_char() == '#')
@@ -302,10 +309,12 @@ impl Finder<'_> {
         self.flush(&mut run);
     }
 
-    /// Saf olmayan satırın içindeki bloklar da aranır (`for`, `if`, `while` gövdeleri).
+    /// Saf olmayan satırın içi de aranır: `for`/`if`/`while`/`match` gövdeleri ve büyük saf alt
+    /// ifadeler. `#[cfg]`li satırın içine de girilir; oradan çıkan parça o korumayı taşır.
     fn inner(&mut self, s: &syn::Stmt) {
-        if has_attrs(s) {
-            return; // `#[cfg]`li bloğun içinden çıkan parça o korumayı kaybeder
+        let attrs = leading_attrs(s.to_token_stream());
+        if attrs.iter().any(|g| !g.stream().into_iter().next().is_some_and(|x| x.to_string() == "cfg")) {
+            return;
         }
         let e = match s {
             syn::Stmt::Expr(e, _) => e,
@@ -315,12 +324,23 @@ impl Finder<'_> {
             },
             _ => return,
         };
+        let saved = self.cfg.clone();
+        for g in &attrs {
+            self.cfg.push_str(&format!("#[{}]\n", g.stream()));
+        }
+        self.bodies(e);
+        self.exprs(e);
+        self.cfg = saved;
+    }
+
+    fn bodies(&mut self, e: &syn::Expr) {
         match e {
             syn::Expr::If(i) => {
                 self.block(&i.then_branch);
                 if let Some((_, e)) = &i.else_branch {
-                    if let syn::Expr::Block(b) = &**e {
-                        self.block(&b.block);
+                    match &**e {
+                        syn::Expr::Block(b) => self.block(&b.block),
+                        other => self.bodies(other), // else if
                     }
                 }
             }
@@ -328,8 +348,74 @@ impl Finder<'_> {
             syn::Expr::While(w) => self.block(&w.body),
             syn::Expr::Loop(l) => self.block(&l.body),
             syn::Expr::Block(b) => self.block(&b.block),
+            syn::Expr::Match(m) => {
+                for arm in &m.arms {
+                    match &*arm.body {
+                        syn::Expr::Block(b) => self.block(&b.block),
+                        other => {
+                            self.bodies(other);
+                            self.exprs(other);
+                        }
+                    }
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Saf olmayan ifadenin büyük saf alt ifadeleri. Yalnız değer olarak kullanılan yerlerden:
+    /// argümanlar, işlenenler, sağ taraf, koşul. Yer gösteren ifadeye (`self.v`, `&mut x`, alıcı,
+    /// `match`/`if let`'in konusu) dokunulmaz: çıkarılırsa kopya olur, anlamı değişir.
+    fn exprs(&mut self, e: &syn::Expr) {
+        use syn::Expr as E;
+        let kids: Vec<&syn::Expr> = match e {
+            E::Call(c) => c.args.iter().collect(),
+            E::MethodCall(m) => m.args.iter().collect(),
+            E::Binary(b) if assigns(&b.op) => vec![&b.right],
+            E::Binary(b) => vec![&b.left, &b.right],
+            E::Unary(u) if !matches!(u.op, syn::UnOp::Deref(_)) => vec![&u.expr],
+            E::Cast(c) => vec![&c.expr],
+            E::Paren(p) => vec![&p.expr],
+            E::Struct(s) => s.fields.iter().map(|f| &f.expr).collect(),
+            E::Array(a) => a.elems.iter().collect(),
+            E::Tuple(t) => t.elems.iter().collect(),
+            E::Assign(a) => vec![&a.right],
+            E::Return(r) => r.expr.iter().map(|x| &**x).collect(),
+            E::If(i) => vec![&i.cond],
+            E::While(w) => vec![&w.cond],
+            E::ForLoop(f) => vec![&f.expr],
+            E::Index(i) => vec![&i.index],
+            _ => Vec::new(),
+        };
+        for k in kids {
+            if let Some((start, end)) = self.big_pure(k) {
+                self.out.push(Cand { host: self.host.clone(), cfg: self.cfg.clone(), start, end });
+            } else {
+                self.exprs(k);
+            }
+        }
+    }
+
+    /// Ayrı fonksiyon olmaya değecek kadar büyük ve saf mı; öyleyse yeri.
+    fn big_pure(&self, e: &syn::Expr) -> Option<(usize, usize)> {
+        use syn::Expr as E;
+        if matches!(e, E::Path(_) | E::Lit(_) | E::Reference(_) | E::Field(_) | E::Index(_) | E::Macro(_) | E::Closure(_) | E::Let(_) | E::Unsafe(_) | E::Async(_) | E::Paren(_)) {
+            return None;
+        }
+        let toks: Vec<TokenTree> = e.to_token_stream().into_iter().collect();
+        let start = self.t.at(toks.first()?.span().start());
+        let end = self.t.at(toks.last()?.span().end());
+        let text = &self.t.s[start..end];
+        if text.chars().filter(|c| !c.is_whitespace()).count() < MIN_EXPR_CHARS {
+            return None;
+        }
+        let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
+        b.visit_expr(e);
+        let mut f = Flow(false);
+        f.visit_expr(e);
+        let mut ids = HashSet::new();
+        idents(e.to_token_stream(), &mut ids);
+        (b.reasons.is_empty() && !b.os && !f.0 && ids.is_disjoint(&self.tainted)).then_some((start, end))
     }
 
     fn flush(&mut self, run: &mut Vec<&syn::Stmt>) {
@@ -472,7 +558,7 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
         }
     }
     let mut blocked = HashSet::new();
-    for round in 1..=12 {
+    for round in 1..=30 {
         for (p, t) in &files {
             fs::write(p, t).unwrap();
             ra.set(p, t);
@@ -488,33 +574,31 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
             apply_fixes(&fixes);
             return done.len();
         }
-        // Kesin suçlama: hata yeni fonksiyonun içinde ya da onu çağıran satırda. Yoksa hatanın
-        // düştüğü kabuk fonksiyonundan çıkarılan parçalar şüpheli.
-        let mut sure: HashSet<String> = HashSet::new();
-        let mut bad: HashSet<String> = HashSet::new();
+        // Hata yeni fonksiyonun kendi içindeyse o parça bozuktur: hepsi birden yasaklanır. Yoksa
+        // hata çağrı satırında ya da kabuk fonksiyonunda: sonrakiler çoğu zaman öncekinin sonucu,
+        // o yüzden suçlananların yalnız en erkeni.
+        let mut inside: HashSet<String> = HashSet::new();
+        let mut named: HashSet<String> = HashSet::new();
+        let mut host: HashSet<String> = HashSet::new();
         for (file, line) in &errors {
-            // Hata satırı yeni bir fonksiyonu çağırıyorsa suçlu o; değilse satırın içinde olduğu fonksiyon.
             let text = fs::read_to_string(file).unwrap_or_default();
             let src = text.lines().nth(line.saturating_sub(1)).unwrap_or("");
-            let named: Vec<&Done> = done.iter().filter(|d| src.contains(&format!("{}(", d.name))).collect();
+            let at = fn_at(file, *line);
             if std::env::var("IKIZ_DEBUG").is_ok() {
-                eprintln!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), fn_at(file, *line));
+                eprintln!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), at);
             }
-            if !named.is_empty() {
-                sure.extend(named.iter().map(|d| d.key.clone()));
-            } else if let Some(name) = fn_at(file, *line) {
-                sure.extend(done.iter().filter(|d| d.name == name).map(|d| d.key.clone()));
-                bad.extend(done.iter().filter(|d| d.host == name).map(|d| d.key.clone()));
-            }
+            inside.extend(done.iter().filter(|d| at.as_deref() == Some(d.name.as_str())).map(|d| d.key.clone()));
+            named.extend(done.iter().filter(|d| src.contains(&format!("{}(", d.name))).map(|d| d.key.clone()));
+            host.extend(done.iter().filter(|d| at.as_deref() == Some(d.host.as_str())).map(|d| d.key.clone()));
         }
-        if !sure.is_empty() {
-            bad = sure;
-        }
-        // Sonraki hatalar çoğu zaman öncekinin sonucu: suçlananların yalnız en erkenini yasakla.
-        match done.iter().find(|d| bad.contains(&d.key)) {
-            Some(first) => bad = HashSet::from([first.key.clone()]),
-            None => bad.extend(done.iter().map(|d| d.key.clone())), // hata bir parçaya bağlanamadı: hepsinden vazgeç
-        }
+        let earliest = |set: &HashSet<String>| done.iter().find(|d| set.contains(&d.key)).map(|d| d.key.clone());
+        let bad: HashSet<String> = if !inside.is_empty() {
+            inside
+        } else if let Some(k) = earliest(&named).or_else(|| earliest(&host)) {
+            HashSet::from([k])
+        } else {
+            done.iter().map(|d| d.key.clone()).collect() // hata bir parçaya bağlanamadı: hepsinden vazgeç
+        };
         eprintln!("{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı", ctx.c.name, round, errors.len(), bad.len());
         blocked.extend(bad);
     }
@@ -639,7 +723,11 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
         let mut n = 0;
         loop {
             let Ok(ast) = syn::parse_file(&text) else { break };
-            let (imports, globs) = super::imports(&ast);
+            // Kabuk, dosyanın adlarını `use super::*` ile görür: onun `use` satırları da sayılır.
+            let (mut imports, mut globs) = syn::parse_file(&parent).map(|p| super::imports(&p)).unwrap_or_default();
+            let (own, own_globs) = super::imports(&ast);
+            imports.extend(own);
+            globs.extend(own_globs);
             let globs: Vec<String> = globs.into_iter().filter(|g| ctx.c.external.contains(g)).collect();
             let t = Text::new(&text);
             if std::env::var("IKIZ_DEBUG").is_ok() && n == 0 && tried.is_empty() {

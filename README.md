@@ -71,13 +71,19 @@ fonksiyona çıkarır (parametre ve dönüş tiplerini o yazar), yeni fonksiyon 
 Her crate'ten sonra `cargo check --all-features` çalışır; derlenmeyen parça yasaklanır ve crate
 baştan inceltilir, yani sonuçta yalnız derlenen değişiklik kalır.
 
-Rustreal'in orijinalinde, `kabukla`dan sonra: taşınabilir 684 → 738 (54 parça geri alındı;
-rust-analyzer'ın derlenmeyen 15 çıkarması kendiliğinden yasaklandı). Bütün crate'ler iki özellik
-takımıyla da uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı bire bir aynı.
-Bilgisayar geçişi yaklaşık 1 dakika, tarayıcı geçişi (her turda tarayıcı derlemesi) 15 dakika sürdü.
+Nereye bakar: kabuk fonksiyonunun art arda saf satırları; `for`/`if`/`while`/`match` gövdeleri
+(`#[cfg]`li olanlar dahil: çıkan parça o korumayı taşır); dışa dokunan bir satırın içindeki büyük
+(en az 60 karakter) saf alt ifadeler: argümanlar, işlenenler, atamanın sağ tarafı, koşullar. Yer
+gösteren ifadeye (`self.v`, `&mut x`, metodun alıcısı, `match`/`if let`'in konusu) dokunmaz.
 
-Yapmadıkları: `#[cfg]`li satırları ve blokları çıkarmaz; dış tipte değeri olan satırı (parametre
-dış tipteyse) almaz; bir ifadenin içinden (örn. bir dış çağrının argümanından) parça çıkarmaz.
+Rustreal'in orijinalinde, `kabukla`dan sonra: taşınabilir 679 → 775, kabuktaki kod 9.927 → 9.440
+satır. rust-analyzer'ın derlenmeyen çıkarmaları kendiliğinden yasaklandı (webgl'de 21 tur). Bütün
+crate'ler iki özellik takımıyla uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı ve
+tarayıcıda 600 karelik oyunun ekran görüntüleri (webgl ve thin) orijinalle bire bir aynı.
+Bilgisayar geçişi birkaç dakika, tarayıcı geçişi yaklaşık 45 dakika sürdü.
+
+Yapmadıkları: dış tipte değeri olan satırı (parametre dış tipteyse) almaz; kapanışların (`|x| ..`)
+içine girmez; kodu yeniden tasarlamaz (elle yapılan Rustreal fork'u 880'e bu sayede çıktı).
 
 Gerekenler: `rust-analyzer` ve `rust-src` (`rustup component add rust-analyzer rust-src`).
 `IKIZ_RA` ve `IKIZ_CARGO` başka bir rust-analyzer/cargo göstermek içindir.
