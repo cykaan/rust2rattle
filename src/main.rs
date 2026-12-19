@@ -3,13 +3,22 @@
 //!
 //! Kullanım: `ikiz <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
 //! `ikiz kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
+//! `ikiz incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
+mod incelt;
 mod kabukla;
+
+/// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
+enum Mode {
+    Report,
+    Shell,
+    Thin(Option<String>),
+}
 
 /// İşletim sistemine dokunan std modülleri: Rattle'ın std'sinde var ama kanıtı zor; engel değil, not.
 const OS_MODULES: &[&str] = &["fs", "net", "process", "env", "io", "time", "thread", "os", "sync"];
@@ -44,6 +53,9 @@ fn is_shell(file: &str) -> bool {
 
 struct Crate {
     name: String,
+    /// Cargo'daki adı (tireli olabilir) ve tarayıcıya mı yazılmış (web-sys / wasm-bindgen).
+    pkg: String,
+    web: bool,
     dir: PathBuf,
     external: HashSet<String>,
 }
@@ -57,21 +69,34 @@ fn main() {
         available.extend(list.split(',').filter(|x| !x.is_empty()).map(|x| x.replace('-', "_")));
         args.drain(i..(i + 2).min(args.len()));
     }
-    let shell = args.first().is_some_and(|a| a == "kabukla");
-    if shell {
+    let mut target = None;
+    if let Some(i) = args.iter().position(|a| a == "--hedef") {
+        target = args.get(i + 1).cloned();
+        args.drain(i..(i + 2).min(args.len()));
+    }
+    let mode = match args.first().map(String::as_str) {
+        Some("kabukla") => Mode::Shell,
+        Some("incelt") => Mode::Thin(target),
+        _ => Mode::Report,
+    };
+    if !matches!(mode, Mode::Report) {
         args.remove(0);
     }
     let root = args.first().cloned().unwrap_or_else(|| ".".into());
-    if shell {
-        analyze(Path::new(&root), &available, true);
+    if !matches!(mode, Mode::Report) {
+        analyze(Path::new(&root), &available, mode);
     }
-    let (funcs, skipped) = analyze(Path::new(&root), &available, false);
+    let (funcs, skipped) = analyze(Path::new(&root), &available, Mode::Report);
     print!("{}", report(&root, &funcs, &skipped, &available));
 }
 
 /// Bütün crate'leri bulur, fonksiyonları toplar ve dolaylı bağımlılıkları işler.
-/// `shell` doğruysa dosyaları kabuklar (yeniden yazar); rapor için yeniden çağrılmalı.
-fn analyze(root: &Path, available: &HashSet<String>, shell: bool) -> (Vec<Func>, Vec<String>) {
+/// `Shell`/`Thin` dosyaları yeniden yazar; rapor için yeniden çağrılmalı.
+fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, Vec<String>) {
+    let mut ra = match &mode {
+        Mode::Thin(target) => Some(incelt::Ra::start(root, target.as_deref())),
+        _ => None,
+    };
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     for c in &mut crates {
@@ -109,7 +134,13 @@ fn analyze(root: &Path, available: &HashSet<String>, shell: bool) -> (Vec<Func>,
                 ctx.ext_fields.entry(ty).or_default().insert(field, why);
             }
         }
-        if shell {
+        if let Some(ra) = &mut ra {
+            let shells: Vec<PathBuf> = parsed.iter().map(|p| p.4.clone()).filter(|p| p.to_string_lossy().ends_with("_kabuk.rs")).collect();
+            let n = incelt::crate_files(ra, &ctx, &shells, target_of(&mode));
+            eprintln!("{}: {n} fonksiyon geri alındı", c.name);
+            continue;
+        }
+        if matches!(mode, Mode::Shell) {
             for (rel, ast, imports, globs, path, text) in &parsed {
                 if let Some((parent, kabuk, moved)) = kabukla::file(&ctx, path, text, ast, imports, globs) {
                     let dest = path.with_file_name(format!("{}_kabuk.rs", path.file_stem().unwrap_or_default().to_string_lossy()));
@@ -130,6 +161,13 @@ fn analyze(root: &Path, available: &HashSet<String>, shell: bool) -> (Vec<Func>,
     (funcs, skipped)
 }
 
+fn target_of(mode: &Mode) -> Option<&str> {
+    match mode {
+        Mode::Thin(t) => t.as_deref(),
+        _ => None,
+    }
+}
+
 /// Kökten başlayarak `[package]` içeren her Cargo.toml'u bir crate sayar.
 fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
     let manifest = dir.join("Cargo.toml");
@@ -138,7 +176,8 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
             if let Some(pkg) = doc.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
                 let mut external = HashSet::new();
                 collect_deps(&doc, &mut external);
-                out.push(Crate { name: pkg.replace('-', "_"), dir: dir.to_path_buf(), external });
+                let web = text.contains("web-sys") || text.contains("wasm-bindgen");
+                out.push(Crate { name: pkg.replace('-', "_"), pkg: pkg.to_string(), web, dir: dir.to_path_buf(), external });
             }
         }
     }
@@ -628,7 +667,7 @@ mod tests {
 
     #[test]
     fn ornek_proje() {
-        let (funcs, skipped) = analyze(Path::new("tests/ornek"), &HashSet::new(), false);
+        let (funcs, skipped) = analyze(Path::new("tests/ornek"), &HashSet::new(), Mode::Report);
         assert!(skipped.is_empty());
         let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n} yok"));
         assert!(get("topla").reasons.is_empty());
@@ -651,7 +690,7 @@ mod tests {
         assert!(get("ic_use").reasons.is_empty(), "fonksiyon içindeki use");
 
         // glam Rattle'a taşınmış sayılınca glam'a bağlı her şey açılmalı.
-        let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]), false);
+        let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]), Mode::Report);
         let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap();
         assert!(get("vektor").reasons.is_empty() && get("sarici").reasons.is_empty());
         assert!(get("Dunya::ilerlet").reasons.is_empty() && get("Dunya::yeni").reasons.is_empty());

@@ -38,7 +38,7 @@ pub(crate) fn attr_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>
     b.reasons
 }
 
-fn fn_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], impl_ty: Option<String>, attrs: &[syn::Attribute], sig: &syn::Signature, body: &syn::Block) -> BTreeSet<String> {
+pub(crate) fn fn_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], impl_ty: Option<String>, attrs: &[syn::Attribute], sig: &syn::Signature, body: &syn::Block) -> BTreeSet<String> {
     let mut b = BodyVisitor::new(ctx, imports, globs, impl_ty);
     if sig.unsafety.is_some() {
         b.reasons.insert("unsafe fonksiyon".into());
@@ -50,21 +50,21 @@ fn fn_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[S
 }
 
 /// Kaynak metin: satır/sütun → bayt.
-struct Text<'a> {
-    s: &'a str,
+pub(crate) struct Text<'a> {
+    pub(crate) s: &'a str,
     starts: Vec<usize>,
 }
 
 impl<'a> Text<'a> {
-    fn new(s: &'a str) -> Self {
+    pub(crate) fn new(s: &'a str) -> Self {
         Text { s, starts: std::iter::once(0).chain(s.match_indices('\n').map(|(i, _)| i + 1)).collect() }
     }
-    fn at(&self, lc: LineColumn) -> usize {
+    pub(crate) fn at(&self, lc: LineColumn) -> usize {
         let ls = self.starts[lc.line - 1];
         self.s[ls..].char_indices().nth(lc.column).map_or(self.s.len(), |(i, _)| ls + i)
     }
     /// Öğenin kapladığı yer: hemen üstündeki `//` yorumları ve satır sonu dahil.
-    fn extent(&self, ts: TokenStream) -> (usize, usize) {
+    pub(crate) fn extent(&self, ts: TokenStream) -> (usize, usize) {
         let toks: Vec<TokenTree> = ts.into_iter().collect();
         let mut start = self.at(toks[0].span().start());
         let mut end = self.at(toks[toks.len() - 1].span().end());
@@ -109,7 +109,7 @@ impl<'a> Text<'a> {
     }
 }
 
-fn after_attrs(ts: TokenStream) -> Option<TokenTree> {
+pub(crate) fn after_attrs(ts: TokenStream) -> Option<TokenTree> {
     let mut it = ts.into_iter();
     loop {
         match it.next()? {
@@ -136,7 +136,7 @@ fn leading_attrs(ts: TokenStream) -> Vec<proc_macro2::Group> {
     out
 }
 
-fn idents(ts: TokenStream, out: &mut HashSet<String>) {
+pub(crate) fn idents(ts: TokenStream, out: &mut HashSet<String>) {
     for t in ts {
         match t {
             TokenTree::Ident(i) => {
@@ -392,8 +392,8 @@ mod tests {
         fs::write(dir.join("Cargo.toml"), "[package]\nname = \"deneme\"\n[dependencies]\ndis = \"1\"\n").unwrap();
         let lib = "use dis::Motor;\nuse std::collections::HashMap;\n\n/// Motoru tutar.\nstruct Araba {\n    motor: Motor,\n    hiz: f32,\n}\n\nimpl Araba {\n    fn hizlan(&mut self) {\n        self.hiz += 1.0;\n    }\n    // motora sorar\n    fn calistir(&self) -> bool {\n        self.motor.calis()\n    }\n}\n\nfn sur(a: &mut Araba) -> bool {\n    a.hizlan();\n    a.calistir()\n}\n\nfn say(h: &HashMap<u8, u8>) -> usize {\n    h.len()\n}\n";
         fs::write(dir.join("src/lib.rs"), lib).unwrap();
-        analyze(&dir, &HashSet::new(), true);
-        let (funcs, _) = analyze(&dir, &HashSet::new(), false);
+        analyze(&dir, &HashSet::new(), Mode::Shell);
+        let (funcs, _) = analyze(&dir, &HashSet::new(), Mode::Report);
         assert!(funcs.iter().all(|f| f.reasons.is_empty() || f.sinir), "{funcs:#?}");
         let parent = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
         let shell = fs::read_to_string(dir.join("src/lib_kabuk.rs")).unwrap();

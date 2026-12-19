@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "Rust projelerindeki saf fonksiyonları bulur: Rattle'a taşınabilecekleri ve dışa bağlı olanları listeler."
 
 [dependencies]
+serde_json = "1"
 quote = "1"
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
