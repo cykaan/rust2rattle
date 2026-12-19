@@ -219,7 +219,60 @@ struct Finder<'a> {
     cfg: String,
     /// Dış tipte değer tutan yerel adlar (parametreler, dışa dokunan `let`ler).
     tainted: HashSet<String>,
+    /// `self`'ten ödünç alınmış bir değerin kapsamındayız (`for c in &mut self.x`, `if let .. = self.y`):
+    /// `self`'i kullanan parça çıkarılırsa ikinci bir ödünç alma olur, derlenmez.
+    self_held: bool,
     out: Vec<Cand>,
+}
+
+/// Parçanın, kendisi dışında tanımlı bir yerel değişkene yazıp yazmadığı (`i += 1`, `x = ..`).
+/// rust-analyzer onu `&mut` geçirir ve çoğu zaman yanlış kod yazar (`dizi[i]` ile `&mut usize`).
+fn writes_outside(ts: &[proc_macro2::TokenStream]) -> bool {
+    struct Muts(HashSet<String>, HashSet<String>);
+    impl<'ast> Visit<'ast> for Muts {
+        fn visit_local(&mut self, l: &'ast syn::Local) {
+            idents(l.pat.to_token_stream(), &mut self.1);
+            visit::visit_local(self, l);
+        }
+        fn visit_expr_assign(&mut self, a: &'ast syn::ExprAssign) {
+            if let syn::Expr::Path(p) = &*a.left {
+                if let Some(i) = p.path.get_ident() {
+                    self.0.insert(i.to_string());
+                }
+            }
+            visit::visit_expr_assign(self, a);
+        }
+        fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {
+            if assigns(&b.op) {
+                if let syn::Expr::Path(p) = &*b.left {
+                    if let Some(i) = p.path.get_ident() {
+                        self.0.insert(i.to_string());
+                    }
+                }
+            }
+            visit::visit_expr_binary(self, b);
+        }
+        fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+            for i in &c.inputs {
+                idents(i.to_token_stream(), &mut self.1);
+            }
+            visit::visit_expr_closure(self, c);
+        }
+    }
+    let mut m = Muts(HashSet::new(), HashSet::new());
+    for t in ts {
+        if let Ok(b) = syn::parse2::<syn::Block>(quote::quote!({ #t })) {
+            m.visit_block(&b);
+        }
+    }
+    m.0.difference(&m.1).next().is_some()
+}
+
+/// İfade `self`'i anıyor mu.
+fn mentions_self(ts: proc_macro2::TokenStream) -> bool {
+    let mut ids = HashSet::new();
+    idents(ts, &mut ids);
+    ids.contains("self")
 }
 
 /// `+=` gibi: sol taraf yer gösterir.
@@ -334,9 +387,12 @@ impl Finder<'_> {
     }
 
     fn bodies(&mut self, e: &syn::Expr) {
+        let held = self.self_held;
         match e {
             syn::Expr::If(i) => {
+                self.self_held |= matches!(&*i.cond, syn::Expr::Let(l) if mentions_self(l.expr.to_token_stream()));
                 self.block(&i.then_branch);
+                self.self_held = held;
                 if let Some((_, e)) = &i.else_branch {
                     match &**e {
                         syn::Expr::Block(b) => self.block(&b.block),
@@ -344,11 +400,18 @@ impl Finder<'_> {
                     }
                 }
             }
-            syn::Expr::ForLoop(f) => self.block(&f.body),
-            syn::Expr::While(w) => self.block(&w.body),
+            syn::Expr::ForLoop(f) => {
+                self.self_held |= mentions_self(f.expr.to_token_stream());
+                self.block(&f.body);
+            }
+            syn::Expr::While(w) => {
+                self.self_held |= matches!(&*w.cond, syn::Expr::Let(l) if mentions_self(l.expr.to_token_stream()));
+                self.block(&w.body);
+            }
             syn::Expr::Loop(l) => self.block(&l.body),
             syn::Expr::Block(b) => self.block(&b.block),
             syn::Expr::Match(m) => {
+                self.self_held |= mentions_self(m.expr.to_token_stream());
                 for arm in &m.arms {
                     match &*arm.body {
                         syn::Expr::Block(b) => self.block(&b.block),
@@ -361,6 +424,7 @@ impl Finder<'_> {
             }
             _ => {}
         }
+        self.self_held = held;
     }
 
     /// Saf olmayan ifadenin büyük saf alt ifadeleri. Yalnız değer olarak kullanılan yerlerden:
@@ -415,7 +479,9 @@ impl Finder<'_> {
         f.visit_expr(e);
         let mut ids = HashSet::new();
         idents(e.to_token_stream(), &mut ids);
-        (b.reasons.is_empty() && !b.os && !f.0 && ids.is_disjoint(&self.tainted)).then_some((start, end))
+        let borrows = self.self_held && ids.contains("self");
+        let writes = writes_outside(&[e.to_token_stream()]);
+        (b.reasons.is_empty() && !b.os && !f.0 && ids.is_disjoint(&self.tainted) && !borrows && !writes).then_some((start, end))
     }
 
     fn flush(&mut self, run: &mut Vec<&syn::Stmt>) {
@@ -424,7 +490,12 @@ impl Finder<'_> {
             let start = self.t.at(toks[0].span().start());
             let toks: Vec<TokenTree> = last.to_token_stream().into_iter().collect();
             let end = self.t.at(toks[toks.len() - 1].span().end());
-            if self.t.s[start..end].lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with("//")).count() >= MIN_LINES {
+            let ts: Vec<proc_macro2::TokenStream> = run.iter().map(|s| s.to_token_stream()).collect();
+            let borrows = self.self_held && ts.iter().any(|t| mentions_self(t.clone()));
+            if self.t.s[start..end].lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with("//")).count() >= MIN_LINES
+                && !borrows
+                && !writes_outside(&ts)
+            {
                 self.out.push(Cand { host: self.host.clone(), cfg: self.cfg.clone(), start, end });
             }
         }
@@ -434,6 +505,7 @@ impl Finder<'_> {
     fn func(&mut self, sig: &syn::Signature, body: &syn::Block) {
         self.host = sig.ident.to_string();
         self.tainted.clear();
+        self.self_held = false;
         for input in &sig.inputs {
             if let syn::FnArg::Typed(pt) = input {
                 let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
@@ -450,7 +522,7 @@ impl Finder<'_> {
 }
 
 fn candidates(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], ast: &syn::File, t: &Text) -> Vec<Cand> {
-    let mut f = Finder { ctx, imports, globs, t, impl_ty: None, host: String::new(), cfg: String::new(), tainted: HashSet::new(), out: Vec::new() };
+    let mut f = Finder { ctx, imports, globs, t, impl_ty: None, host: String::new(), cfg: String::new(), tainted: HashSet::new(), self_held: false, out: Vec::new() };
     for item in &ast.items {
         match item {
             syn::Item::Fn(x) => {
@@ -599,6 +671,11 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
         } else {
             done.iter().map(|d| d.key.clone()).collect() // hata bir parçaya bağlanamadı: hepsinden vazgeç
         };
+        if std::env::var("IKIZ_DEBUG").is_ok() {
+            for d in done.iter().filter(|d| bad.contains(&d.key)) {
+                eprintln!("  yasak: {} ← {}", d.name, d.key.lines().nth(1).unwrap_or("").trim());
+            }
+        }
         eprintln!("{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı", ctx.c.name, round, errors.len(), bad.len());
         blocked.extend(bad);
     }
@@ -635,7 +712,11 @@ fn apply_fixes(fixes: &[Fix]) {
 fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<(PathBuf, usize)>, Vec<(PathBuf, usize)>, Vec<Fix>) {
     let cargo = std::env::var("IKIZ_CARGO").unwrap_or_else(|_| "cargo".into());
     let (mut errors, mut warnings, mut fixes) = (Vec::new(), Vec::new(), Vec::new());
-    for all in [false, true] {
+    // Önce tüm özellikler: hata varsa ikinci derlemeye gerek yok (tur yarı sürede biter).
+    for all in [true, false] {
+    if !errors.is_empty() {
+        break;
+    }
     let mut cmd = Command::new(&cargo);
     cmd.args(["check", "-q", "--message-format=json", "-p", pkg]).current_dir(dir);
     if all {
@@ -663,6 +744,9 @@ fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<(PathBuf, us
             let f = fs::canonicalize(&f).unwrap_or(f);
             let at = (f.clone(), sp["line_start"].as_u64().unwrap_or(0) as usize);
             if level == "error" {
+                if std::env::var("IKIZ_DEBUG").is_ok() && sp["is_primary"] == true {
+                    eprintln!("  derleyici {}:{}: {}", at.0.file_name().unwrap_or_default().to_string_lossy(), at.1, m["message"]["message"].as_str().unwrap_or(""));
+                }
                 errors.push(at);
             } else if m["message"]["code"]["code"] == "unused_mut" {
                 for ch in m["message"]["children"].as_array().into_iter().flatten() {

@@ -76,11 +76,17 @@ Nereye bakar: kabuk fonksiyonunun art arda saf satırları; `for`/`if`/`while`/`
 (en az 60 karakter) saf alt ifadeler: argümanlar, işlenenler, atamanın sağ tarafı, koşullar. Yer
 gösteren ifadeye (`self.v`, `&mut x`, metodun alıcısı, `match`/`if let`'in konusu) dokunmaz.
 
-Rustreal'in orijinalinde, `kabukla`dan sonra: taşınabilir 679 → 775, kabuktaki kod 9.927 → 9.440
-satır. rust-analyzer'ın derlenmeyen çıkarmaları kendiliğinden yasaklandı (webgl'de 21 tur). Bütün
-crate'ler iki özellik takımıyla uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı ve
-tarayıcıda 600 karelik oyunun ekran görüntüleri (webgl ve thin) orijinalle bire bir aynı.
-Bilgisayar geçişi birkaç dakika, tarayıcı geçişi yaklaşık 45 dakika sürdü.
+rust-analyzer'ın sık bozduğu iki kalıp baştan elenir: `self`'ten ödünç alınmış bir değerin
+kapsamında (`for c in &mut self.x`, `if let .. = &mut self.y`, `match self.z`) `self`'i kullanan
+parça (ikinci ödünç alma), ve kendisi dışında tanımlı bir değişkene yazan parça (`i += 1`;
+rust-analyzer onu `&mut` geçirip yanlış kod yazar). Her tur önce tüm özelliklerle derlenir;
+varsayılan derleme yalnız o temizse yapılır.
+
+Rustreal'in orijinalinde, `kabukla`dan sonra: taşınabilir 679 → 772, kabuktaki kod 9.927 → 9.461
+satır. Bilgisayar geçişi 46 sn, tarayıcı geçişi 191 sn (elemeden önce yaklaşık 45 dk; webgl tek
+başına 985 sn'den 100 sn'ye, 21 başarısız turdan 1'e, bedeli 1 parça). Bütün crate'ler iki
+özellik takımıyla uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı ve tarayıcıda
+600 karelik oyunun ekran görüntüleri (webgl ve thin) orijinalle bire bir aynı.
 
 Yapmadıkları: dış tipte değeri olan satırı (parametre dış tipteyse) almaz; kapanışların (`|x| ..`)
 içine girmez; kodu yeniden tasarlamaz (elle yapılan Rustreal fork'u 880'e bu sayede çıktı).
