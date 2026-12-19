@@ -25,6 +25,7 @@ even built Rattle's compiler.</p>
 rust2rattle kabukla oyunum/                     # move what touches the outside world into shells
 rust2rattle incelt oyunum/                      # pull the pure maths back out of the shells
 rust2rattle uyum --rattle rattle-tr oyunum/     # what Rattle will refuse, before you build it
+rust2rattle kopru oyunum/physics/src/kabuk.rs   # the bridge between a shell and Rattle
 ```
 
 ```text
@@ -53,6 +54,7 @@ the browser), release build, two cloud CPU cores:
 | After both | every crate builds with no warnings, all 229 tests pass, the game checker prints the same, byte for byte |
 | In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
 | `uyum` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
+| `kopru` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
 
 ## What it does
 
@@ -75,6 +77,12 @@ the browser), release build, two cloud CPU cores:
   (`static mut`, `union`, `repr(C)`, `asm!`, `include_bytes!`, procedural macros, `build.rs`,
   starting processes) and every method name against Rattle's library, 4,000 functions and more. It
   also notes where Rattle's maths rounds differently from Rust's.
+- **Builds the bridge.** Rattle keeps the shell in Rust and calls it across a foreign-function
+  boundary that takes only numbers, slices, text and opaque types. `kopru` reads the shell and
+  writes all three sides: the Rust functions Rattle calls, their `extern "Rust"` declaration, and a
+  Rattle-side file with the shell's own interface, so the core doesn't change. Arrays become slices,
+  returned arrays and tuples become output slices, `Result` becomes an opaque result, `Copy`
+  handles become numbers. Anything else is marked for a hand-written version and still builds.
 - **Same input, same output.** Run it twice, get the same files.
 
 ## Commands
@@ -85,6 +93,7 @@ rust2rattle kabukla <project>                               move what touches th
 rust2rattle incelt <project>                                pull pure code back (desktop crates)
 rust2rattle incelt --hedef wasm32-unknown-unknown <project> the same, for browser crates
 rust2rattle uyum --rattle <rattle checkout> <project>       what Rattle will refuse
+rust2rattle kopru <shell.rs>                                the bridge between that shell and Rattle
 ```
 
 `--var glam,...` names libraries already ported to Rattle. Every rule, option and number is in

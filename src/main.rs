@@ -4,6 +4,7 @@
 //! Kullanım: `rust2rattle <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
 //! `rust2rattle kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
 //! `rust2rattle incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
+//! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -13,6 +14,7 @@ use syn::visit::{self, Visit};
 
 mod incelt;
 mod kabukla;
+mod kopru;
 mod uyum;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
@@ -110,6 +112,17 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--hedef") {
         target = args.get(i + 1).cloned();
         args.drain(i..(i + 2).min(args.len()));
+    }
+    if args.first().is_some_and(|a| a == "kopru") {
+        let Some(shell) = args.get(1) else {
+            eprintln!("kullanım: rust2rattle kopru <kabuk.rs>");
+            std::process::exit(2);
+        };
+        if let Err(e) = kopru::run(Path::new(shell)) {
+            eprintln!("rust2rattle kopru: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if args.first().is_some_and(|a| a == "uyum") {
         let rattle = match args.iter().position(|a| a == "--rattle") {

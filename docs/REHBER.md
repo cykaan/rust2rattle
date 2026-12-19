@@ -12,6 +12,7 @@ ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir h
 | `rust2rattle kabukla <proje>` | Dışa dokunan kodu her dosyanın yanındaki `<ad>_kabuk.rs`'e taşır |
 | `rust2rattle incelt <proje>` | Kabuğa giden fonksiyonların içindeki saf hesabı geri alır |
 | `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
+| `rust2rattle kopru <kabuk.rs>` | Kabukla Rattle arasındaki köprüyü üretir: Rust tarafı, `kopru.rt`, Rattle tarafı |
 
 ```sh
 cargo run --release -- /rust/projesinin/yolu > rapor.md
@@ -149,3 +150,26 @@ zorundadır. Atıf, dağıtılan işin NOTICE dosyasında, belgelerinde ya da ke
 yapıldığı belirtilmelidir.
 
 Katkı gönderen herkes, aksini açıkça belirtmedikçe katkısını bu lisansla vermiş sayılır.
+
+## Köprü (`kopru`)
+
+Rattle kabuğu Rust'ta bırakır ve ona yabancı fonksiyon sınırından ulaşır; bu sınırdan yalnız sayılar,
+sayı dilimleri, metin ve opak tipler geçer. `rust2rattle kopru <kabuk.rs>` kabuğun açık (`pub`)
+yapılarını ve fonksiyonlarını okur, yanına üç dosya yazar:
+
+- `<kabuk>_kopru.rs`: Rattle'ın çağırdığı düz Rust fonksiyonları (kabuğa `#[cfg(feature = "kopru")]` ile bağlanır),
+- `kopru.rt`: aynılarının `extern "Rust"` bildirimi (`rust_path`: `<paket>_rust::kopru`, Bazel'deki adla),
+- `rattle_<kabuk>.rs`: Rattle derlemesinde kabuğun yerine geçen, aynı arayüzü köprüden geçiren dosya.
+
+Kalıplar: dizi → dilim; dizi dilimi ya da vektörü → düz dilim; dizi ya da demet dönüşü → çıkış
+dilimi; `Result<(), String>` → `Hata`; `Result<Tip, String>` → `<Tip>Sonuc`; `String` dönüşü →
+`Metin`; `Copy` yapı → `u64` numara (Rust tarafında bir tabloda). Desteklenmeyen bir tip (ör.
+`Option`, genel fonksiyonlar, `Clone` gibi türetmeler) ekrana "elle" diye yazılır; Rattle tarafında o
+fonksiyon `unimplemented!` ile yer alır, derleme yine geçer.
+
+Komut, crate köküne (lib.rs) eklenecek satırları ve Cargo özelliklerini (`kopru`, `kopru-dene`,
+`rattle`) yazdırır. `cargo test --features kopru-dene` crate'in kendi testlerini köprüden geçirir:
+Rattle derleyicisi olmadan köprünün doğru olduğu böyle sınanır.
+
+Sınırlar: kabuk crate kökünde bir modül olmalı (iç içe modüldeki kabuğun `kopru`'su köke açılamaz);
+crate başına bir kabuk; `Copy` numara tablosu hiç küçülmez.
