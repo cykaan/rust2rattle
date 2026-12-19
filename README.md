@@ -1,149 +1,147 @@
-# rust2rattle
+<p align="center">
+  <img src="assets/logo.svg" alt="rust2rattle: a rattlesnake's rattle whose rings turn from rust to clean ivory" width="240">
+</p>
 
-Rust projelerini [Rattle](https://github.com/cykaan/rattle-tr)'a taşımaya hazırlayan araç. Kodun
-dış dünyaya (dış kütüphanelere, tarayıcıya, işletim sistemine) dokunan kısmını ince bir kabuğa
-ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir hale gelir.
+<h1 align="center">rust2rattle</h1>
 
-| Komut | Ne yapar |
-|---|---|
-| `rust2rattle <proje>` | Rapor: her fonksiyon taşınabilir mi, kabuk mu, dışa bağlı mı |
-| `rust2rattle kabukla <proje>` | Dışa dokunan kodu her dosyanın yanındaki `<ad>_kabuk.rs`'e taşır |
-| `rust2rattle incelt <proje>` | Kabuğa giden fonksiyonların içindeki saf hesabı geri alır |
-| `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
+<p align="center"><em>Shed the shell, keep the core.<br>
+Every rattle starts with a single ring.</em></p>
 
-```sh
-cargo run --release -- /rust/projesinin/yolu > rapor.md
-```
+<p align="center"><strong>Your Rust project, ready for Rattle.</strong><br>
+<b>Rust'tan Rattle'a, kabuğunu soyarak.</b> A small tool that gets a Rust project ready for
+<a href="https://github.com/anthropics/rattle">Rattle</a>, Anthropic's Rust-like language whose
+programs come with machine-checked proofs. The code that touches the outside world (other
+libraries, the browser, the operating system) goes into a thin shell; the pure core stays plain
+Rust that Rattle can compile and prove. It also tells you where Rattle will stop, before you have
+even built Rattle's compiler.</p>
 
-## Rapor
-
-### Neye bakar
-
-Bir fonksiyon şu durumlarda **dışa bağlı** sayılır:
-
-- **Dış kütüphane:** `Cargo.toml`'da `path = ...` ile gelmeyen bir kütüphaneyi kullanıyorsa. Bu, üç yoldan olabilir: doğrudan çağırarak, `use x::*` ile toplu içe aktararak ya da dış tipte bir alana (`self.alan`) dokunarak.
-- **Makro:** Rattle'ın standart kütüphanesinde olmayan bir makro kullanıyorsa (`format!`, `println!`, `vec!` gibi olanlar Rattle'da da var).
-- **`unsafe`.**
-- **Dolaylı:** Dışa bağlı başka bir fonksiyonu çağırıyorsa.
-
-Şu iki durum ise engel değildir, rapora sadece not olarak düşülür:
-
-- **Kayan nokta (`f32`/`f64`):** Rattle'da var, ama kanıtı daha zor.
-- **İşletim sistemi (`std::fs`, `std::net`, `std::thread`…) ve `async`:** Rattle'da var, ama kanıtı daha zor.
-
-Bir de **sınır**: `kabuk.rs` dosyalarındaki ya da bir `kabuk/` klasöründeki fonksiyonlar. Bunlar tarayıcıya, ekran kartına ya da dış bir kütüphaneye açılan ince kapılardır; Rattle'da dış fonksiyon (FFI) olurlar ve sözleşmeleri kanıtsız kabul edilir. Onları çağıran fonksiyon dışa bağlı sayılmaz.
-
-`--var glam,serde` seçeneği, Rattle'a taşınmış (paket deposunda olan) kütüphaneleri engel saymaz.
-
-Testler (`#[test]`, `#[cfg(test)]`) taşınmaz, raporda da yer almaz. İleride sözleşmeler bunlardan çıkarılacak.
-
-## Bilinen sınırlar
-
-- Metot çağrıları (`x.ad()`) tipe göre değil, aynı crate içinde ada göre eşlenir. Bu yüzden rapor bazen temkinli davranıp bir fonksiyonu gereğinden fazla "dolaylı" sayabilir.
-- `use x::*` ile gelen adlardan yalnız büyük harfle başlayanlar (tipler) dış sayılır.
-- Makroların içindeki kod okunmaz.
-
-## Test
+<p align="center">
+  <a href="https://github.com/cykaan/rust2rattle/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/cykaan/rust2rattle/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="#license"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="#made-in-türkiye"><img alt="Made in Türkiye" src="https://img.shields.io/badge/made%20in-T%C3%BCrkiye-e30a17"></a>
+</p>
 
 ```sh
-cargo test
+rust2rattle kabukla oyunum/                     # move what touches the outside world into shells
+rust2rattle incelt oyunum/                      # pull the pure maths back out of the shells
+rust2rattle uyum --rattle rattle-tr oyunum/     # what Rattle will refuse, before you build it
 ```
 
-`tests/ornek` küçük bir örnek projedir; her kuralın bir örneği oradadır.
+```text
+| Crate   | Fonksiyon | Taşınabilir | Sınır | Dışa bağlı |
+|---------|----------:|------------:|------:|-----------:|
+| rr_nav  |        48 |          48 |     0 |          0 |
+| rr_play |       502 |         494 |     8 |          0 |
+| rr_thin |        75 |          40 |    35 |          0 |
+```
 
-## Kabukla: dışa bağlı kodu otomatik ayırmak
+Every function is either *taşınabilir* (ready for Rattle as it is), *sınır* (in a shell: Rattle
+calls it as foreign code and takes its word for it), or *dışa bağlı* (still blocked). The commands
+turn the last column into zeros and make the first column as large as it can be. Your code still
+builds and behaves exactly as before.
+
+## A real run
+
+Measured on 19 December 2026 on Rustreal, a Rust game engine (11 crates, 40,700 lines, playing in
+the browser), release build, two cloud CPU cores:
+
+| What | Result |
+| --- | --- |
+| The report, all 821 functions | 646 ready for Rattle, 175 blocked, in **0.3 s** |
+| `kabukla` | blocked **175 → 0**: 142 functions moved into shells, in **0.6 s** |
+| `incelt` | ready **679 → 772**, shell code 9,927 → 9,461 lines, in **46 s** (desktop crates) and **191 s** (browser crates) |
+| After both | every crate builds with no warnings, all 229 tests pass, the game checker prints the same, byte for byte |
+| In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
+| `uyum` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
+
+## What it does
+
+- **Tells you where you stand.** For every function: does it call another library, use a macro
+  Rattle doesn't have, use `unsafe`, or call something that does? Libraries you have already
+  ported (`--var glam`) don't count.
+- **Puts the outside world in a shell.** `kabukla` moves each function, type and `impl` that
+  touches another library into `<file>_kabuk.rs` beside it, with its comments. Callers stay where
+  they are and become ready for Rattle. The two files see each other as before, so the project
+  builds unchanged. In Rattle the shell is foreign code whose contract is taken as given.
+- **Takes the maths back.** `incelt` finds the pure lines inside the shell's functions (runs of
+  statements, loop and `match` bodies, long expressions in a call) and has
+  [rust-analyzer](https://rust-analyzer.github.io) extract them into functions of their own, so
+  the types are right. Each one that is truly pure goes back to the main file.
+- **Never leaves you broken.** After each crate it runs `cargo check` with default and with all
+  features. If an extracted piece doesn't compile, the error is traced to that piece, the piece is
+  left out, and the crate is thinned again. What is left always builds. Pieces under `#[cfg]` take
+  the guard with them.
+- **Reads Rattle's own rules.** `uyum` checks what Rattle's documentation says it lacks
+  (`static mut`, `union`, `repr(C)`, `asm!`, `include_bytes!`, procedural macros, `build.rs`,
+  starting processes) and every method name against Rattle's library, 4,000 functions and more. It
+  also notes where Rattle's maths rounds differently from Rust's.
+- **Same input, same output.** Run it twice, get the same files.
+
+## Commands
+
+```text
+rust2rattle <project>                                       the report, as Markdown
+rust2rattle kabukla <project>                               move what touches the outside into shells
+rust2rattle incelt <project>                                pull pure code back (desktop crates)
+rust2rattle incelt --hedef wasm32-unknown-unknown <project> the same, for browser crates
+rust2rattle uyum --rattle <rattle checkout> <project>       what Rattle will refuse
+```
+
+`--var glam,...` names libraries already ported to Rattle. Every rule, option and number is in
+[the full guide](docs/REHBER.md) (Turkish).
+
+## What it won't do
+
+- **It doesn't compile to Rattle or write proofs.** It gets your code ready; Rattle's compiler and
+  its proof assistant, AnTT, do the rest.
+- **It doesn't redesign your code.** It splits code where it already is. The same engine split by
+  hand, with a few types redesigned, reached 884 ready functions; the tool reaches 772.
+- **The report and `uyum` go by names.** They don't know which type a method is called on, so a
+  method of the same name elsewhere can hide one. Rattle's compiler has the final word.
+- **It doesn't enter closures** and leaves a line that holds a value of another library's type.
+- **Rattle itself is a research preview.** It runs on x86-64 Linux and needs 16 GB of memory to
+  build. See [its README](https://github.com/anthropics/rattle).
+
+If it splits something wrong in your project, [open an issue](https://github.com/cykaan/rust2rattle/issues/new)
+with the function. Patterns that rust-analyzer gets wrong, and Rattle rules that `uyum` misses,
+are the most welcome contributions of all ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Install
 
 ```sh
-rust2rattle kabukla --var glam <proje-klasörü>
+cargo install --git https://github.com/cykaan/rust2rattle
 ```
 
-Dosyaları yerinde değiştirir; önce commit atın. Dış kütüphaneye doğrudan dokunan her şey
-(fonksiyon, metot, tip, `impl ... for`, `extern` bloğu, dış öznitelikli öğe) dosyanın yanındaki
-`<ad>_kabuk.rs` dosyasına taşınır. Bunlara yalnız çağrı yapan fonksiyonlar yerinde kalır ve
-taşınabilir olur. Taşınan öğeler `pub(crate)` olur; kabuk `use super::*` ile dosyayı, dosya
-`pub use kabuk::*` ile kabuğu görür, yani kodun geri kalanı değişmeden derlenir.
+`incelt` also needs rust-analyzer and the standard library's source:
+`rustup component add rust-analyzer rust-src`. `uyum` needs a checkout of
+[Rattle](https://github.com/anthropics/rattle) or [rattle-tr](https://github.com/cykaan/rattle-tr).
+Everything else is one small program, about 5 MB.
 
-Rustreal'in orijinalinde (821 fonksiyon): dışa bağlı 173 → 0, taşınabilir 648 → 684.
-Bütün crate'ler uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı bire bir aynı.
+## Standing on
 
-Yapmadıkları: satır içi `mod x { ... }` içine girmez; taşınan gövdede `super::`/`self::` ile
-başlayan yolları düzeltmez. Dışa dokunan fonksiyonun içindeki saf hesabı `incelt` geri alır.
+[Rattle](https://github.com/anthropics/rattle) by Anthropic, the reason this exists.
+[rust-analyzer](https://rust-analyzer.github.io), which does the hard part of `incelt`, and
+[syn](https://github.com/dtolnay/syn), which reads the code. [C2Rust](https://github.com/immunant/c2rust)
+and [Charon](https://github.com/AeneasVerif/charon) with [Aeneas](https://github.com/AeneasVerif/aeneas),
+which showed that moving real code into a safer world can be a tool, one step at a time. And the
+old idea of a functional core in an imperative shell, which is all a shell here is.
 
-## İncelt: kabuktaki saf hesabı geri almak
+## Made in Türkiye
 
-```sh
-rust2rattle incelt --var glam <proje-klasörü>                                 # bilgisayar crate'leri
-rust2rattle incelt --hedef wasm32-unknown-unknown --var glam <proje-klasörü>  # tarayıcı crate'leri
-```
+Made in Türkiye 🇹🇷 by [Kaan](https://github.com/cykaan) ([@themightybok](https://x.com/themightybok)),
+who also makes [Fl0wers](https://github.com/cykaan/fl0wers) (real cities as game levels),
+[kımıltı](https://github.com/cykaan/kimilti) (motion for `.glb` scenes) and
+[Sculta-TR](https://github.com/cykaan/sculta-tr) (3D modelling for agents, Turkish first).
 
-`kabukla`dan sonra çalışır, dosyaları değiştirir. Kabuktaki her fonksiyonda dışa dokunmayan art
-arda satırları (en az 3) bulur, rust-analyzer'ın "Extract into function" düzeltmesiyle yeni
-fonksiyona çıkarır (parametre ve dönüş tiplerini o yazar), yeni fonksiyon safsa dosyaya taşır.
-Her crate'ten sonra `cargo check --all-features` çalışır; derlenmeyen parça yasaklanır ve crate
-baştan inceltilir, yani sonuçta yalnız derlenen değişiklik kalır.
+The code it rewrites stays yours. Unlike Fl0wers and kımıltı, **credit is required** when you
+ship rust2rattle itself or a work made from its code: keep the line in [NOTICE](NOTICE)
+("rust2rattle, created by Kaan, github.com/cykaan") in your NOTICE file, your documentation or
+your about screen.
 
-Nereye bakar: kabuk fonksiyonunun art arda saf satırları; `for`/`if`/`while`/`match` gövdeleri
-(`#[cfg]`li olanlar dahil: çıkan parça o korumayı taşır); dışa dokunan bir satırın içindeki büyük
-(en az 60 karakter) saf alt ifadeler: argümanlar, işlenenler, atamanın sağ tarafı, koşullar. Yer
-gösteren ifadeye (`self.v`, `&mut x`, metodun alıcısı, `match`/`if let`'in konusu) dokunmaz.
+## License
 
-rust-analyzer'ın sık bozduğu iki kalıp baştan elenir: `self`'ten ödünç alınmış bir değerin
-kapsamında (`for c in &mut self.x`, `if let .. = &mut self.y`, `match self.z`) `self`'i kullanan
-parça (ikinci ödünç alma), ve kendisi dışında tanımlı bir değişkene yazan parça (`i += 1`;
-rust-analyzer onu `&mut` geçirip yanlış kod yazar). Her tur önce tüm özelliklerle derlenir;
-varsayılan derleme yalnız o temizse yapılır.
+[Apache-2.0](LICENSE), with the credit in [NOTICE](NOTICE) that section 4(d) asks every
+redistribution to keep. Use it in any project, open or closed. The rust2rattle name and logo are
+not licensed with the code ([TRADEMARKS.md](TRADEMARKS.md)).
 
-Rustreal'in orijinalinde, `kabukla`dan sonra: taşınabilir 679 → 772, kabuktaki kod 9.927 → 9.461
-satır. Bilgisayar geçişi 46 sn, tarayıcı geçişi 191 sn (elemeden önce yaklaşık 45 dk; webgl tek
-başına 985 sn'den 100 sn'ye, 21 başarısız turdan 1'e, bedeli 1 parça). Bütün crate'ler iki
-özellik takımıyla uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı ve tarayıcıda
-600 karelik oyunun ekran görüntüleri (webgl ve thin) orijinalle bire bir aynı.
-
-Yapmadıkları: dış tipte değeri olan satırı (parametre dış tipteyse) almaz; kapanışların (`|x| ..`)
-içine girmez; kodu yeniden tasarlamaz (elle yapılan Rustreal fork'u 880'e bu sayede çıktı).
-
-Gerekenler: `rust-analyzer` ve `rust-src` (`rustup component add rust-analyzer rust-src`).
-`RUST2RATTLE_RA` ve `RUST2RATTLE_CARGO` başka bir rust-analyzer/cargo göstermek içindir.
-Tarayıcı crate'i (bağımlılıklarında `web-sys` ya da `wasm-bindgen` olan) yalnız tarayıcı
-hedefiyle, diğerleri yalnız bilgisayar hedefiyle işlenir; öbür hedefte kod kapalı kalır.
-
-## Uyum: Rattle derleyicisini beklemeden engelleri bulmak
-
-```sh
-rust2rattle uyum --var glam --rattle <rattle-tr-deposu> <proje-klasörü>
-```
-
-Kabuk dışındaki kodu Rattle'ın Rust lehçesinin (`.rs` dosyaları) kurallarına göre tarar. Kaynaklar
-`rattle/docs/REFERENCE.md` ("What is missing"), `rattle/tests/dialect/README.md` ("Limits") ve
-Rattle'ın kütüphanesi (`rattle/library`) ile depodaki taşınmış kütüphaneler (`kutuphaneler/`).
-
-- **Engel:** `static mut`, `union`, `repr(C/packed/u128/i128)`, `asm!`, `include_bytes!`,
-  `core::arch`, `#[link]`, `extern "system"`, standart olmayan `derive` (prosedürel makro),
-  `build.rs`, yazılmış `clone_from`, `as *const _`, ve Rattle'ın kütüphanesinde hiç tanımlı
-  olmayan metot/fonksiyon adları.
-- **Not:** f32/f64'ün `sin`, `cos`, `atan2`, `hypot`, `exp`, `powf` gibi fonksiyonları. Rattle bunları
-  f64'te hesaplayıp bir kez daha yuvarlar; sonuç Rust'tan son basamakta ayrılabilir.
-
-Rustreal'de (fork): kabuk dışında tek engel fabrikanın program başlatması (`std::process::Command`,
-Rattle'da yok); rust2rattle artık bunu dışa bağlılık sayar, `kabukla` kabuğa taşır. `rr_nav`'da engel yok.
-
-Ad düzeyinde bakar: metodun hangi tipte çağrıldığını bilmez (aynı adlı başka tipin metodu varsa
-kaçırır). Kesin sonuç derleyiciyle alınır.
-
-Ölçülenler (Rustreal, tarayıcıda 600 kare, `rustreal-rattle/bench/tarayici`):
-- Rattle'ın lehçesinde tam sayı taşması programı durdurur (Rust'ın sürüm derlemesi sarar).
-  Taşma denetimleri açık derlenen oyuncu 600 karede hiç durmadı, görüntüler bire bir aynı.
-- `rr_nav`'ın 15 `sin`/`cos`/`atan2`/`hypot` çağrısı Rattle gibi yuvarlanınca ilk 400 kare aynı;
-  600. karede 518.400 pikselin 22'si değişti (en çok 14/255). Gözle görülmez, ama bire bir
-  karşılaştıran testler küçük sapma görür.
-
-## Lisans
-
-[Apache-2.0](LICENSE). Ücretsiz; ticari işlerde de kullanılabilir, değiştirilebilir ve
-dağıtılabilir. Tek şart kredi: rust2rattle'ı ya da ondan türetilen bir işi dağıtan herkes
-[NOTICE](NOTICE) dosyasındaki atfı (rust2rattle ve yapımcısı Kaan, github.com/cykaan) korumak
-zorundadır. Atıf, dağıtılan işin NOTICE dosyasında, belgelerinde ya da kendi gösterdiği bir
-"hakkında" ekranında yer almalıdır (Apache-2.0, madde 4d). Değiştirilen dosyalarda değişikliğin
-yapıldığı belirtilmelidir.
-
-Katkı gönderen herkes, aksini açıkça belirtmedikçe katkısını bu lisansla vermiş sayılır.
+© 2026 Kaan and the rust2rattle contributors.

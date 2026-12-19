@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" width="260" height="260" role="img" aria-label="rust2rattle: a rattlesnake's rattle whose rings turn from rust to clean ivory">
+  <title>rust2rattle</title>
+  <defs>
+    <radialGradient id="pas" cx="40%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#D9783F"/>
+      <stop offset="1" stop-color="#8E3410"/>
+    </radialGradient>
+    <radialGradient id="gecis" cx="40%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#E8B98A"/>
+      <stop offset="1" stop-color="#A8683D"/>
+    </radialGradient>
+    <radialGradient id="kemik" cx="40%" cy="35%" r="75%">
+      <stop offset="0" stop-color="#FBF3E2"/>
+      <stop offset="1" stop-color="#CDBB98"/>
+    </radialGradient>
+  </defs>
+  <circle cx="130" cy="130" r="122" fill="#1F2A24"/>
+  <!-- tail, from the bottom-left, into the rattle -->
+  <path d="M28 214 C 62 206, 78 196, 92 182" fill="none" stroke="#5E7A55" stroke-width="20" stroke-linecap="round"/>
+  <path d="M28 214 C 62 206, 78 196, 92 182" fill="none" stroke="#7E9C70" stroke-width="8" stroke-linecap="round" stroke-dasharray="2 10"/>
+  <!-- rattle rings, rust at the tail, clean bone at the tip -->
+  <g stroke="#14100C" stroke-width="3">
+    <ellipse cx="104" cy="170" rx="28" ry="22" transform="rotate(-40 104 170)" fill="url(#pas)"/>
+    <ellipse cx="126" cy="148" rx="26" ry="21" transform="rotate(-40 126 148)" fill="url(#pas)"/>
+    <ellipse cx="147" cy="127" rx="24" ry="20" transform="rotate(-40 147 127)" fill="url(#gecis)"/>
+    <ellipse cx="167" cy="107" rx="22" ry="18" transform="rotate(-40 167 107)" fill="url(#kemik)"/>
+    <ellipse cx="185" cy="89" rx="19" ry="16" transform="rotate(-40 185 89)" fill="url(#kemik)"/>
+    <ellipse cx="200" cy="74" rx="14" ry="12" transform="rotate(-40 200 74)" fill="url(#kemik)"/>
+  </g>
+  <!-- flecks of rust on the first rings -->
+  <g fill="#5A1E08" opacity="0.8">
+    <circle cx="98" cy="164" r="3"/><circle cx="110" cy="177" r="2.2"/><circle cx="96" cy="178" r="1.8"/>
+    <circle cx="122" cy="141" r="2.4"/><circle cx="132" cy="154" r="1.8"/><circle cx="143" cy="121" r="1.6"/>
+  </g>
+  <!-- a little shine on the clean tip -->
+  <path d="M192 66 q 6 -4 12 -2" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.8"/>
+  <!-- motion lines: it rattles -->
+  <g fill="none" stroke="#E8B98A" stroke-width="4" stroke-linecap="round" opacity="0.9">
+    <path d="M214 50 q 10 -4 16 4"/>
+    <path d="M222 66 q 8 0 12 8"/>
+  </g>
+</svg>
