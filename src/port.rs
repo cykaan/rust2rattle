@@ -76,6 +76,19 @@ pub(crate) fn run(
             ));
         }
         gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+        match crate::turet::expand_serde(&root, &c.dir, &c.pkg) {
+            Ok((changed, problems)) => {
+                if !changed.is_empty() {
+                    gated.push(format!(
+                        "`{}`: serde türetmeleri (`Serialize`/`Deserialize`) düz Rust'a açıldı ({} dosya)",
+                        c.name,
+                        changed.len()
+                    ));
+                }
+                gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+            }
+            Err(e) => gated.push(format!("`{}`: serde türetmeleri açılamadı: {e}", c.name)),
+        }
     }
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
@@ -607,6 +620,59 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
     done
 }
 
+/// Crate'in, Rattle'a çevrilmiş (rattle-tr `kutuphaneler/`) isteğe bağlı bir bağımlılığı açan özellikleri.
+fn optional_ported_features(dir: &Path, module_dir: &Path) -> Vec<String> {
+    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|m| m.parse::<toml::Table>().ok())
+    else {
+        return vec![];
+    };
+    let Some(kut) = module_dir.parent().map(|r| r.join("kutuphaneler")) else {
+        return vec![];
+    };
+    let optional: Vec<String> = doc
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .map(|t| {
+            t.iter()
+                .filter(|(_, v)| v.get("optional").and_then(|o| o.as_bool()) == Some(true))
+                .map(|(k, v)| {
+                    v.get("package")
+                        .and_then(|p| p.as_str())
+                        .unwrap_or(k)
+                        .to_string()
+                })
+                .filter(|p| kut.join(p).join("BUILD.bazel").exists())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = vec![];
+    let features = doc.get("features").and_then(|f| f.as_table());
+    for dep in &optional {
+        let by_value = features.into_iter().flatten().filter_map(|(name, vals)| {
+            let vals = vals.as_array()?;
+            vals.iter()
+                .filter_map(|v| v.as_str())
+                .any(|v| v == format!("dep:{dep}") || v == *dep)
+                .then(|| name.clone())
+        });
+        let found: Vec<String> = by_value.collect();
+        // `dep:` ile anılmayan isteğe bağlı bağımlılığın kendi adında örtük bir özelliği vardır.
+        let names = if found.is_empty() {
+            vec![dep.clone()]
+        } else {
+            found
+        };
+        for n in names {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
 fn has_rattle_feature(dir: &Path) -> bool {
     fs::read_to_string(dir.join("Cargo.toml"))
         .ok()
@@ -838,6 +904,28 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             (rattle_feature, String::new())
         } else {
             (String::new(), String::new())
+        };
+        // İsteğe bağlı bir bağımlılık Rattle'a çevrilmişse onu açan özellik de açılır (ör. `serde`):
+        // yoksa ona bağlı kod (açılmış serde türetmeleri gibi) Rattle'da hiç derlenmezdi.
+        let features = {
+            let mut names: Vec<String> = if features.is_empty() {
+                vec![]
+            } else {
+                vec!["rattle".into()]
+            };
+            names.extend(optional_ported_features(&i.dir, module_dir));
+            if names.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "    crate_features = [{}],\n",
+                    names
+                        .iter()
+                        .map(|f| format!("\"{f}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
         };
         let _ = write!(
             b,

@@ -21,6 +21,7 @@ mod kapat;
 mod kopru;
 mod makro;
 mod port;
+mod turet;
 mod uyum;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
@@ -164,6 +165,13 @@ fn main() {
                     problems.iter().for_each(|p| println!("açılamadı: {p}"));
                 }
                 Err(e) => eprintln!("{}: {e}", c.dir.display()),
+            }
+            match turet::expand_serde(&root, &c.dir, &c.pkg) {
+                Ok((changed, problems)) => {
+                    changed.iter().for_each(|f| println!("serde açıldı: {f}"));
+                    problems.iter().for_each(|p| println!("açılamadı: {p}"));
+                }
+                Err(e) => eprintln!("{}: serde: {e}", c.dir.display()),
             }
         }
         return;
