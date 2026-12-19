@@ -100,6 +100,31 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_item_static(self, s);
     }
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // Rattle: "not supported yet: an impl for `str` or a slice, of another crate's trait or with an
+        // associated type" (ripgrep grep_matcher'de görüldü).
+        let on_slice = match &*i.self_ty {
+            syn::Type::Slice(_) => true,
+            syn::Type::Path(p) => p.path.is_ident("str"),
+            _ => false,
+        };
+        if let (true, Some((_, t, _))) = (on_slice, &i.trait_) {
+            let name = t
+                .segments
+                .last()
+                .map(|s| s.ident.to_string())
+                .unwrap_or_default();
+            let assoc = i.items.iter().any(|x| matches!(x, syn::ImplItem::Type(_)));
+            if assoc || !self.own.contains(&name) {
+                use syn::spanned::Spanned;
+                self.block(
+                    i.self_ty.span(),
+                    format!("`impl {name} for` dilim ya da `str`: Rattle'da henüz yok (başka crate'in trait'i ya da ilişkili tip)"),
+                );
+            }
+        }
+        visit::visit_item_impl(self, i);
+    }
     fn visit_item_union(&mut self, u: &'ast syn::ItemUnion) {
         self.block(u.ident.span(), format!("`union {}`", u.ident));
         visit::visit_item_union(self, u);
@@ -291,6 +316,10 @@ pub(crate) fn unknown_assoc(
 pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     struct D(HashSet<String>);
     impl<'ast> Visit<'ast> for D {
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            self.0.insert(t.ident.to_string());
+            visit::visit_item_trait(self, t);
+        }
         fn visit_signature(&mut self, s: &'ast syn::Signature) {
             self.0.insert(s.ident.to_string());
             visit::visit_signature(self, s);

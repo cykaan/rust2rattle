@@ -95,29 +95,7 @@ pub(crate) fn run(
         })
         .collect();
     infos.sort_by(|a, b| a.rel.cmp(&b.rel));
-    // Rattle'a girmeyen bir crate'e bağlı olan da giremez.
-    loop {
-        let outs: HashSet<String> = infos
-            .iter()
-            .filter(|i| i.out.is_some())
-            .map(|i| i.name.clone())
-            .collect();
-        let known: HashSet<String> = infos.iter().map(|i| i.name.clone()).collect();
-        let mut changed = false;
-        for i in infos.iter_mut().filter(|i| i.out.is_none()) {
-            if let Some(d) = i
-                .path_deps
-                .iter()
-                .find(|d| outs.contains(*d) || !known.contains(*d))
-            {
-                i.out = Some(format!("`{d}`'e bağlı, o Rattle'a girmiyor"));
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    exclude_dependents(&mut infos);
 
     eprintln!("5/6 köprüler ve sınama");
     for i in infos.iter_mut().filter(|i| i.out.is_none()) {
@@ -166,13 +144,50 @@ pub(crate) fn run(
             };
             i.checked
                 .push(format!("{what}: {}", if ok { "geçti" } else { "HATA" }));
+            if !ok && i.out.is_none() {
+                i.out = Some(if extra.is_empty() {
+                    "kabuklamadan sonra derlenmedi".into()
+                } else {
+                    format!(
+                        "köprü Rust'ta denenirken derlenmedi ({} öğe elle yazılmalı)",
+                        i.hand.len()
+                    )
+                });
+            }
         }
     }
+    exclude_dependents(&mut infos);
 
     eprintln!("6/6 Bazel dosyaları");
     let written = bazel(&root, &module_dir, &infos)?;
     print!("{}", summary(&infos, &written));
     Ok(())
+}
+
+/// Rattle'a girmeyen bir crate'e bağlı olan da giremez.
+fn exclude_dependents(infos: &mut [Info]) {
+    loop {
+        let outs: HashSet<String> = infos
+            .iter()
+            .filter(|i| i.out.is_some())
+            .map(|i| i.name.clone())
+            .collect();
+        let known: HashSet<String> = infos.iter().map(|i| i.name.clone()).collect();
+        let mut changed = false;
+        for i in infos.iter_mut().filter(|i| i.out.is_none()) {
+            if let Some(d) = i
+                .path_deps
+                .iter()
+                .find(|d| outs.contains(*d) || !known.contains(*d))
+            {
+                i.out = Some(format!("`{d}`'e bağlı, o Rattle'a girmiyor"));
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 fn info(
@@ -345,6 +360,12 @@ fn write_marked(path: &Path, text: &str, written: &mut Vec<String>) -> Result<()
     Ok(())
 }
 
+/// Crate ya da altındaki bir crate köprüden yabancı kod çağırıyor mu.
+fn foreign_below(name: &str, by_name: &HashMap<&str, &Info>) -> bool {
+    let i = by_name[name];
+    i.bridged || i.path_deps.iter().any(|d| foreign_below(d, by_name))
+}
+
 fn label(rel: &str, target: &str) -> String {
     format!("//{rel}:{target}")
 }
@@ -492,6 +513,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
              load(\"@rattle//bazel:rules.bzl\", \"rattle_library\", \"rattle_test\")\n\
              load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\n"
         );
+        // Yabancı kod çağıran bir crate'in test programı libc ile başlar: Rattle bunu açıkça ister.
+        let test_cc = if foreign_below(&i.name, &by_name) {
+            "    cc_deps = [],\n"
+        } else {
+            ""
+        };
         let (features, rust_deps) = if i.bridged {
             (
                 "    crate_features = [\"rattle\"],\n".to_string(),
@@ -503,7 +530,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         let _ = write!(
             b,
             "# Rattle'da, kanıtsız: derlenir ve testleri çalışır.\nrattle_library(\n    name = \"{n}\",\n{features}    proved = False,\n    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n\n\
-             rattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n    crate = \":{n}\",\n    proved = False,\n)\n",
+             rattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n",
             list(&deps)
         );
         if !i.bridged {

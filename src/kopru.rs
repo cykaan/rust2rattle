@@ -445,7 +445,7 @@ impl Out {
             "{}\npub fn {bridge}({ps}){arrow} {{\n{body}\n}}",
             it.docs.join("\n")
         );
-        let _ = writeln!(self.rt, "    fn {bridge}({ps}){arrow};");
+        let _ = writeln!(self.rt, "    pub safe fn {bridge}({ps}){arrow};");
         // Rattle tarafı: kabuktaki imzanın aynısı
         let _ = writeln!(
             self.wrap,
@@ -719,22 +719,22 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
     types.extend(out.sonuc.iter().map(|n| format!("{n}Sonuc")));
     let mut rt = format!(
         "// `{stem}.rs`'in Rattle'dan görüldüğü hâli; Rust tarafı `{stem}_kopru.rs`. rust2rattle kopru üretti.\n\
-         // Sözleşmeleri kanıtsız kabul edilir (Rattle'da dış kod).\n\n#[rust_path = \"{rust_crate}::kopru_{id}\"]\nextern \"Rust\" {{\n"
+         // Sözleşmeleri kanıtsız kabul edilir (Rattle'da dış kod); Rust tarafı güvenli Rust olduğundan `safe`.\n\n#[rust_path = \"{rust_crate}::kopru_{id}\"]\nunsafe extern \"Rust\" {{\n"
     );
     for t in &types {
-        let _ = writeln!(rt, "    type {t}: Drop;");
+        let _ = writeln!(rt, "    pub type {t}: Drop;");
     }
     if out.used.contains("hata") {
-        rt += "    fn hata_var(h: &Hata) -> bool;\n    fn hata_metni(h: &Hata) -> &str;\n";
+        rt += "    pub safe fn hata_var(h: &Hata) -> bool;\n    pub safe fn hata_metni(h: &Hata) -> &str;\n";
     }
     if out.used.contains("metin") {
-        rt += "    fn metin_al(m: &Metin) -> &str;\n";
+        rt += "    pub safe fn metin_al(m: &Metin) -> &str;\n";
     }
     for n in &out.sonuc {
         let s = snake(n);
         let _ = write!(
             rt,
-            "    fn {s}_sonuc_tamam(r: &{n}Sonuc) -> bool;\n    fn {s}_sonuc_hata(r: &{n}Sonuc) -> &str;\n    fn {s}_sonuc_al(r: {n}Sonuc) -> {n};\n"
+            "    pub safe fn {s}_sonuc_tamam(r: &{n}Sonuc) -> bool;\n    pub safe fn {s}_sonuc_hata(r: &{n}Sonuc) -> &str;\n    pub safe fn {s}_sonuc_al(r: {n}Sonuc) -> {n};\n"
         );
     }
     rt += &out.rt;
