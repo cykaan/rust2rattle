@@ -100,9 +100,8 @@ pub(crate) fn fn_reasons(
     body: &syn::Block,
 ) -> BTreeSet<String> {
     let mut b = BodyVisitor::new(ctx, imports, globs, impl_ty);
-    if sig.unsafety.is_some() {
-        b.reasons.insert("unsafe fonksiyon".into());
-    }
+    // `unsafe` kabuk nedeni değil: Rattle onu derler (kanıtlı derlemede ham işaretçi elle kanıt ister;
+    // `check` bunu not olarak söyler).
     b.visit_signature(sig);
     b.visit_block(body);
     b.reasons.extend(attr_reasons(ctx, imports, globs, attrs));

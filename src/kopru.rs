@@ -558,6 +558,16 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
                     continue;
                 };
                 if Out::shape(&shapes, &this).is_none() {
+                    // Tür kabukta değil (Rattle tarafında tanımlı): metotları köprüden geçemez, Rattle
+                    // derlemesinde eksik kalırdı. Sessizce atlamak yerine elle yazılacak say.
+                    for ii in &im.items {
+                        if let syn::ImplItem::Fn(f) = ii {
+                            out.hand.push(format!(
+                                "{this}::{}: tür kabukta değil, metodu köprüden geçmez",
+                                f.sig.ident
+                            ));
+                        }
+                    }
                     continue;
                 }
                 for ii in &im.items {
@@ -586,9 +596,8 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
                 }
             }
             syn::Item::Impl(im) => {
-                if let Some(this) = ident_of(&im.self_ty, "")
-                    && Out::shape(&shapes, &this).is_some()
-                {
+                // Kabuktaki trait uygulaması (türü nerede tanımlı olursa olsun) köprüden geçmez.
+                if let Some(this) = ident_of(&im.self_ty, "") {
                     out.hand.push(format!(
                         "{this}: `{}` uygulaması",
                         src(&im.trait_.as_ref().unwrap().1)

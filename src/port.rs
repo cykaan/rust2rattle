@@ -61,6 +61,22 @@ pub(crate) fn run(
         .collect();
     let available: &HashSet<String> = &available.union(&ported).cloned().collect();
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
+    // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
+    // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
+    let mut gated = vec![];
+    let mut all = Vec::new();
+    find_crates(&root, &mut all);
+    for c in &all {
+        let (changed, problems) = crate::makro::expand_crate(&c.dir)?;
+        if changed.iter().any(|f| f.ends_with(".rs")) {
+            gated.push(format!(
+                "`{}`: proc makrolar ({}) düz Rust'a açıldı",
+                c.name,
+                crate::makro::EXPANDED.join(", ")
+            ));
+        }
+        gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+    }
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -69,7 +85,9 @@ pub(crate) fn run(
     } else {
         eprintln!("2/6 inceltme atlandı (--no-thin)");
     }
-    let (gated, templates) = gate_slice_impls(&root);
+    let (closed, templates) = gate_slice_impls(&root);
+    gated.extend(closed);
+    gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
@@ -456,24 +474,7 @@ fn gate_slice_impls(root: &Path) -> (Vec<String>, HashMap<String, String>) {
             touched = true;
         }
         if touched {
-            let manifest = c.dir.join("Cargo.toml");
-            if let Ok(m) = fs::read_to_string(&manifest) {
-                let has = m
-                    .parse::<toml::Table>()
-                    .ok()
-                    .is_some_and(|d| d.get("features").and_then(|f| f.get("rattle")).is_some());
-                if !has {
-                    let m = match m.find("\n[features]\n") {
-                        Some(i) => format!(
-                            "{}\n[features]\nrattle = []\n{}",
-                            &m[..i],
-                            &m[i + "\n[features]\n".len()..]
-                        ),
-                        None => format!("{}\n\n[features]\nrattle = []\n", m.trim_end()),
-                    };
-                    let _ = fs::write(&manifest, m);
-                }
-            }
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
         }
     }
     (out, templates)
@@ -957,7 +958,7 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
         }
     }
     if !gated.is_empty() {
-        s += "\n## Rattle derlemesinde kapatılanlar\n\nRattle dilim ya da `str` üzerine başka crate'in trait'ini uygulamayı henüz desteklemiyor; bunlar `#[cfg(not(feature = \"rattle\"))]` ile yalnız Rattle'da kapalı, Rust'ta duruyor.\n\n";
+        s += "\n## Rattle için kaynakta yapılanlar\n\nProc makrolar (Rattle'da yok) aynı anlamdaki düz Rust'a açıldı. Dilim ya da `str` üzerine başka crate'in trait'i (Rattle henüz desteklemiyor) `#[cfg(not(feature = \"rattle\"))]` ile yalnız Rattle'da kapalı, Rust'ta duruyor.\n\n";
         for g in gated {
             let _ = writeln!(s, "- {g}");
         }

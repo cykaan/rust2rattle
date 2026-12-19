@@ -17,7 +17,9 @@ use syn::visit::{self, Visit};
 
 mod incelt;
 mod kabukla;
+mod kapat;
 mod kopru;
+mod makro;
 mod port;
 mod uyum;
 
@@ -110,6 +112,7 @@ fn main() {
             "thin" => "incelt",
             "check" => "uyum",
             "bridge" => "kopru",
+            "expand" | "aç" => "ac",
             "cevir" | "çevir" => "port",
             _ => "",
         };
@@ -147,6 +150,21 @@ fn main() {
         if let Err(e) = kopru::run(Path::new(shell)) {
             eprintln!("rust2rattle kopru: {e}");
             std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "ac") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut crates = Vec::new();
+        find_crates(&root, &mut crates);
+        for c in &crates {
+            match makro::expand_crate(&c.dir) {
+                Ok((changed, problems)) => {
+                    changed.iter().for_each(|f| println!("açıldı: {f}"));
+                    problems.iter().for_each(|p| println!("açılamadı: {p}"));
+                }
+                Err(e) => eprintln!("{}: {e}", c.dir.display()),
+            }
         }
         return;
     }
@@ -652,9 +670,7 @@ impl ItemVisitor<'_> {
         let start = ident.span().start().line;
         let end = body.brace_token.span.close().end().line;
         let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
-        if sig.unsafety.is_some() {
-            b.reasons.insert("unsafe fonksiyon".into());
-        }
+        // `unsafe` kabuk nedeni değil (bkz. kabukla.rs).
         if sig.asyncness.is_some() {
             b.os = true; // Rattle'da async var; kanıtı ise zor (bkz. REFERENCE.md, "Pinning and async").
         }
@@ -896,10 +912,6 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
         }
         visit::visit_expr_field(self, e);
     }
-    fn visit_expr_unsafe(&mut self, u: &'ast syn::ExprUnsafe) {
-        self.reasons.insert("unsafe blok".into());
-        visit::visit_expr_unsafe(self, u);
-    }
     fn visit_expr_await(&mut self, a: &'ast syn::ExprAwait) {
         self.os = true;
         visit::visit_expr_await(self, a);
@@ -1001,7 +1013,7 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
         by_crate.entry(&f.krate).or_default().push(f);
     }
     let mut s = format!("# rust2rattle raporu: `{root}`\n\n");
-    s += "Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `unsafe`/`async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. ";
+    s += "Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. ";
     s += "\"kayan nokta\" ve \"işletim sistemi\" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.\n\n";
     if !available.is_empty() {
         let mut v: Vec<_> = available.iter().cloned().collect();

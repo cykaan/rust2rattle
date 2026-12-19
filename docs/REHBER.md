@@ -218,3 +218,26 @@ Kabuğa taşınan, görünürlüğü olmayan öğeler `pub(super)` olur: yalnız
 kopyalanır; dış olmayanlar (std, projenin crate'leri) ve adıyla hiç geçmeyen (trait) dış içe aktarmalar
 dosyanın sonunda `#[allow(unused_imports)]` ile yerinde de kalır, çünkü kalan kod onların metotlarını
 kullanıyor olabilir.
+
+## Proc makroları açmak (`aç`, `expand`) ve yalnız Rattle'da kapatılanlar
+
+Rattle'da proc makro yok. `rust2rattle aç <proje>` (ve `port`'un ilk adımı) iki yaygın olanı düz
+Rust'a açar: thiserror'ın `#[derive(Error)]`'u → `Display`, `Error` (kaynaklı kollar için `source`)
+ve `#[from]` için `From` uygulamaları; `#[deprecate_until(...)]` → `#[deprecated(...)]`. Desende
+yalnız kullanılan alanlar bağlanır (`#[allow]` gerekmez). İkisi de bağımlılıktan çıkar. Açılan kod
+iki derlemede de aynıdır.
+
+`port` ayrıca `rattle` özelliğiyle, Rust derlemesine dokunmadan, şunları yapar:
+
+- Rattle'ın kütüphanesinde `const` olmayan bir şeyi çağıran `const fn` → Rattle'da `const`'suz ikizi.
+- Rattle'da olmayan bir test bağımlılığını (`[dev-dependencies]`, ör. itertools) kullanan
+  `#[cfg(test)]` modülü → Rattle derlemesinde kapalı.
+- Dilim/`str` üzerine başka crate'in trait'i → kapalı, crate'in kendi kullanımları yeniden yazılır.
+
+`unsafe` artık kabuk nedeni değil: Rattle onu derler. `uyum` kanıtlı derlemede elle kanıt isteyecek
+yerleri not eder: ham işaretçi, fonksiyon imzasında ya da `impl` sınırında `for<'a>`.
+
+Ölçüm (pathfinding, 361 test): `port` onu kabuksuz ve köprüsüz Rattle'a sokar; Rattle'da derlenir,
+testleri geçer, kanıt `connected_components`'teki 5 çağrı dışında her yerde geçer (`impl` sınırında
+`for<'a>`). İki fonksiyonun Rattle ikizi elle yazıldı (Rattle'ın tür denetçisi, türü yalnız genel
+sınırdan gelen değerde metot aramıyor: "types that a generic bound suggests but doesn't force").

@@ -58,14 +58,15 @@ the browser), release build, two cloud CPU cores:
 | **In Rattle itself** | three of the engine's crates built by Rattle's own compiler: pathfinding and file formats compiled, tested and **proved free of undefined behaviour** with no contracts written; physics compiled and its tests passed through the generated bridge to Rapier; animation compiled and tested on the ported `glam` |
 | `port` on the engine (11 crates) | 4 go into Rattle (pathfinding, file formats, physics with its bridge, and animation on the ported `glam`), 7 stay in Rust with the reason (browser players, programs); Bazel builds the Rust side from scratch. In **23 s**, the second run changes nothing |
 | On other people's code | `shell --rattle`, then their own tests: **semver** 38/38, **pathfinding** 361/361, **ripgrep** 1,389/1,389 pass, no new warnings. Blocked functions 33 → 0, 105 → 0, 410 → 2; Rattle blockers left 2, 0, 2 (two build scripts, one `repr(C)`, one call inside a macro) |
-| Ported libraries | `memchr`, `num-traits`, `unicode-ident` and `glam` changed just enough for Rattle (SIMD and build scripts out, `union` → `enum`); their own tests pass in Rust. In Rattle all four compile, and memchr, num-traits and glam pass their tests; **num-traits is proved free of undefined behaviour**. memchr and glam walk raw pointers, so their proofs need hand-written proofs. `port` links them into Bazel by itself |
-| ripgrep's `grep_matcher` in Rattle | `port` closes its `Index` impls on `[u8]` for Rattle and rewrites the crate's own uses; it then compiles and its tests pass in Rattle on the ported memchr |
+| Ported libraries | `memchr`, `num-traits`, `glam`, `unicode-ident` and `rustc-hash` changed just enough for Rattle (SIMD and build scripts out, `union` → `enum`, raw-pointer paths swapped for slice-index code under a `rattle` feature), plus a small safe `indexmap` written for Rattle on std's `HashMap`. Their own tests pass in Rust both ways. In Rattle all of them compile and their tests pass, and **memchr, num-traits, glam, indexmap and rustc-hash are proved free of undefined behaviour**. `port` links them into Bazel by itself |
+| ripgrep's `grep_matcher` in Rattle | `port` closes its `Index` impls on `[u8]` for Rattle and rewrites the crate's own uses; on the ported memchr it compiles, its tests pass, and it is **proved free of undefined behaviour** |
+| **pathfinding** (a popular crate, 361 tests) | `port` opens its two proc macros, gives one `const fn` a twin, skips one test module that needs itertools, and puts it into Rattle **whole, with no shell and no bridge**. Two functions got a hand-written loop version for Rattle. In Rattle it compiles and its tests pass; the proof goes through everything except 5 calls into one module whose `impl` has `for<'a>` bounds, which `check` now flags. In Rust: 361/361, and 357/357 in the Rattle-like build |
 | `bridge` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
 
 ## What it does
 
 - **Tells you where you stand.** For every function: does it call another library, use a macro
-  Rattle doesn't have, use `unsafe`, or call something that does? Libraries you have already
+  Rattle doesn't have, or call something that does? Libraries you have already
   ported (`--var glam`) don't count.
 - **Puts the outside world in a shell.** `shell` moves each function, type and `impl` that
   touches another library into `<file>_kabuk.rs` beside it, with its comments. Callers stay where
@@ -82,7 +83,17 @@ the browser), release build, two cloud CPU cores:
 - **Reads Rattle's own rules.** `check` reads what Rattle's documentation says it lacks
   (`static mut`, `union`, `repr(C)`, `asm!`, `include_bytes!`, procedural macros, `build.rs`,
   starting processes) and every method name against Rattle's library, 4,000 functions and more. It
-  also notes where Rattle's maths rounds differently from Rust's.
+  also notes where Rattle's maths rounds differently from Rust's, and what will compile but need a
+  hand-written proof: raw pointers and `for<'a>` bounds.
+- **Opens procedural macros.** Rattle has none. `expand` (and `port`) turns `thiserror`'s
+  `#[derive(Error)]` into the `Display`, `Error` and `From` impls it would generate, and
+  `#[deprecate_until]` into `#[deprecated]`, then drops the two dependencies. The result is plain
+  Rust, the same in both builds.
+- **Closes for Rattle only what Rattle can't do yet.** Under a `rattle` feature, so the Rust build
+  is untouched: a `const fn` that calls something Rattle's library doesn't have as `const` gets a
+  non-`const` twin; a test module that needs a test-only library Rattle doesn't have (such as
+  itertools) is skipped; an impl of another crate's trait on a slice is closed and the crate's own
+  uses are rewritten.
 - **One command.** `port` runs every step in order: shell, thin, check, bridge, then
   `cargo check` on each bridged crate (normal and through the bridge), and writes the Bazel files
   Rattle builds with: a `MODULE.bazel` that points at your Rattle checkout and fetches the shells'
@@ -112,9 +123,10 @@ rust2rattle thin <project>                                  pull pure code back 
 rust2rattle thin --target wasm32-unknown-unknown <project>  the same, for browser crates
 rust2rattle check --rattle <rattle checkout> <project>      what Rattle will refuse
 rust2rattle bridge <shell.rs>                               the bridge between that shell and Rattle
+rust2rattle expand <project>                                open thiserror and deprecate-until into plain Rust
 ```
 
-Every command also answers to its Turkish name: `çevir`, `kabukla`, `incelt`, `uyum`, `kopru`
+Every command also answers to its Turkish name: `çevir`, `kabukla`, `incelt`, `uyum`, `kopru`, `aç`
 (and `--hedef`, `--var`, `--inceltme` for `--no-thin`). `--ported glam,...` names libraries already ported to Rattle. Every rule, option and number is in
 [the full guide](docs/REHBER.md) (Turkish).
 

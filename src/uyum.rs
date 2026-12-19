@@ -101,6 +101,20 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_item_static(self, s);
     }
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // Rattle kanıtı (pathfinding'de görüldü): "no proof can be generated yet for a call that needs a
+        // bound between lifetimes which the function's trait doesn't have".
+        if let Some(w) = &i.generics.where_clause {
+            for p in &w.predicates {
+                if let syn::WherePredicate::Type(t) = p
+                    && let Some(b) = &t.lifetimes
+                {
+                    self.note(
+                        b.for_token.span,
+                        "`impl` sınırında `for<'a>`: kanıtsız derlenir; bu `impl`'in fonksiyonlarını çağıran yerlerin kanıtı henüz üretilemiyor".into(),
+                    );
+                }
+            }
+        }
         // Rattle: "not supported yet: an impl for `str` or a slice, of another crate's trait or with an
         // associated type" (ripgrep grep_matcher'de görüldü).
         let on_slice = match &*i.self_ty {
@@ -169,9 +183,14 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             syn::Item::Macro(x) => &x.attrs,
             _ => &[],
         };
-        let never = attrs
-            .iter()
-            .any(|a| a.path().is_ident("cfg") && quote_tokens(a).replace(' ', "") == "any()");
+        let never = attrs.iter().any(|a| {
+            // `any()`: hiç derlenmez; `not(feature="rattle")`: Rattle derlemesinde kapalı.
+            a.path().is_ident("cfg")
+                && matches!(
+                    quote_tokens(a).replace(' ', "").as_str(),
+                    "any()" | "not(feature=\"rattle\")"
+                )
+        });
         if !never {
             visit::visit_item(self, item);
         }
@@ -301,15 +320,49 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_impl_item_fn(self, f);
     }
     fn visit_expr_cast(&mut self, c: &'ast syn::ExprCast) {
-        if let syn::Type::Ptr(p) = &*c.ty
-            && matches!(&*p.elem, syn::Type::Infer(_))
-        {
-            self.block(
-                c.as_token.span,
-                "`as *const _` / `as *mut _`: hedef tip yazılmalı".into(),
-            );
+        if let syn::Type::Ptr(p) = &*c.ty {
+            if matches!(&*p.elem, syn::Type::Infer(_)) {
+                self.block(
+                    c.as_token.span,
+                    "`as *const _` / `as *mut _`: hedef tip yazılmalı".into(),
+                );
+            } else {
+                // Rattle kanıtı: "no rule proves this statement: this makes or follows a raw pointer".
+                self.note(
+                    c.as_token.span,
+                    "ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister"
+                        .into(),
+                );
+            }
         }
         visit::visit_expr_cast(self, c);
+    }
+    fn visit_expr_unsafe(&mut self, u: &'ast syn::ExprUnsafe) {
+        self.note(
+            u.unsafe_token.span,
+            "`unsafe` blok: kanıtsız derlenir; kanıtlı derlemede ham işaretçi varsa elle kanıt (proofs/) ister".into(),
+        );
+        visit::visit_expr_unsafe(self, u);
+    }
+    fn visit_signature(&mut self, sig: &'ast syn::Signature) {
+        // Rattle kanıtı fonksiyonun `for<'a>` sınırında durur ("the compiler can't yet check this item's
+        // statement against its source"); trait tanımındaki `for<'a>` sorun değil (num-traits kanıtlandı).
+        struct Hr(Vec<proc_macro2::Span>);
+        impl<'b> Visit<'b> for Hr {
+            fn visit_bound_lifetimes(&mut self, b: &'b syn::BoundLifetimes) {
+                self.0.push(b.for_token.span);
+            }
+            fn visit_type_bare_fn(&mut self, _: &'b syn::TypeBareFn) {}
+        }
+        let mut hr = Hr(vec![]);
+        hr.visit_generics(&sig.generics);
+        for span in hr.0 {
+            self.note(
+                span,
+                format!("`{}` içinde `for<'a>` sınırı: kanıtsız derlenir, kanıtlı derleme bu fonksiyonu henüz denetleyemiyor", sig.ident),
+            );
+        }
+        visit::visit_signature(self, sig);
     }
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
         let name = m.method.to_string();
@@ -317,6 +370,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             self.block(
                 m.method.span(),
                 format!("`.{name}()`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"),
+            );
+        }
+        if name == "as_ptr" || name == "as_mut_ptr" {
+            self.note(
+                m.method.span(),
+                format!("`.{name}()` ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister"),
             );
         }
         if ROUNDED_TWICE.contains(&name.as_str()) {
