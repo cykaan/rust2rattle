@@ -1,3 +1,4 @@
+pub mod kabuk;
 pub mod dunya;
 use glam::Vec3;
 
@@ -23,3 +24,5 @@ pub fn makrolu() -> u32 { serde_json!(1) }
 pub fn makrolu_sarici() -> u32 { makrolu() }
 macro_rules! iki_kat { ($x:expr) => { $x * 2 }; }
 pub fn kendi_makrom(x: u32) -> u32 { iki_kat!(x) }
+pub fn kabugu_kullan() -> f32 { kabuk::kabuk_cagir().x }
+pub fn ic_use() -> u32 { use yerel::ikiyle_carp as Kat; Kat(2) }

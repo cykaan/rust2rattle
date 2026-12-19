@@ -27,8 +27,16 @@ struct Func {
     lines: usize,
     floats: bool,
     os: bool,
+    /// `kabuk.rs` içinde: dış dünyaya açılan ince sınır. Rattle'da dış fonksiyon (FFI) olur;
+    /// sözleşmesi kanıtsız kabul edilir. Onu çağıran fonksiyon bu yüzden dışa bağlı sayılmaz.
+    sinir: bool,
     reasons: BTreeSet<String>,
     calls: BTreeSet<String>,
+}
+
+/// Sınır dosyası: adı `kabuk.rs` olan ya da bir `kabuk/` klasöründe duran dosya.
+fn is_shell(file: &str) -> bool {
+    file.ends_with("kabuk.rs") || file.contains("/kabuk/")
 }
 
 struct Crate {
@@ -287,7 +295,7 @@ impl ItemVisitor<'_> {
             b.reasons.insert("unsafe fonksiyon".into());
         }
         if sig.asyncness.is_some() {
-            b.reasons.insert("async".into());
+            b.os = true; // Rattle'da async var; kanıtı ise zor (bkz. REFERENCE.md, "Pinning and async").
         }
         b.visit_signature(sig);
         b.visit_block(body);
@@ -299,6 +307,7 @@ impl ItemVisitor<'_> {
             lines: end.saturating_sub(start) + 1,
             floats: b.floats,
             os: b.os,
+            sinir: is_shell(&self.file),
             reasons: b.reasons,
             calls: b.calls,
         });
@@ -355,6 +364,8 @@ struct BodyVisitor<'a> {
     imports: &'a HashMap<String, Vec<String>>,
     globs: &'a [String],
     impl_ty: Option<String>,
+    /// Fonksiyonun kendi içindeki `use` satırlarından gelen adlar.
+    inner: HashMap<String, Vec<String>>,
     reasons: BTreeSet<String>,
     calls: BTreeSet<String>,
     floats: bool,
@@ -363,13 +374,13 @@ struct BodyVisitor<'a> {
 
 impl<'a> BodyVisitor<'a> {
     fn new(ctx: &'a CrateCtx<'a>, imports: &'a HashMap<String, Vec<String>>, globs: &'a [String], impl_ty: Option<String>) -> Self {
-        BodyVisitor { ctx, c: ctx.c, imports, globs, impl_ty, reasons: BTreeSet::new(), calls: BTreeSet::new(), floats: false, os: false }
+        BodyVisitor { ctx, c: ctx.c, imports, globs, impl_ty, inner: HashMap::new(), reasons: BTreeSet::new(), calls: BTreeSet::new(), floats: false, os: false }
     }
 
     /// Bir yolun tam kökünü bulur (`Vec3::new` → `glam::Vec3::new`) ve sınıflar.
     fn check(&mut self, segs: Vec<String>) {
         let Some(first) = segs.first() else { return };
-        let full = match self.imports.get(first) {
+        let full = match self.inner.get(first).or_else(|| self.imports.get(first)) {
             Some(imp) => imp.iter().cloned().chain(segs.iter().skip(1).cloned()).collect(),
             None => segs.clone(),
         };
@@ -425,6 +436,14 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
         }
         visit::visit_macro(self, m);
     }
+    fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+        let file = syn::File { shebang: None, attrs: Vec::new(), items: vec![syn::Item::Use(u.clone())] };
+        let (names, globs) = imports(&file);
+        self.inner.extend(names);
+        for g in globs.iter().filter(|g| self.c.external.contains(*g)) {
+            self.reasons.insert(format!("dış kütüphane: {g}"));
+        }
+    }
     fn visit_expr_field(&mut self, e: &'ast syn::ExprField) {
         if let (syn::Expr::Path(base), Some(ty)) = (&*e.base, &self.impl_ty) {
             if base.path.is_ident("self") {
@@ -444,7 +463,7 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
         visit::visit_expr_unsafe(self, u);
     }
     fn visit_expr_await(&mut self, a: &'ast syn::ExprAwait) {
-        self.reasons.insert("async".into());
+        self.os = true;
         visit::visit_expr_await(self, a);
     }
     fn visit_lit_float(&mut self, _: &'ast syn::LitFloat) {
@@ -464,7 +483,7 @@ const STD_METHODS: &[&str] = &[
 fn propagate(funcs: &mut [Func]) {
     loop {
         let mut blocked: HashSet<String> = HashSet::new();
-        for f in funcs.iter().filter(|f| !f.reasons.is_empty()) {
+        for f in funcs.iter().filter(|f| !f.reasons.is_empty() && !f.sinir) {
             match f.name.rsplit_once("::") {
                 Some((_, m)) => {
                     blocked.insert(f.name.clone());
@@ -478,7 +497,7 @@ fn propagate(funcs: &mut [Func]) {
             }
         }
         let mut changed = false;
-        for f in funcs.iter_mut() {
+        for f in funcs.iter_mut().filter(|f| !f.sinir) {
             let me = f.name.rsplit("::").next().unwrap_or(&f.name).to_string();
             let hit: Vec<String> = f
                 .calls
@@ -509,16 +528,23 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
         v.sort();
         s += &format!("Rattle'a taşınmış sayılan kütüphaneler: {}.\n\n", v.join(", "));
     }
-    s += "| Crate | Fonksiyon | Taşınabilir | Dışa bağlı |\n|---|---:|---:|---:|\n";
+    s += "Sınır = `kabuk.rs` dosyalarındaki ince fonksiyonlar: tarayıcıya, ekran kartına ya da başka bir dış kütüphaneye açılan kapı. Rattle'da dış fonksiyon olurlar; sözleşmeleri kanıtsız kabul edilir.\n\n";
+    s += "| Crate | Fonksiyon | Taşınabilir | Sınır | Dışa bağlı |\n|---|---:|---:|---:|---:|\n";
+    let count = |fs: &[&Func]| {
+        let ok = fs.iter().filter(|f| !f.sinir && f.reasons.is_empty()).count();
+        let edge = fs.iter().filter(|f| f.sinir).count();
+        (ok, edge, fs.len() - ok - edge)
+    };
     for (c, fs) in &by_crate {
-        let ok = fs.iter().filter(|f| f.reasons.is_empty()).count();
-        s += &format!("| {c} | {} | {ok} | {} |\n", fs.len(), fs.len() - ok);
+        let (ok, edge, bad) = count(fs);
+        s += &format!("| {c} | {} | {ok} | {edge} | {bad} |\n", fs.len());
     }
-    let total_ok = funcs.iter().filter(|f| f.reasons.is_empty()).count();
-    s += &format!("| **Toplam** | **{}** | **{total_ok}** | **{}** |\n\n", funcs.len(), funcs.len() - total_ok);
+    let all: Vec<&Func> = funcs.iter().collect();
+    let (ok, edge, bad) = count(&all);
+    s += &format!("| **Toplam** | **{}** | **{ok}** | **{edge}** | **{bad}** |\n\n", funcs.len());
 
     let mut causes: BTreeMap<String, usize> = BTreeMap::new();
-    for f in funcs {
+    for f in funcs.iter().filter(|f| !f.sinir) {
         let keys: BTreeSet<String> = f
             .reasons
             .iter()
@@ -541,17 +567,24 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 
     for (c, fs) in &by_crate {
         s += &format!("\n## {c}\n\n### Taşınabilir\n\n");
-        let mut ok: Vec<_> = fs.iter().filter(|f| f.reasons.is_empty()).collect();
+        let mut ok: Vec<_> = fs.iter().filter(|f| !f.sinir && f.reasons.is_empty()).collect();
         ok.sort_by_key(|f| (f.lines, f.name.clone()));
         if ok.is_empty() {
             s += "_yok_\n";
         }
         for f in ok {
-            let fl = format!("{}{}", if f.floats { " · kayan nokta" } else { "" }, if f.os { " · işletim sistemi" } else { "" });
+            let fl = format!("{}{}", if f.floats { " · kayan nokta" } else { "" }, if f.os { " · işletim sistemi/async" } else { "" });
             s += &format!("- `{}` — {}:{} ({} satır{fl})\n", f.name, f.file, f.line, f.lines);
         }
+        let edge: Vec<_> = fs.iter().filter(|f| f.sinir).collect();
+        if !edge.is_empty() {
+            s += "\n### Sınır (kabuk)\n\n";
+            for f in edge {
+                s += &format!("- `{}` — {}:{} ({} satır)\n", f.name, f.file, f.line, f.lines);
+            }
+        }
         s += "\n### Dışa bağlı\n\n";
-        for f in fs.iter().filter(|f| !f.reasons.is_empty()) {
+        for f in fs.iter().filter(|f| !f.sinir && !f.reasons.is_empty()) {
             let rs: Vec<_> = f.reasons.iter().take(3).cloned().collect();
             let more = if f.reasons.len() > 3 { format!(" +{}", f.reasons.len() - 3) } else { String::new() };
             s += &format!("- `{}` — {}{more}\n", f.name, rs.join(", "));
@@ -590,6 +623,9 @@ mod tests {
         assert!(get("Dunya::say").reasons.is_empty(), "dış olmayan alan");
         assert!(get("Dunya::yeni").reasons.contains("dış kütüphane: glam (glob)"));
         assert!(get("kendi_makrom").reasons.is_empty(), "crate'in kendi makrosu");
+        assert!(get("kabuk_cagir").sinir && !get("kabuk_cagir").reasons.is_empty());
+        assert!(get("kabugu_kullan").reasons.is_empty(), "kabuğu çağıran dışa bağlı sayılmaz");
+        assert!(get("ic_use").reasons.is_empty(), "fonksiyon içindeki use");
 
         // glam Rattle'a taşınmış sayılınca glam'a bağlı her şey açılmalı.
         let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]));

@@ -12,13 +12,17 @@ Bir fonksiyon şu durumlarda **dışa bağlı** sayılır:
 
 - **Dış kütüphane:** `Cargo.toml`'da `path = ...` ile gelmeyen bir kütüphaneyi kullanıyorsa. Bu, üç yoldan olabilir: doğrudan çağırarak, `use x::*` ile toplu içe aktararak ya da dış tipte bir alana (`self.alan`) dokunarak.
 - **Makro:** Rattle'ın standart kütüphanesinde olmayan bir makro kullanıyorsa (`format!`, `println!`, `vec!` gibi olanlar Rattle'da da var).
-- **`unsafe` ya da `async`.**
+- **`unsafe`.**
 - **Dolaylı:** Dışa bağlı başka bir fonksiyonu çağırıyorsa.
 
 Şu iki durum ise engel değildir, rapora sadece not olarak düşülür:
 
 - **Kayan nokta (`f32`/`f64`):** Rattle'da var, ama kanıtı daha zor.
-- **İşletim sistemi (`std::fs`, `std::net`, `std::thread`…):** Rattle'ın std'sinde var, ama kanıtı daha zor.
+- **İşletim sistemi (`std::fs`, `std::net`, `std::thread`…) ve `async`:** Rattle'da var, ama kanıtı daha zor.
+
+Bir de **sınır**: `kabuk.rs` dosyalarındaki ya da bir `kabuk/` klasöründeki fonksiyonlar. Bunlar tarayıcıya, ekran kartına ya da dış bir kütüphaneye açılan ince kapılardır; Rattle'da dış fonksiyon (FFI) olurlar ve sözleşmeleri kanıtsız kabul edilir. Onları çağıran fonksiyon dışa bağlı sayılmaz.
+
+`--var glam,serde` seçeneği, Rattle'a taşınmış (paket deposunda olan) kütüphaneleri engel saymaz.
 
 Testler (`#[test]`, `#[cfg(test)]`) taşınmaz, raporda da yer almaz. İleride sözleşmeler bunlardan çıkarılacak.
 
