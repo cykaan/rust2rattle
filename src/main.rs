@@ -38,15 +38,26 @@ struct Crate {
 }
 
 fn main() {
-    let root = std::env::args().nth(1).unwrap_or_else(|| ".".into());
-    let (funcs, skipped) = analyze(Path::new(&root));
-    print!("{}", report(&root, &funcs, &skipped));
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--var glam,serde`: Rattle'a taşınmış (paket deposunda olan) kütüphaneler; engel sayılmaz.
+    let mut available = HashSet::new();
+    if let Some(i) = args.iter().position(|a| a == "--var") {
+        let list = args.get(i + 1).cloned().unwrap_or_default();
+        available.extend(list.split(',').filter(|x| !x.is_empty()).map(|x| x.replace('-', "_")));
+        args.drain(i..(i + 2).min(args.len()));
+    }
+    let root = args.first().cloned().unwrap_or_else(|| ".".into());
+    let (funcs, skipped) = analyze(Path::new(&root), &available);
+    print!("{}", report(&root, &funcs, &skipped, &available));
 }
 
 /// Bütün crate'leri bulur, fonksiyonları toplar ve dolaylı bağımlılıkları işler.
-fn analyze(root: &Path) -> (Vec<Func>, Vec<String>) {
+fn analyze(root: &Path, available: &HashSet<String>) -> (Vec<Func>, Vec<String>) {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
+    for c in &mut crates {
+        c.external.retain(|d| !available.contains(d));
+    }
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut funcs = Vec::new();
     let mut skipped = Vec::new();
@@ -67,9 +78,9 @@ fn analyze(root: &Path) -> (Vec<Func>, Vec<String>) {
             }
         }
         // 1. geçiş: crate'in kendi tipleri ve dış tipte alanları.
-        let mut ctx = CrateCtx { c, local_types: HashSet::new(), ext_fields: HashMap::new() };
+        let mut ctx = CrateCtx { c, local_macros: HashSet::new(), local_types: HashSet::new(), ext_fields: HashMap::new() };
         for (_, ast, _, _) in &parsed {
-            let mut t = TypeNames(&mut ctx.local_types);
+            let mut t = TypeNames(&mut ctx.local_types, &mut ctx.local_macros);
             t.visit_file(ast);
         }
         for (_, ast, imports, globs) in &parsed {
@@ -179,6 +190,8 @@ fn imports(ast: &syn::File) -> (HashMap<String, Vec<String>>, Vec<String>) {
 
 struct CrateCtx<'a> {
     c: &'a Crate,
+    /// Crate'in kendi `macro_rules!` makroları: Rattle bunları da derler.
+    local_macros: HashSet<String>,
     /// Crate'in kendi tanımladığı tip adları (glob ile gelen dış adlardan ayırmak için).
     local_types: HashSet<String>,
     /// Tip → (alan → neden): dış kütüphane tipinde alanlar, örn. `World.world` → rapier3d.
@@ -192,8 +205,15 @@ const PRELUDE: &[&str] = &[
     "FnMut", "FnOnce", "Sized", "Send", "Sync", "Drop", "ToString", "AsRef", "AsMut", "ToOwned", "Extend",
 ];
 
-struct TypeNames<'a>(&'a mut HashSet<String>);
+struct TypeNames<'a>(&'a mut HashSet<String>, &'a mut HashSet<String>);
 impl<'ast> Visit<'ast> for TypeNames<'_> {
+    fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) {
+        if m.mac.path.is_ident("macro_rules") {
+            if let Some(name) = &m.ident {
+                self.1.insert(name.to_string());
+            }
+        }
+    }
     fn visit_item_struct(&mut self, i: &'ast syn::ItemStruct) {
         self.0.insert(i.ident.to_string());
     }
@@ -400,7 +420,7 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         let name = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-        if !OK_MACROS.contains(&name.as_str()) {
+        if !OK_MACROS.contains(&name.as_str()) && !self.ctx.local_macros.contains(&name) {
             self.reasons.insert(format!("makro: {name}!"));
         }
         visit::visit_macro(self, m);
@@ -476,7 +496,7 @@ fn propagate(funcs: &mut [Func]) {
     }
 }
 
-fn report(root: &str, funcs: &[Func], skipped: &[String]) -> String {
+fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<String>) -> String {
     let mut by_crate: BTreeMap<&str, Vec<&Func>> = BTreeMap::new();
     for f in funcs {
         by_crate.entry(&f.krate).or_default().push(f);
@@ -484,6 +504,11 @@ fn report(root: &str, funcs: &[Func], skipped: &[String]) -> String {
     let mut s = format!("# İkiz raporu: `{root}`\n\n");
     s += "Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `unsafe`/`async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. ";
     s += "\"kayan nokta\" ve \"işletim sistemi\" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.\n\n";
+    if !available.is_empty() {
+        let mut v: Vec<_> = available.iter().cloned().collect();
+        v.sort();
+        s += &format!("Rattle'a taşınmış sayılan kütüphaneler: {}.\n\n", v.join(", "));
+    }
     s += "| Crate | Fonksiyon | Taşınabilir | Dışa bağlı |\n|---|---:|---:|---:|\n";
     for (c, fs) in &by_crate {
         let ok = fs.iter().filter(|f| f.reasons.is_empty()).count();
@@ -547,7 +572,7 @@ mod tests {
 
     #[test]
     fn ornek_proje() {
-        let (funcs, skipped) = analyze(Path::new("tests/ornek"));
+        let (funcs, skipped) = analyze(Path::new("tests/ornek"), &HashSet::new());
         assert!(skipped.is_empty());
         let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n} yok"));
         assert!(get("topla").reasons.is_empty());
@@ -564,5 +589,12 @@ mod tests {
         assert!(get("Dunya::ilerlet").reasons.iter().any(|r| r.contains("self.motor")), "dış tipte alan");
         assert!(get("Dunya::say").reasons.is_empty(), "dış olmayan alan");
         assert!(get("Dunya::yeni").reasons.contains("dış kütüphane: glam (glob)"));
+        assert!(get("kendi_makrom").reasons.is_empty(), "crate'in kendi makrosu");
+
+        // glam Rattle'a taşınmış sayılınca glam'a bağlı her şey açılmalı.
+        let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]));
+        let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap();
+        assert!(get("vektor").reasons.is_empty() && get("sarici").reasons.is_empty());
+        assert!(get("Dunya::ilerlet").reasons.is_empty() && get("Dunya::yeni").reasons.is_empty());
     }
 }
