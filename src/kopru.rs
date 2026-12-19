@@ -42,6 +42,7 @@ struct Shape {
     derives: Vec<String>,
     docs: Vec<String>,
     pub_fields: bool,
+    vis: String,
 }
 
 #[derive(Default)]
@@ -210,6 +211,7 @@ fn zero(s: &str) -> &'static str {
 /// Bir yöntem ya da serbest fonksiyon. `this`: yapının adı (yöntemse).
 struct Item<'a> {
     this: Option<&'a str>,
+    vis: String,
     sig: &'a syn::Signature,
     docs: Vec<String>,
 }
@@ -230,6 +232,19 @@ fn docs(attrs: &[syn::Attribute]) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn shown(v: &syn::Visibility) -> bool {
+    !matches!(v, syn::Visibility::Inherited)
+}
+
+/// `pub `, `pub(crate) ` ya da boş.
+fn vis_src(v: &syn::Visibility) -> String {
+    if shown(v) {
+        format!("{} ", src(v))
+    } else {
+        String::new()
+    }
 }
 
 /// Kaynaktaki hâliyle (rustfmt sonra düzeltir).
@@ -279,6 +294,10 @@ impl Out {
                         &mut wrap_args,
                     )?;
                     recv = real_args.pop();
+                    // Opak tip köprüde kendi kutusunda: gerçek değer `.0`; yöntem çağrısı referansı kendi alır.
+                    if matches!(ty, Ty::Opaque(..)) {
+                        recv = Some("s.0".into());
+                    }
                 }
                 syn::FnArg::Typed(p) => {
                     let syn::Pat::Ident(name) = &*p.pat else {
@@ -301,7 +320,7 @@ impl Out {
         }
         let call = match (&recv, it.this) {
             (Some(r), _) => format!("{r}.{}({})", sig.ident, real_args.join(", ")),
-            (None, Some(t)) => format!("{t}::{}({})", sig.ident, real_args.join(", ")),
+            (None, Some(t)) => format!("super::{t}::{}({})", sig.ident, real_args.join(", ")),
             (None, None) => format!("super::{}({})", sig.ident, real_args.join(", ")),
         };
         let kcall = |extra: &str| {
@@ -316,7 +335,11 @@ impl Out {
             Ty::Unit => (String::new(), call, kcall("")),
             Ty::Scalar(s) => (s.clone(), call, kcall("")),
             Ty::Str => ("&str".into(), call, kcall("")),
-            Ty::Opaque(n, None) => (n.clone(), call, format!("{n}({})", kcall(""))),
+            Ty::Opaque(n, None) => (
+                n.clone(),
+                format!("{n}({call})"),
+                format!("{n}({})", kcall("")),
+            ),
             Ty::Handle(n) => {
                 self.used.insert("tablo");
                 (
@@ -391,7 +414,7 @@ impl Out {
                 let k = kcall("");
                 (
                     format!("{n}Sonuc"),
-                    format!("{n}Sonuc({call})"),
+                    format!("{n}Sonuc({call}.map({n}))"),
                     format!(
                         "let r = {k};\nif kopru::{s}_sonuc_tamam(&r) {{ Ok({n}(kopru::{s}_sonuc_al(r))) }} else {{ Err(kopru::{s}_sonuc_hata(&r).to_string()) }}"
                     ),
@@ -426,8 +449,9 @@ impl Out {
         // Rattle tarafı: kabuktaki imzanın aynısı
         let _ = writeln!(
             self.wrap,
-            "{}\npub {} {{\n{wbody}\n}}",
+            "{}\n{}{} {{\n{wbody}\n}}",
             it.docs.join("\n"),
+            it.vis,
             src(sig)
         );
         self.bridged += 1;
@@ -472,11 +496,15 @@ impl Out {
                 format!("{n}.to_string()"),
                 format!("&{name}"),
             ),
-            Ty::Opaque(t, None) => (t.clone(), n.to_string(), format!("{name}.0")),
-            Ty::Opaque(t, Some(false)) => (format!("&{t}"), n.to_string(), format!("&{name}.0")),
-            Ty::Opaque(t, Some(true)) => {
-                (format!("&mut {t}"), n.to_string(), format!("&mut {name}.0"))
+            Ty::Opaque(t, None) => (t.clone(), format!("{n}.0"), format!("{name}.0")),
+            Ty::Opaque(t, Some(false)) => {
+                (format!("&{t}"), format!("&{n}.0"), format!("&{name}.0"))
             }
+            Ty::Opaque(t, Some(true)) => (
+                format!("&mut {t}"),
+                format!("&mut {n}.0"),
+                format!("&mut {name}.0"),
+            ),
             Ty::Handle(t) => {
                 self.used.insert("tablo");
                 (
@@ -494,27 +522,13 @@ impl Out {
     }
 }
 
-/// Kabuk dosyasının yanındaki üç dosyanın yolu: Rust tarafı, `.rt`, Rattle tarafı.
-pub fn paths(shell: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let dir = shell.parent().unwrap_or(Path::new("."));
-    let stem = shell
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("kabuk");
-    (
-        dir.join(format!("{stem}_kopru.rs")),
-        dir.join("kopru.rt"),
-        dir.join(format!("rattle_{stem}.rs")),
-    )
-}
-
 /// `rust_path`: Rust tarafı crate'inin adı (Bazel'de `<paket>_rust`).
-pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String> {
+pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Out, String> {
     let file = syn::parse_file(text).map_err(|e| format!("kabuk okunamadı: {e}"))?;
     let mut shapes = vec![];
     for item in &file.items {
         let syn::Item::Struct(s) = item else { continue };
-        if !matches!(s.vis, syn::Visibility::Public(_)) {
+        if !shown(&s.vis) {
             continue;
         }
         let mut derives = vec![];
@@ -531,10 +545,8 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
             copy: derives.iter().any(|d| d == "Copy"),
             derives,
             docs: docs(&s.attrs),
-            pub_fields: s
-                .fields
-                .iter()
-                .any(|f| matches!(f.vis, syn::Visibility::Public(_))),
+            vis: vis_src(&s.vis),
+            pub_fields: s.fields.iter().any(|f| shown(&f.vis)),
         });
     }
     let mut out = Out::default();
@@ -550,10 +562,11 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
                 }
                 for ii in &im.items {
                     let syn::ImplItem::Fn(f) = ii else { continue };
-                    if !matches!(f.vis, syn::Visibility::Public(_)) {
+                    if !shown(&f.vis) {
                         continue;
                     }
                     let it = Item {
+                        vis: vis_src(&f.vis),
                         this: Some(&this),
                         sig: &f.sig,
                         docs: docs(&f.attrs),
@@ -563,7 +576,8 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
                         out.hand.push(format!("{this}::{}: {why}", f.sig.ident));
                         let _ = writeln!(
                             out.wrap,
-                            "pub {} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
+                            "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
+                            vis_src(&f.vis),
                             src(&f.sig)
                         );
                     }
@@ -581,8 +595,9 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
                     ));
                 }
             }
-            syn::Item::Fn(f) if matches!(f.vis, syn::Visibility::Public(_)) => {
+            syn::Item::Fn(f) if shown(&f.vis) => {
                 let it = Item {
+                    vis: vis_src(&f.vis),
                     this: None,
                     sig: &f.sig,
                     docs: docs(&f.attrs),
@@ -592,14 +607,15 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
                     out.hand.push(format!("{}: {why}", f.sig.ident));
                     let _ = writeln!(
                         out.wrap,
-                        "pub {} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
+                        "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
+                        vis_src(&f.vis),
                         src(&f.sig)
                     );
                 }
                 let w = out.wrap.split_off(before);
                 items_wrap.push((None, w));
             }
-            syn::Item::Const(c) if matches!(c.vis, syn::Visibility::Public(_)) => {
+            syn::Item::Const(c) if shown(&c.vis) => {
                 out.hand.push(format!("{}: sabit", c.ident));
             }
             syn::Item::Mod(m) if m.ident == "kopru" => {}
@@ -649,7 +665,10 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
          #![allow(dead_code, unused_imports)]\n\nuse super::*;\n"
     );
     if !opaque.is_empty() {
-        let _ = writeln!(rust, "pub use super::{{{}}};", opaque.join(", "));
+        // Kabuğun tipleri `pub(crate)` olabilir; Rattle'a açık kendi kutuları.
+        for o in &opaque {
+            let _ = writeln!(rust, "pub struct {o}(super::{o});");
+        }
     }
     if out.used.contains("hata") {
         rust += "\n/// Bir işin hatası (yoksa yok).\npub struct Hata(Option<String>);\npub fn hata_var(h: &Hata) -> bool {\nh.0.is_some()\n}\npub fn hata_metni(h: &Hata) -> &str {\nh.0.as_deref().unwrap_or(\"\")\n}\n";
@@ -700,7 +719,7 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
     types.extend(out.sonuc.iter().map(|n| format!("{n}Sonuc")));
     let mut rt = format!(
         "// `{stem}.rs`'in Rattle'dan görüldüğü hâli; Rust tarafı `{stem}_kopru.rs`. rust2rattle kopru üretti.\n\
-         // Sözleşmeleri kanıtsız kabul edilir (Rattle'da dış kod).\n\n#[rust_path = \"{rust_crate}::kopru\"]\nextern \"Rust\" {{\n"
+         // Sözleşmeleri kanıtsız kabul edilir (Rattle'da dış kod).\n\n#[rust_path = \"{rust_crate}::kopru_{id}\"]\nextern \"Rust\" {{\n"
     );
     for t in &types {
         let _ = writeln!(rt, "    type {t}: Drop;");
@@ -724,7 +743,7 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
     // Rattle tarafı
     let mut wrap = format!(
         "//! Rattle derlemesinde `{stem}.rs`'in yerine geçer: arayüz aynı, içi `kopru.rt` üzerinden Rust\n\
-         //! tarafına (`{stem}_kopru.rs`) gider. rust2rattle kopru üretti.\n\nuse crate::kopru;\n"
+         //! tarafına (`{stem}_kopru.rs`) gider. rust2rattle kopru üretti.\n\nuse crate::kopru_{id} as kopru;\n"
     );
     if out.used.contains("duz") {
         wrap += "\nfn duz<T: Copy, const N: usize>(v: &[[T; N]]) -> Vec<T> {\nv.iter().flatten().copied().collect()\n}\n";
@@ -744,12 +763,13 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
                 .collect();
             let _ = writeln!(
                 wrap,
-                "#[derive({})]\npub struct {}(u64);",
+                "#[derive({})]\n{}struct {}(u64);",
                 keep.join(", "),
+                s.vis,
                 s.name
             );
         } else {
-            let _ = writeln!(wrap, "pub struct {0}(kopru::{0});", s.name);
+            let _ = writeln!(wrap, "{}struct {1}(kopru::{1});", s.vis, s.name);
         }
         let methods: String = items_wrap
             .iter()
@@ -769,17 +789,132 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str) -> Result<Out, String>
     Ok(out)
 }
 
-/// Komut: üç dosyayı yazar, kabuğa `mod kopru` satırını ekler, crate kökü için gereken satırları yazdırır.
-pub fn run(shell: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(shell).map_err(|e| format!("{}: {e}", shell.display()))?;
+/// Bir kabuğun köprüsü kurulduktan sonra: kaç fonksiyon geçti, neler elle kaldı.
+pub struct Bridged {
+    pub id: String,
+    pub bridged: usize,
+    pub hand: Vec<String>,
+    /// Zaten kurulmuştu, dokunulmadı.
+    pub already: bool,
+}
+
+/// Kabuk dosyasının crate içindeki kimliği: `src/`'ye göre yolu, `/` yerine `_` (`motor/fizik_kabuk.rs`
+/// → `motor_fizik_kabuk`). Rattle'da modül adı `kopru_<kimlik>` olur.
+fn shell_id(src: &Path, shell: &Path) -> String {
+    shell
+        .strip_prefix(src)
+        .unwrap_or(shell)
+        .with_extension("")
+        .to_string_lossy()
+        .replace(['/', '\\', '-'], "_")
+}
+
+/// `lib.rs`'ten kabuğa giden modül zinciri: (bildiren dosya, modülün adı) sırasıyla; sonuncusu
+/// kabuğun kendisini bildirir.
+fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> Option<Vec<(PathBuf, String)>> {
+    if depth > 12 {
+        return None;
+    }
+    let ast = syn::parse_file(&std::fs::read_to_string(file).ok()?).ok()?;
+    let dir = file.parent()?;
+    for item in &ast.items {
+        let syn::Item::Mod(m) = item else { continue };
+        if m.content.is_some() {
+            continue;
+        }
+        let name = m.ident.to_string();
+        let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+            syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) => Some(s.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let (child, child_mod_rs) = match path_attr {
+            Some(p) => (dir.join(p), true),
+            None => {
+                let base = if mod_rs {
+                    dir.to_path_buf()
+                } else {
+                    dir.join(file.file_stem()?)
+                };
+                let a = base.join(format!("{name}.rs"));
+                if a.exists() {
+                    (a, false)
+                } else {
+                    (base.join(&name).join("mod.rs"), true)
+                }
+            }
+        };
+        let Ok(child) = std::fs::canonicalize(&child) else {
+            continue;
+        };
+        if child == target {
+            return Some(vec![(file.to_path_buf(), name)]);
+        }
+        if let Some(mut rest) = chain(&child, child_mod_rs, target, depth + 1) {
+            rest.insert(0, (file.to_path_buf(), name));
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// `from` klasöründen `to` dosyasına göreli yol (ikisi de aynı crate'te).
+pub(crate) fn relative(from: &Path, to: &Path) -> String {
+    let f: Vec<_> = from.components().collect();
+    let t: Vec<_> = to.components().collect();
+    let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut p = PathBuf::new();
+    for _ in common..f.len() {
+        p.push("..");
+    }
+    for c in &t[common..] {
+        p.push(c);
+    }
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// Bir kabuğun köprüsünü kurar: üç dosyayı yazar, kabuğu bildiren dosyayı, üst modülleri, `lib.rs`'i
+/// ve Cargo.toml'un özelliklerini bağlar. Aynı kabukta ikinci kez çalışınca dokunmaz.
+pub fn bridge(shell: &Path) -> Result<Bridged, String> {
+    let shell = std::fs::canonicalize(shell).map_err(|e| format!("{}: {e}", shell.display()))?;
+    let text = std::fs::read_to_string(&shell).map_err(|e| e.to_string())?;
+    let crate_dir = shell
+        .ancestors()
+        .skip(1)
+        .find(|d| d.join("Cargo.toml").exists())
+        .ok_or("Cargo.toml bulunamadı")?
+        .to_path_buf();
+    let src_dir = crate_dir.join("src");
+    let lib = src_dir.join("lib.rs");
+    let id = shell_id(&src_dir, &shell);
+    let module = format!("kopru_{id}");
+    let dir = shell.parent().unwrap();
     let stem = shell
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("kabuk")
         .to_string();
-    let pkg = crate_name(shell).ok_or("Cargo.toml bulunamadı")?;
-    let out = generate(&text, &format!("{pkg}_rust"), &stem)?;
-    let (rust, rt, wrap) = paths(shell);
+    let rust = dir.join(format!("{stem}_kopru.rs"));
+    let rt = src_dir.join(format!("{module}.rt"));
+    let wrap = dir.join(format!("rattle_{stem}.rs"));
+    let lib_text = std::fs::read_to_string(&lib)
+        .map_err(|_| "kütüphane değil (src/lib.rs yok)".to_string())?;
+    if lib_text.contains(&format!("mod {module};")) {
+        return Ok(Bridged {
+            id,
+            bridged: 0,
+            hand: vec![],
+            already: true,
+        });
+    }
+    let links = chain(&lib, true, &shell, 0).ok_or("kabuk lib.rs'ten modül olarak bulunamadı")?;
+    let pkg = crate_name(&shell).ok_or("paket adı okunamadı")?;
+    let out = generate(&text, &format!("{pkg}_rust"), &stem, &id)?;
     for (p, t) in [(&rust, &out.rust), (&rt, &out.rt), (&wrap, &out.wrap)] {
         std::fs::write(p, t).map_err(|e| format!("{}: {e}", p.display()))?;
     }
@@ -788,34 +923,122 @@ pub fn run(shell: &Path) -> Result<(), String> {
         .arg(&rust)
         .arg(&wrap)
         .status();
-    let rust_name = rust.file_name().unwrap().to_string_lossy();
-    if !text.contains("mod kopru") {
+
+    // 1. Kabuğa Rust tarafı modülü.
+    if !text.contains("mod kopru;") {
         let line = format!(
-            "\n// Rattle'ın çağırdığı Rust tarafı (rust2rattle kopru).\n#[cfg(feature = \"kopru\")]\n#[path = \"{rust_name}\"]\npub mod kopru;\n"
+            "\n// Rattle'ın çağırdığı Rust tarafı (rust2rattle kopru).\n#[cfg(feature = \"kopru\")]\n#[path = \"{stem}_kopru.rs\"]\npub mod kopru;\n"
         );
-        std::fs::write(shell, text.clone() + &line).map_err(|e| e.to_string())?;
+        std::fs::write(&shell, text + &line).map_err(|e| e.to_string())?;
+    }
+
+    // 2. Kabuğu bildiren dosya: Rattle'da (ve `kopru-dene`'de) kabuğun yerine Rattle tarafı geçer.
+    let (decl, name) = links.last().unwrap().clone();
+    let decl_text = std::fs::read_to_string(&decl).map_err(|e| e.to_string())?;
+    let ast = syn::parse_file(&decl_text).map_err(|e| e.to_string())?;
+    let item = ast
+        .items
+        .iter()
+        .find_map(|i| match i {
+            syn::Item::Mod(m) if m.ident == name && m.content.is_none() => Some(m),
+            _ => None,
+        })
+        .unwrap();
+    use syn::spanned::Spanned;
+    let first = item
+        .attrs
+        .first()
+        .map_or(item.span(), |a| a.span())
+        .start()
+        .line;
+    let last = item.span().end().line;
+    let ddir = decl.parent().unwrap();
+    let (s_rel, w_rel) = (relative(ddir, &shell), relative(ddir, &wrap));
+    let vis = vis_src(&item.vis);
+    let block = format!(
+        "// Rattle'da (ve `kopru-dene` ile Rust'ta) kabuğun yerine köprüden geçen hâli (rust2rattle kopru).\n\
+         #[cfg_attr(any(feature = \"rattle\", feature = \"kopru-dene\"), path = \"{w_rel}\")]\n\
+         #[cfg_attr(not(any(feature = \"rattle\", feature = \"kopru-dene\")), path = \"{s_rel}\")]\n\
+         {vis}mod {name};\n\
+         #[cfg(feature = \"kopru-dene\")]\n#[path = \"{s_rel}\"]\nmod gercek_{name};\n\
+         #[cfg(all(feature = \"kopru\", not(feature = \"kopru-dene\")))]\npub use {name}::kopru as {module};\n\
+         #[cfg(feature = \"kopru-dene\")]\npub use gercek_{name}::kopru as {module};"
+    );
+    let mut lines: Vec<String> = decl_text.lines().map(String::from).collect();
+    lines.splice(first - 1..last, [block]);
+    std::fs::write(&decl, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+
+    // 3. Üst modüller `kopru_<kimlik>`'i köke kadar açar; kök Rattle'da `.rt`'yi modül yapar.
+    for (file, child) in links[..links.len() - 1].iter().rev() {
+        let t = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        let add = format!("\n#[cfg(feature = \"kopru\")]\npub use {child}::{module};\n");
+        if !t.contains(add.trim()) {
+            std::fs::write(file, t + &add).map_err(|e| e.to_string())?;
+        }
+    }
+    let t = std::fs::read_to_string(&lib).map_err(|e| e.to_string())?;
+    let add = format!(
+        "\n// Rattle'da köprünün bildirimi: `{module}.rt` (rust2rattle kopru).\n#[cfg(all(feature = \"rattle\", not(feature = \"kopru\")))]\nmod {module};\n"
+    );
+    std::fs::write(&lib, t + &add).map_err(|e| e.to_string())?;
+
+    // 4. Cargo özellikleri.
+    let manifest = crate_dir.join("Cargo.toml");
+    let m = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
+    let doc: toml::Table = m.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
+    let have = doc.get("features").and_then(|f| f.as_table());
+    let missing: Vec<&str> = [
+        ("kopru", "kopru = []"),
+        ("kopru-dene", "kopru-dene = [\"kopru\"]"),
+        ("rattle", "rattle = []"),
+    ]
+    .into_iter()
+    .filter(|(k, _)| !have.is_some_and(|h| h.contains_key(*k)))
+    .map(|(_, l)| l)
+    .collect();
+    if !missing.is_empty() {
+        let lines = missing.join("\n");
+        let m = match m.find("\n[features]\n") {
+            Some(i) => format!(
+                "{}\n[features]\n{lines}\n{}",
+                &m[..i],
+                &m[i + "\n[features]\n".len()..]
+            ),
+            None if m.starts_with("[features]\n") => {
+                format!("[features]\n{lines}\n{}", &m["[features]\n".len()..])
+            }
+            None => format!("{}\n[features]\n{lines}\n", m.trim_end()),
+        };
+        std::fs::write(&manifest, m).map_err(|e| e.to_string())?;
+    }
+    Ok(Bridged {
+        id,
+        bridged: out.bridged,
+        hand: out.hand,
+        already: false,
+    })
+}
+
+/// Komut: tek kabuğun köprüsü.
+pub fn run(shell: &Path) -> Result<(), String> {
+    let b = bridge(shell)?;
+    if b.already {
+        println!(
+            "köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın",
+            b.id
+        );
+        return Ok(());
     }
     println!(
-        "köprü: {} fonksiyon, elle yazılacak: {}",
-        out.bridged,
-        out.hand.len()
+        "köprü kopru_{}: {} fonksiyon, elle yazılacak: {}",
+        b.id,
+        b.bridged,
+        b.hand.len()
     );
-    for h in &out.hand {
+    for h in &b.hand {
         println!("  elle: {h}");
     }
-    println!(
-        "\nyazıldı: {}, {}, {}\n\ncrate köküne (lib.rs) `mod {stem};` yerine:\n\
-         #[cfg_attr(any(feature = \"rattle\", feature = \"kopru-dene\"), path = \"rattle_{stem}.rs\")]\n\
-         mod {stem};\n#[cfg(feature = \"rattle\")]\nmod kopru;\n\
-         #[cfg(feature = \"kopru-dene\")]\n#[path = \"{stem}.rs\"]\nmod gercek_{stem};\n\
-         #[cfg(feature = \"kopru-dene\")]\nuse gercek_{stem}::kopru;\n\
-         #[cfg(all(feature = \"kopru\", not(feature = \"kopru-dene\")))]\npub use {stem}::kopru;\n\n\
-         Cargo.toml [features]: kopru = [], kopru-dene = [\"kopru\"], rattle = []\n\
-         Dene: cargo test --features kopru-dene (testler köprüden geçer)",
-        rust.display(),
-        rt.display(),
-        wrap.display()
-    );
+    println!("Dene: cargo test --features kopru-dene (crate'in testleri köprüden geçer)");
     Ok(())
 }
 
@@ -851,7 +1074,7 @@ mod tests {
             }
             pub fn make(s: &str) -> Result<Sim, String> { todo!() }
         "#;
-        let o = generate(src, "x_rust", "kabuk").unwrap();
+        let o = generate(src, "x_rust", "kabuk", "kabuk").unwrap();
         assert_eq!(o.bridged, 5);
         assert_eq!(o.hand, ["Sim::odd: `x` parametresinin tipi"]);
         assert!(o.rt.contains("fn sim_add(s: &mut Sim, p: &[f32], t: &[u32]) -> Hata;"));

@@ -6,6 +6,7 @@
 //! `rust2rattle incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
 //! Her komutun İngilizce adı da var: shell (kabukla), thin (incelt), check (uyum), bridge (kopru);
 //! seçenekler: --target (--hedef), --ported (--var).
+//! `rust2rattle port --rattle <rattle-tr> <proje>`: hepsi bir arada; sonunda Rattle'da (Bazel) derlenmeye hazır proje.
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
@@ -17,6 +18,7 @@ use syn::visit::{self, Visit};
 mod incelt;
 mod kabukla;
 mod kopru;
+mod port;
 mod uyum;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
@@ -108,6 +110,7 @@ fn main() {
             "thin" => "incelt",
             "check" => "uyum",
             "bridge" => "kopru",
+            "cevir" | "çevir" => "port",
             _ => "",
         };
         if !tr.is_empty() {
@@ -118,6 +121,7 @@ fn main() {
         match a.as_str() {
             "--target" => *a = "--hedef".into(),
             "--ported" => *a = "--var".into(),
+            "--inceltme" => *a = "--no-thin".into(),
             _ => {}
         }
     }
@@ -142,6 +146,34 @@ fn main() {
         };
         if let Err(e) = kopru::run(Path::new(shell)) {
             eprintln!("rust2rattle kopru: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "port") {
+        let thin = match args.iter().position(|a| a == "--no-thin") {
+            Some(i) => {
+                args.remove(i);
+                false
+            }
+            None => true,
+        };
+        let rattle = match args.iter().position(|a| a == "--rattle") {
+            Some(i) => {
+                let r = args.get(i + 1).cloned();
+                args.drain(i..(i + 2).min(args.len()));
+                r
+            }
+            None => std::env::var("RATTLE_DIR").ok(),
+        };
+        let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
+            eprintln!(
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] <project>"
+            );
+            std::process::exit(2);
+        };
+        if let Err(e) = port::run(Path::new(&root), Path::new(&rattle), &available, thin) {
+            eprintln!("rust2rattle port: {e}");
             std::process::exit(1);
         }
         return;
@@ -284,6 +316,15 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
 
 /// `rust2rattle uyum`: her crate'i Rattle'ın kurallarına göre tarar.
 fn check_rattle(root: &Path, rattle: Option<&Path>, available: &HashSet<String>) -> String {
+    uyum::report(&check_results(root, rattle, available))
+}
+
+/// Her crate'in uyum bulguları, crate adına göre sıralı.
+fn check_results(
+    root: &Path,
+    rattle: Option<&Path>,
+    available: &HashSet<String>,
+) -> Vec<(String, uyum::Findings)> {
     let library = rattle.map(uyum::library_names).unwrap_or_default();
     if rattle.is_none() {
         eprintln!("--rattle verilmedi: kütüphane metotları denetlenmeyecek");
@@ -317,7 +358,7 @@ fn check_rattle(root: &Path, rattle: Option<&Path>, available: &HashSet<String>)
         .collect();
     results.sort_by(|a, b| a.0.cmp(&b.0));
     results.dedup_by(|a, b| a.0 == b.0);
-    uyum::report(&results)
+    results
 }
 
 fn target_of(mode: &Mode) -> Option<&str> {
@@ -354,7 +395,14 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
     for e in entries.flatten() {
         let p = e.path();
         let name = e.file_name().to_string_lossy().to_string();
-        if p.is_dir() && !name.starts_with('.') && name != "target" {
+        // Kısayollar (ör. Bazel'in `bazel-*` çıktıları) projenin parçası değil.
+        let link = e.file_type().is_ok_and(|t| t.is_symlink());
+        if p.is_dir()
+            && !link
+            && !name.starts_with('.')
+            && !name.starts_with("bazel-")
+            && name != "target"
+        {
             find_crates(&p, out);
         }
     }
@@ -1011,6 +1059,22 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kisayollarin_icine_girilmez() {
+        // Bazel'in `bazel-*` kısayolları önbellekteki kütüphanelere gider; oraya dokunulmamalı.
+        let d = std::env::temp_dir().join(format!("r2r-kisayol-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("asil/src")).unwrap();
+        fs::write(d.join("asil/Cargo.toml"), "[package]\nname = \"asil\"\n").unwrap();
+        fs::create_dir_all(d.join("proje")).unwrap();
+        std::os::unix::fs::symlink(d.join("asil"), d.join("proje/bazel-out")).unwrap();
+        std::os::unix::fs::symlink(d.join("asil"), d.join("proje/baska")).unwrap();
+        let mut found = Vec::new();
+        find_crates(&d.join("proje"), &mut found);
+        let _ = fs::remove_dir_all(&d);
+        assert!(found.is_empty());
+    }
+
     use super::*;
 
     #[test]

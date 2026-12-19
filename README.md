@@ -22,6 +22,7 @@ even built Rattle's compiler.</p>
 </p>
 
 ```sh
+rust2rattle port --rattle rattle-tr oyunum/     # all of it in one go, ready for `bazel build`
 rust2rattle shell oyunum/                       # move what touches the outside world into shells
 rust2rattle thin oyunum/                        # pull the pure maths back out of the shells
 rust2rattle check --rattle rattle-tr oyunum/    # what Rattle will refuse, before you build it
@@ -54,6 +55,7 @@ the browser), release build, two cloud CPU cores:
 | After both | every crate builds with no warnings, all 229 tests pass, the game checker prints the same, byte for byte |
 | In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
 | `check` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
+| `port` on the engine (11 crates) | 3 go into Rattle (pathfinding, file formats, physics with its bridge), 8 stay in Rust with the reason (browser players, programs, crates waiting for `glam` in Rattle); Bazel builds the Rust side from scratch. In **23 s**, the second run changes nothing |
 | `bridge` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
 
 ## What it does
@@ -77,6 +79,13 @@ the browser), release build, two cloud CPU cores:
   (`static mut`, `union`, `repr(C)`, `asm!`, `include_bytes!`, procedural macros, `build.rs`,
   starting processes) and every method name against Rattle's library, 4,000 functions and more. It
   also notes where Rattle's maths rounds differently from Rust's.
+- **One command.** `port` runs every step in order: shell, thin, check, bridge, then
+  `cargo check` on each bridged crate (normal and through the bridge), and writes the Bazel files
+  Rattle builds with: a `MODULE.bazel` that points at your Rattle checkout and fetches the shells'
+  crates.io libraries, and a `BUILD.bazel` per crate with a Rattle library, its tests, a proved
+  variant for crates with no shell, and the Rust side for the shells. Crates that can't go into
+  Rattle yet stay in Rust, each with the reason. Run it twice, nothing changes; Bazel files you
+  wrote by hand are never overwritten.
 - **Builds the bridge.** Rattle keeps the shell in Rust and calls it across a foreign-function
   boundary that takes only numbers, slices, text and opaque types. `bridge` reads the shell and
   writes all three sides: the Rust functions Rattle calls, their `extern "Rust"` declaration, and a
@@ -88,6 +97,7 @@ the browser), release build, two cloud CPU cores:
 ## Commands
 
 ```text
+rust2rattle port --rattle <rattle checkout> <project>       everything below, then the Bazel files
 rust2rattle <project>                                       the report, as Markdown
 rust2rattle shell <project>                                 move what touches the outside into shells
 rust2rattle thin <project>                                  pull pure code back (desktop crates)
@@ -96,8 +106,8 @@ rust2rattle check --rattle <rattle checkout> <project>      what Rattle will ref
 rust2rattle bridge <shell.rs>                               the bridge between that shell and Rattle
 ```
 
-Every command also answers to its Turkish name: `kabukla`, `incelt`, `uyum`, `kopru` (and
-`--hedef`, `--var`). `--ported glam,...` names libraries already ported to Rattle. Every rule, option and number is in
+Every command also answers to its Turkish name: `çevir`, `kabukla`, `incelt`, `uyum`, `kopru`
+(and `--hedef`, `--var`, `--inceltme` for `--no-thin`). `--ported glam,...` names libraries already ported to Rattle. Every rule, option and number is in
 [the full guide](docs/REHBER.md) (Turkish).
 
 ## What it won't do

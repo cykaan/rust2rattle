@@ -12,6 +12,7 @@ ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir h
 | `rust2rattle kabukla <proje>` | Dışa dokunan kodu her dosyanın yanındaki `<ad>_kabuk.rs`'e taşır |
 | `rust2rattle incelt <proje>` | Kabuğa giden fonksiyonların içindeki saf hesabı geri alır |
 | `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
+| `rust2rattle port --rattle <rattle-tr> <proje>` | Hepsi bir arada: kabuklar, inceltir, denetler, köprüleri kurar, `cargo check` ile sınar, Bazel dosyalarını yazar |
 | `rust2rattle kopru <kabuk.rs>` | Kabukla Rattle arasındaki köprüyü üretir: Rust tarafı, `kopru.rt`, Rattle tarafı |
 
 ```sh
@@ -176,3 +177,24 @@ Rattle derleyicisi olmadan köprünün doğru olduğu böyle sınanır.
 
 Sınırlar: kabuk crate kökünde bir modül olmalı (iç içe modüldeki kabuğun `kopru`'su köke açılamaz);
 crate başına bir kabuk; `Copy` numara tablosu hiç küçülmez.
+
+## Tek komutla çeviri (`port`, `çevir`)
+
+`rust2rattle port --rattle <rattle-tr> [--no-thin] <proje>` sırayla:
+
+1. kabuklar (`kabukla`), 2. inceltir (`incelt`; `--no-thin` ile atlanır), 3. Rattle uyumunu denetler,
+4. Rattle'a girecek crate'leri seçer, 5. kabukların köprüsünü kurar ve her köprülü crate'i iki kez
+`cargo check` eder (olduğu gibi ve `--features kopru-dene` ile), 6. Bazel dosyalarını yazar.
+
+Rattle'a girmeyenler gerekçesiyle listelenir: kütüphane olmayanlar (yalnız `main.rs`), procedural
+macro'lar, tarayıcıya yazılmış crate'ler (web-sys / wasm-bindgen, yalnız `cdylib`), uyum denetiminde
+engeli olanlar, Rattle'a çevrilmiş ama henüz Rattle'da derlenmemiş bir kütüphaneye (rattle-tr
+`kutuphaneler/`, `BUILD.bazel` yoksa) bağlı olanlar ve Rattle'a girmeyen bir crate'e bağlı olanlar.
+`kutuphaneler/`deki kütüphaneler dış kod sayılmaz; onları kullanan kod kabuğa taşınmaz.
+
+Yazılanlar: `MODULE.bazel` (Rattle yerel modül olarak; Rattle'ın Rust derleyici ayarlarının aynısı;
+kabukların crates.io kütüphaneleri `crate_universe` ile), `.bazelrc`, `.bazelversion`, `.bazelignore`
+ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğu olmayan crate'lere
+`_kanitli` (kanıtlı) kütüphane ve testi, Rust tarafı için `rust_library` (`<crate>_rust`). İlk satırı
+`# rust2rattle port üretti` olmayan (elle yazılmış) dosyalara dokunulmaz. İkinci çalıştırma hiçbir
+şeyi değiştirmez.
