@@ -136,3 +136,14 @@ kaçırır). Kesin sonuç derleyiciyle alınır.
 - `rr_nav`'ın 15 `sin`/`cos`/`atan2`/`hypot` çağrısı Rattle gibi yuvarlanınca ilk 400 kare aynı;
   600. karede 518.400 pikselin 22'si değişti (en çok 14/255). Gözle görülmez, ama bire bir
   karşılaştıran testler küçük sapma görür.
+
+## Lisans
+
+[Apache-2.0](LICENSE). Ücretsiz; ticari işlerde de kullanılabilir, değiştirilebilir ve
+dağıtılabilir. Tek şart kredi: rust2rattle'ı ya da ondan türetilen bir işi dağıtan herkes
+[NOTICE](NOTICE) dosyasındaki atfı (rust2rattle ve yapımcısı Kaan, github.com/cykaan) korumak
+zorundadır. Atıf, dağıtılan işin NOTICE dosyasında, belgelerinde ya da kendi gösterdiği bir
+"hakkında" ekranında yer almalıdır (Apache-2.0, madde 4d). Değiştirilen dosyalarda değişikliğin
+yapıldığı belirtilmelidir.
+
+Katkı gönderen herkes, aksini açıkça belirtmedikçe katkısını bu lisansla vermiş sayılır.

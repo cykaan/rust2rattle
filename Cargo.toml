@@ -3,7 +3,8 @@ name = "rust2rattle"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "Rust projelerindeki saf fonksiyonları bulur: Rattle'a taşınabilecekleri ve dışa bağlı olanları listeler."
+repository = "https://github.com/cykaan/rust2rattle"
+description = "Rust projelerini Rattle'a taşıma aracı: dış dünyaya dokunan kodu kabuğa ayırır, saf çekirdeği Rattle'a hazırlar."
 
 [dependencies]
 serde_json = "1"
