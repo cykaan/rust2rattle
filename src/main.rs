@@ -4,6 +4,7 @@
 //! Kullanım: `ikiz <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
 //! `ikiz kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
 //! `ikiz incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
+//! `ikiz uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -12,6 +13,7 @@ use syn::visit::{self, Visit};
 
 mod incelt;
 mod kabukla;
+mod uyum;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
 enum Mode {
@@ -73,6 +75,19 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--hedef") {
         target = args.get(i + 1).cloned();
         args.drain(i..(i + 2).min(args.len()));
+    }
+    if args.first().is_some_and(|a| a == "uyum") {
+        let rattle = match args.iter().position(|a| a == "--rattle") {
+            Some(i) => {
+                let r = args.get(i + 1).cloned();
+                args.drain(i..(i + 2).min(args.len()));
+                r
+            }
+            None => std::env::var("RATTLE_DIR").ok(),
+        };
+        let root = args.get(1).cloned().unwrap_or_else(|| ".".into());
+        print!("{}", check_rattle(Path::new(&root), rattle.as_deref().map(Path::new), &available));
+        return;
     }
     let mode = match args.first().map(String::as_str) {
         Some("kabukla") => Mode::Shell,
@@ -159,6 +174,35 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
     }
     propagate(&mut funcs);
     (funcs, skipped)
+}
+
+/// `ikiz uyum`: her crate'i Rattle'ın kurallarına göre tarar.
+fn check_rattle(root: &Path, rattle: Option<&Path>, available: &HashSet<String>) -> String {
+    let library = rattle.map(uyum::library_names).unwrap_or_default();
+    if rattle.is_none() {
+        eprintln!("--rattle verilmedi: kütüphane metotları denetlenmeyecek");
+    }
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut parsed = Vec::new();
+    let mut own = HashSet::new();
+    for c in &mut crates {
+        c.external.retain(|d| !available.contains(d));
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut asts = Vec::new();
+        for f in files {
+            let Ok(ast) = syn::parse_file(&fs::read_to_string(&f).unwrap_or_default()) else { continue };
+            own.extend(uyum::defined(&ast));
+            asts.push((f.strip_prefix(root).unwrap_or(&f).display().to_string(), ast));
+        }
+        parsed.push(asts);
+    }
+    let mut results: Vec<(String, uyum::Findings)> = crates.iter().zip(&parsed).map(|(c, asts)| (c.name.clone(), uyum::check(c, asts, &library, &own))).collect();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    results.dedup_by(|a, b| a.0 == b.0);
+    uyum::report(&results)
 }
 
 fn target_of(mode: &Mode) -> Option<&str> {
@@ -448,7 +492,10 @@ impl<'a> BodyVisitor<'a> {
         };
         let root = full[0].as_str();
         if matches!(root, "std" | "core" | "alloc") {
-            if full.get(1).is_some_and(|m| OS_MODULES.contains(&m.as_str())) {
+            // Rattle'ın kütüphanesi program başlatamaz (REFERENCE.md, "What is missing").
+            if full.get(1).is_some_and(|m| m == "process") && full.get(2).is_some_and(|t| t == "Command") {
+                self.reasons.insert("std::process::Command: Rattle'da yok".into());
+            } else if full.get(1).is_some_and(|m| OS_MODULES.contains(&m.as_str())) {
                 self.os = true;
             }
         } else if self.c.external.contains(root) {

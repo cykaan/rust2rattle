@@ -83,3 +83,33 @@ Gerekenler: `rust-analyzer` ve `rust-src` (`rustup component add rust-analyzer r
 `IKIZ_RA` ve `IKIZ_CARGO` başka bir rust-analyzer/cargo göstermek içindir.
 Tarayıcı crate'i (bağımlılıklarında `web-sys` ya da `wasm-bindgen` olan) yalnız tarayıcı
 hedefiyle, diğerleri yalnız bilgisayar hedefiyle işlenir; öbür hedefte kod kapalı kalır.
+
+## Uyum: Rattle derleyicisini beklemeden engelleri bulmak
+
+```sh
+ikiz uyum --var glam --rattle <rattle-tr-deposu> <proje-klasörü>
+```
+
+Kabuk dışındaki kodu Rattle'ın Rust lehçesinin (`.rs` dosyaları) kurallarına göre tarar. Kaynaklar
+`rattle/docs/REFERENCE.md` ("What is missing"), `rattle/tests/dialect/README.md` ("Limits") ve
+Rattle'ın kütüphanesi (`rattle/library`) ile depodaki taşınmış kütüphaneler (`kutuphaneler/`).
+
+- **Engel:** `static mut`, `union`, `repr(C/packed/u128/i128)`, `asm!`, `include_bytes!`,
+  `core::arch`, `#[link]`, `extern "system"`, standart olmayan `derive` (prosedürel makro),
+  `build.rs`, yazılmış `clone_from`, `as *const _`, ve Rattle'ın kütüphanesinde hiç tanımlı
+  olmayan metot/fonksiyon adları.
+- **Not:** f32/f64'ün `sin`, `cos`, `atan2`, `hypot`, `exp`, `powf` gibi fonksiyonları. Rattle bunları
+  f64'te hesaplayıp bir kez daha yuvarlar; sonuç Rust'tan son basamakta ayrılabilir.
+
+Rustreal'de (fork): kabuk dışında tek engel fabrikanın program başlatması (`std::process::Command`,
+Rattle'da yok); İkiz artık bunu dışa bağlılık sayar, `kabukla` kabuğa taşır. `rr_nav`'da engel yok.
+
+Ad düzeyinde bakar: metodun hangi tipte çağrıldığını bilmez (aynı adlı başka tipin metodu varsa
+kaçırır). Kesin sonuç derleyiciyle alınır.
+
+Ölçülenler (Rustreal, tarayıcıda 600 kare, `rustreal-rattle/bench/tarayici`):
+- Rattle'ın lehçesinde tam sayı taşması programı durdurur (Rust'ın sürüm derlemesi sarar).
+  Taşma denetimleri açık derlenen oyuncu 600 karede hiç durmadı, görüntüler bire bir aynı.
+- `rr_nav`'ın 15 `sin`/`cos`/`atan2`/`hypot` çağrısı Rattle gibi yuvarlanınca ilk 400 kare aynı;
+  600. karede 518.400 pikselin 22'si değişti (en çok 14/255). Gözle görülmez, ama bire bir
+  karşılaştıran testler küçük sapma görür.
