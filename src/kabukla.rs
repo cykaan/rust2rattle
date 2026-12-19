@@ -1,4 +1,4 @@
-//! Kabukçu (`ikiz kabukla`): dış kütüphanelere doğrudan dokunan kodu her dosyanın yanındaki
+//! Kabukçu (`rust2rattle kabukla`): dış kütüphanelere doğrudan dokunan kodu her dosyanın yanındaki
 //! `<ad>_kabuk.rs` dosyasına taşır; geri kalanı düz Rust kalır. Yalnız dolaylı bağımlı olanlar
 //! (dışa bağlı bir fonksiyonu çağıranlar) taşınmaz: çağırdıkları kabuğa geçince kendiliğinden
 //! taşınabilir olurlar.
@@ -341,11 +341,11 @@ pub(crate) fn file(ctx: &CrateCtx, path: &Path, text: &str, ast: &syn::File, imp
         parent = parent.replace("\n\n\n", "\n\n");
     }
     let parent = format!(
-        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (ikiz kabukla).\n#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
+        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (rust2rattle kabukla).\n#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
         parent.trim_end()
     );
     let shell = format!(
-        "//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `ikiz kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
+        "//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `rust2rattle kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
         path.file_name()?.to_string_lossy(),
         body.trim_end()
     ) + "\n";

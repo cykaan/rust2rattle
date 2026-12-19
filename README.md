@@ -1,12 +1,23 @@
-# İkiz: Ayıklayıcı
+# rust2rattle
 
-Bir Rust projesini tarar ve her fonksiyon için şunu söyler: Rattle'a neredeyse olduğu gibi kopyalanabilir mi (taşınabilir), yoksa dışa mı bağlı?
+Rust projelerini [Rattle](https://github.com/cykaan/rattle-tr)'a taşımaya hazırlayan araç. Kodun
+dış dünyaya (dış kütüphanelere, tarayıcıya, işletim sistemine) dokunan kısmını ince bir kabuğa
+ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir hale gelir.
+
+| Komut | Ne yapar |
+|---|---|
+| `rust2rattle <proje>` | Rapor: her fonksiyon taşınabilir mi, kabuk mu, dışa bağlı mı |
+| `rust2rattle kabukla <proje>` | Dışa dokunan kodu her dosyanın yanındaki `<ad>_kabuk.rs`'e taşır |
+| `rust2rattle incelt <proje>` | Kabuğa giden fonksiyonların içindeki saf hesabı geri alır |
+| `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
 
 ```sh
 cargo run --release -- /rust/projesinin/yolu > rapor.md
 ```
 
-## Neye bakar
+## Rapor
+
+### Neye bakar
 
 Bir fonksiyon şu durumlarda **dışa bağlı** sayılır:
 
@@ -43,7 +54,7 @@ cargo test
 ## Kabukla: dışa bağlı kodu otomatik ayırmak
 
 ```sh
-ikiz kabukla --var glam <proje-klasörü>
+rust2rattle kabukla --var glam <proje-klasörü>
 ```
 
 Dosyaları yerinde değiştirir; önce commit atın. Dış kütüphaneye doğrudan dokunan her şey
@@ -61,8 +72,8 @@ başlayan yolları düzeltmez. Dışa dokunan fonksiyonun içindeki saf hesabı 
 ## İncelt: kabuktaki saf hesabı geri almak
 
 ```sh
-ikiz incelt --var glam <proje-klasörü>                                 # bilgisayar crate'leri
-ikiz incelt --hedef wasm32-unknown-unknown --var glam <proje-klasörü>  # tarayıcı crate'leri
+rust2rattle incelt --var glam <proje-klasörü>                                 # bilgisayar crate'leri
+rust2rattle incelt --hedef wasm32-unknown-unknown --var glam <proje-klasörü>  # tarayıcı crate'leri
 ```
 
 `kabukla`dan sonra çalışır, dosyaları değiştirir. Kabuktaki her fonksiyonda dışa dokunmayan art
@@ -92,14 +103,14 @@ Yapmadıkları: dış tipte değeri olan satırı (parametre dış tipteyse) alm
 içine girmez; kodu yeniden tasarlamaz (elle yapılan Rustreal fork'u 880'e bu sayede çıktı).
 
 Gerekenler: `rust-analyzer` ve `rust-src` (`rustup component add rust-analyzer rust-src`).
-`IKIZ_RA` ve `IKIZ_CARGO` başka bir rust-analyzer/cargo göstermek içindir.
+`RUST2RATTLE_RA` ve `RUST2RATTLE_CARGO` başka bir rust-analyzer/cargo göstermek içindir.
 Tarayıcı crate'i (bağımlılıklarında `web-sys` ya da `wasm-bindgen` olan) yalnız tarayıcı
 hedefiyle, diğerleri yalnız bilgisayar hedefiyle işlenir; öbür hedefte kod kapalı kalır.
 
 ## Uyum: Rattle derleyicisini beklemeden engelleri bulmak
 
 ```sh
-ikiz uyum --var glam --rattle <rattle-tr-deposu> <proje-klasörü>
+rust2rattle uyum --var glam --rattle <rattle-tr-deposu> <proje-klasörü>
 ```
 
 Kabuk dışındaki kodu Rattle'ın Rust lehçesinin (`.rs` dosyaları) kurallarına göre tarar. Kaynaklar
@@ -114,7 +125,7 @@ Rattle'ın kütüphanesi (`rattle/library`) ile depodaki taşınmış kütüphan
   f64'te hesaplayıp bir kez daha yuvarlar; sonuç Rust'tan son basamakta ayrılabilir.
 
 Rustreal'de (fork): kabuk dışında tek engel fabrikanın program başlatması (`std::process::Command`,
-Rattle'da yok); İkiz artık bunu dışa bağlılık sayar, `kabukla` kabuğa taşır. `rr_nav`'da engel yok.
+Rattle'da yok); rust2rattle artık bunu dışa bağlılık sayar, `kabukla` kabuğa taşır. `rr_nav`'da engel yok.
 
 Ad düzeyinde bakar: metodun hangi tipte çağrıldığını bilmez (aynı adlı başka tipin metodu varsa
 kaçırır). Kesin sonuç derleyiciyle alınır.

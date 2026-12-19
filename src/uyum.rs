@@ -1,4 +1,4 @@
-//! Uyum (`ikiz uyum --rattle <rattle-deposu> <proje>`): Rattle derleyicisini beklemeden, kodun
+//! Uyum (`rust2rattle uyum --rattle <rattle-deposu> <proje>`): Rattle derleyicisini beklemeden, kodun
 //! Rattle'ın Rust lehçesinde (`.rs` dosyaları) takılacağı yerleri işaretler. Kaynaklar:
 //! `rattle/docs/REFERENCE.md` "What is missing", `rattle/tests/dialect/README.md` "Limits" ve
 //! Rattle'ın kütüphanesindeki (`rattle/library`) fonksiyon adları. Kabuk dosyalarına bakılmaz:

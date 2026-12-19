@@ -1,10 +1,10 @@
-//! İkiz Ayıklayıcı: bir Rust projesindeki fonksiyonları tarar ve hangilerinin Rattle'a
+//! rust2rattle: bir Rust projesindeki fonksiyonları tarar ve hangilerinin Rattle'a
 //! olduğu gibi taşınabileceğini (saf), hangilerinin dışa bağlı olduğunu raporlar.
 //!
-//! Kullanım: `ikiz <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
-//! `ikiz kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
-//! `ikiz incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
-//! `ikiz uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
+//! Kullanım: `rust2rattle <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
+//! `rust2rattle kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
+//! `rust2rattle incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
+//! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -176,7 +176,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
     (funcs, skipped)
 }
 
-/// `ikiz uyum`: her crate'i Rattle'ın kurallarına göre tarar.
+/// `rust2rattle uyum`: her crate'i Rattle'ın kurallarına göre tarar.
 fn check_rattle(root: &Path, rattle: Option<&Path>, available: &HashSet<String>) -> String {
     let library = rattle.map(uyum::library_names).unwrap_or_default();
     if rattle.is_none() {
@@ -629,7 +629,7 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
     for f in funcs {
         by_crate.entry(&f.krate).or_default().push(f);
     }
-    let mut s = format!("# İkiz raporu: `{root}`\n\n");
+    let mut s = format!("# rust2rattle raporu: `{root}`\n\n");
     s += "Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `unsafe`/`async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. ";
     s += "\"kayan nokta\" ve \"işletim sistemi\" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.\n\n";
     if !available.is_empty() {

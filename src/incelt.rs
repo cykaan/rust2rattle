@@ -1,4 +1,4 @@
-//! İnceltme (`ikiz incelt`): `ikiz kabukla`nın kabuğa taşıdığı fonksiyonların içindeki saf hesabı
+//! İnceltme (`rust2rattle incelt`): `rust2rattle kabukla`nın kabuğa taşıdığı fonksiyonların içindeki saf hesabı
 //! geri alır. Kabuk fonksiyonunda dışa dokunmayan art arda satırları bulur, rust-analyzer'ın
 //! "Extract into function" düzeltmesiyle yeni fonksiyona çıkarır (tipleri o yazar); yeni fonksiyon
 //! gerçekten safsa asıl dosyaya taşır, değilse geri alır.
@@ -27,13 +27,13 @@ pub(crate) struct Ra {
 
 impl Ra {
     pub(crate) fn start(root: &Path, target: Option<&str>) -> Ra {
-        let bin = std::env::var("IKIZ_RA").unwrap_or_else(|_| "rust-analyzer".into());
+        let bin = std::env::var("RUST2RATTLE_RA").unwrap_or_else(|_| "rust-analyzer".into());
         let mut child = Command::new(&bin)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .unwrap_or_else(|e| panic!("{bin} çalıştırılamadı ({e}); `rustup component add rust-analyzer` ya da IKIZ_RA"));
+            .unwrap_or_else(|e| panic!("{bin} çalıştırılamadı ({e}); `rustup component add rust-analyzer` ya da RUST2RATTLE_RA"));
         let (inp, out) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
         let mut ra = Ra { _child: child, inp, out, id: 0, docs: HashMap::new() };
         let root = fs::canonicalize(root).unwrap();
@@ -62,7 +62,7 @@ impl Ra {
         loop {
             let m = ra.recv();
             if m["method"] == "experimental/serverStatus" {
-                if std::env::var("IKIZ_DEBUG").is_ok() {
+                if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
                     eprintln!("  RA: {}", m["params"]);
                 }
                 if m["params"]["quiescent"] == true && loaded {
@@ -656,7 +656,7 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
             let text = fs::read_to_string(file).unwrap_or_default();
             let src = text.lines().nth(line.saturating_sub(1)).unwrap_or("");
             let at = fn_at(file, *line);
-            if std::env::var("IKIZ_DEBUG").is_ok() {
+            if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
                 eprintln!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), at);
             }
             inside.extend(done.iter().filter(|d| at.as_deref() == Some(d.name.as_str())).map(|d| d.key.clone()));
@@ -671,7 +671,7 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
         } else {
             done.iter().map(|d| d.key.clone()).collect() // hata bir parçaya bağlanamadı: hepsinden vazgeç
         };
-        if std::env::var("IKIZ_DEBUG").is_ok() {
+        if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             for d in done.iter().filter(|d| bad.contains(&d.key)) {
                 eprintln!("  yasak: {} ← {}", d.name, d.key.lines().nth(1).unwrap_or("").trim());
             }
@@ -710,7 +710,7 @@ fn apply_fixes(fixes: &[Fix]) {
 /// Varsayılan ve tüm özelliklerle derler. Döndürür: hatalar, uyarılar (dosya, satır) ve
 /// `unused_mut` düzeltmeleri.
 fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<(PathBuf, usize)>, Vec<(PathBuf, usize)>, Vec<Fix>) {
-    let cargo = std::env::var("IKIZ_CARGO").unwrap_or_else(|_| "cargo".into());
+    let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
     let (mut errors, mut warnings, mut fixes) = (Vec::new(), Vec::new(), Vec::new());
     // Önce tüm özellikler: hata varsa ikinci derlemeye gerek yok (tur yarı sürede biter).
     for all in [true, false] {
@@ -744,7 +744,7 @@ fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<(PathBuf, us
             let f = fs::canonicalize(&f).unwrap_or(f);
             let at = (f.clone(), sp["line_start"].as_u64().unwrap_or(0) as usize);
             if level == "error" {
-                if std::env::var("IKIZ_DEBUG").is_ok() && sp["is_primary"] == true {
+                if std::env::var("RUST2RATTLE_DEBUG").is_ok() && sp["is_primary"] == true {
                     eprintln!("  derleyici {}:{}: {}", at.0.file_name().unwrap_or_default().to_string_lossy(), at.1, m["message"]["message"].as_str().unwrap_or(""));
                 }
                 errors.push(at);
@@ -814,12 +814,12 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
             globs.extend(own_globs);
             let globs: Vec<String> = globs.into_iter().filter(|g| ctx.c.external.contains(g)).collect();
             let t = Text::new(&text);
-            if std::env::var("IKIZ_DEBUG").is_ok() && n == 0 && tried.is_empty() {
+            if std::env::var("RUST2RATTLE_DEBUG").is_ok() && n == 0 && tried.is_empty() {
                 eprintln!("  {}: {} aday", shell.display(), candidates(ctx, &imports, &globs, &ast, &t).len());
             }
             let Some(c) = candidates(ctx, &imports, &globs, &ast, &t).into_iter().find(|c| !tried.contains(&format!("{}\n{}", c.host, &text[c.start..c.end]))) else { break };
             tried.insert(format!("{}\n{}", c.host, &text[c.start..c.end]));
-            let debug = std::env::var("IKIZ_DEBUG").is_ok();
+            let debug = std::env::var("RUST2RATTLE_DEBUG").is_ok();
             let Some(new) = ra.extract(shell, &text, c.start, c.end) else {
                 if debug {
                     eprintln!("  RA çıkaramadı: {} {}..", c.host, &text[c.start..c.end].lines().next().unwrap_or(""));
