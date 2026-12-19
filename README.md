@@ -22,10 +22,10 @@ even built Rattle's compiler.</p>
 </p>
 
 ```sh
-rust2rattle kabukla oyunum/                     # move what touches the outside world into shells
-rust2rattle incelt oyunum/                      # pull the pure maths back out of the shells
-rust2rattle uyum --rattle rattle-tr oyunum/     # what Rattle will refuse, before you build it
-rust2rattle kopru oyunum/physics/src/kabuk.rs   # the bridge between a shell and Rattle
+rust2rattle shell oyunum/                       # move what touches the outside world into shells
+rust2rattle thin oyunum/                        # pull the pure maths back out of the shells
+rust2rattle check --rattle rattle-tr oyunum/    # what Rattle will refuse, before you build it
+rust2rattle bridge oyunum/physics/src/kabuk.rs  # the bridge between a shell and Rattle
 ```
 
 ```text
@@ -49,23 +49,23 @@ the browser), release build, two cloud CPU cores:
 | What | Result |
 | --- | --- |
 | The report, all 821 functions | 646 ready for Rattle, 175 blocked, in **0.3 s** |
-| `kabukla` | blocked **175 → 0**: 142 functions moved into shells, in **0.6 s** |
-| `incelt` | ready **679 → 772**, shell code 9,927 → 9,461 lines, in **46 s** (desktop crates) and **191 s** (browser crates) |
+| `shell` | blocked **175 → 0**: 142 functions moved into shells, in **0.6 s** |
+| `thin` | ready **679 → 772**, shell code 9,927 → 9,461 lines, in **46 s** (desktop crates) and **191 s** (browser crates) |
 | After both | every crate builds with no warnings, all 229 tests pass, the game checker prints the same, byte for byte |
 | In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
-| `uyum` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
-| `kopru` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
+| `check` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
+| `bridge` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
 
 ## What it does
 
 - **Tells you where you stand.** For every function: does it call another library, use a macro
   Rattle doesn't have, use `unsafe`, or call something that does? Libraries you have already
   ported (`--var glam`) don't count.
-- **Puts the outside world in a shell.** `kabukla` moves each function, type and `impl` that
+- **Puts the outside world in a shell.** `shell` moves each function, type and `impl` that
   touches another library into `<file>_kabuk.rs` beside it, with its comments. Callers stay where
   they are and become ready for Rattle. The two files see each other as before, so the project
   builds unchanged. In Rattle the shell is foreign code whose contract is taken as given.
-- **Takes the maths back.** `incelt` finds the pure lines inside the shell's functions (runs of
+- **Takes the maths back.** `thin` finds the pure lines inside the shell's functions (runs of
   statements, loop and `match` bodies, long expressions in a call) and has
   [rust-analyzer](https://rust-analyzer.github.io) extract them into functions of their own, so
   the types are right. Each one that is truly pure goes back to the main file.
@@ -73,12 +73,12 @@ the browser), release build, two cloud CPU cores:
   features. If an extracted piece doesn't compile, the error is traced to that piece, the piece is
   left out, and the crate is thinned again. What is left always builds. Pieces under `#[cfg]` take
   the guard with them.
-- **Reads Rattle's own rules.** `uyum` checks what Rattle's documentation says it lacks
+- **Reads Rattle's own rules.** `check` reads what Rattle's documentation says it lacks
   (`static mut`, `union`, `repr(C)`, `asm!`, `include_bytes!`, procedural macros, `build.rs`,
   starting processes) and every method name against Rattle's library, 4,000 functions and more. It
   also notes where Rattle's maths rounds differently from Rust's.
 - **Builds the bridge.** Rattle keeps the shell in Rust and calls it across a foreign-function
-  boundary that takes only numbers, slices, text and opaque types. `kopru` reads the shell and
+  boundary that takes only numbers, slices, text and opaque types. `bridge` reads the shell and
   writes all three sides: the Rust functions Rattle calls, their `extern "Rust"` declaration, and a
   Rattle-side file with the shell's own interface, so the core doesn't change. Arrays become slices,
   returned arrays and tuples become output slices, `Result` becomes an opaque result, `Copy`
@@ -89,14 +89,15 @@ the browser), release build, two cloud CPU cores:
 
 ```text
 rust2rattle <project>                                       the report, as Markdown
-rust2rattle kabukla <project>                               move what touches the outside into shells
-rust2rattle incelt <project>                                pull pure code back (desktop crates)
-rust2rattle incelt --hedef wasm32-unknown-unknown <project> the same, for browser crates
-rust2rattle uyum --rattle <rattle checkout> <project>       what Rattle will refuse
-rust2rattle kopru <shell.rs>                                the bridge between that shell and Rattle
+rust2rattle shell <project>                                 move what touches the outside into shells
+rust2rattle thin <project>                                  pull pure code back (desktop crates)
+rust2rattle thin --target wasm32-unknown-unknown <project>  the same, for browser crates
+rust2rattle check --rattle <rattle checkout> <project>      what Rattle will refuse
+rust2rattle bridge <shell.rs>                               the bridge between that shell and Rattle
 ```
 
-`--var glam,...` names libraries already ported to Rattle. Every rule, option and number is in
+Every command also answers to its Turkish name: `kabukla`, `incelt`, `uyum`, `kopru` (and
+`--hedef`, `--var`). `--ported glam,...` names libraries already ported to Rattle. Every rule, option and number is in
 [the full guide](docs/REHBER.md) (Turkish).
 
 ## What it won't do
@@ -105,14 +106,14 @@ rust2rattle kopru <shell.rs>                                the bridge between t
   its proof assistant, AnTT, do the rest.
 - **It doesn't redesign your code.** It splits code where it already is. The same engine split by
   hand, with a few types redesigned, reached 884 ready functions; the tool reaches 772.
-- **The report and `uyum` go by names.** They don't know which type a method is called on, so a
+- **The report and `check` go by names.** They don't know which type a method is called on, so a
   method of the same name elsewhere can hide one. Rattle's compiler has the final word.
 - **It doesn't enter closures** and leaves a line that holds a value of another library's type.
 - **Rattle itself is a research preview.** It runs on x86-64 Linux and needs 16 GB of memory to
   build. See [its README](https://github.com/anthropics/rattle).
 
 If it splits something wrong in your project, [open an issue](https://github.com/cykaan/rust2rattle/issues/new)
-with the function. Patterns that rust-analyzer gets wrong, and Rattle rules that `uyum` misses,
+with the function. Patterns that rust-analyzer gets wrong, and Rattle rules that `check` misses,
 are the most welcome contributions of all ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Install
@@ -121,15 +122,15 @@ are the most welcome contributions of all ([CONTRIBUTING.md](CONTRIBUTING.md)).
 cargo install --git https://github.com/cykaan/rust2rattle
 ```
 
-`incelt` also needs rust-analyzer and the standard library's source:
-`rustup component add rust-analyzer rust-src`. `uyum` needs a checkout of
+`thin` also needs rust-analyzer and the standard library's source:
+`rustup component add rust-analyzer rust-src`. `check` needs a checkout of
 [Rattle](https://github.com/anthropics/rattle) or [rattle-tr](https://github.com/cykaan/rattle-tr).
 Everything else is one small program, about 5 MB.
 
 ## Standing on
 
 [Rattle](https://github.com/anthropics/rattle) by Anthropic, the reason this exists.
-[rust-analyzer](https://rust-analyzer.github.io), which does the hard part of `incelt`, and
+[rust-analyzer](https://rust-analyzer.github.io), which does the hard part of `thin`, and
 [syn](https://github.com/dtolnay/syn), which reads the code. [C2Rust](https://github.com/immunant/c2rust)
 and [Charon](https://github.com/AeneasVerif/charon) with [Aeneas](https://github.com/AeneasVerif/aeneas),
 which showed that moving real code into a safer world can be a tool, one step at a time. And the

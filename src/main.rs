@@ -4,6 +4,8 @@
 //! Kullanım: `rust2rattle <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
 //! `rust2rattle kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
 //! `rust2rattle incelt [--hedef <hedef>] <proje-klasörü>`: kabuktaki saf hesabı rust-analyzer'la geri alır.
+//! Her komutun İngilizce adı da var: shell (kabukla), thin (incelt), check (uyum), bridge (kopru);
+//! seçenekler: --target (--hedef), --ported (--var).
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
@@ -99,6 +101,26 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `--var glam,serde`: Rattle'a taşınmış (paket deposunda olan) kütüphaneler; engel sayılmaz.
     let mut available = HashSet::new();
+    // İngilizce adlar da geçer (proje herkese açık): yalnız komut (ilk argüman) ve seçenekler çevrilir.
+    if let Some(a) = args.first_mut() {
+        let tr = match a.as_str() {
+            "shell" => "kabukla",
+            "thin" => "incelt",
+            "check" => "uyum",
+            "bridge" => "kopru",
+            _ => "",
+        };
+        if !tr.is_empty() {
+            *a = tr.into();
+        }
+    }
+    for a in &mut args {
+        match a.as_str() {
+            "--target" => *a = "--hedef".into(),
+            "--ported" => *a = "--var".into(),
+            _ => {}
+        }
+    }
     if let Some(i) = args.iter().position(|a| a == "--var") {
         let list = args.get(i + 1).cloned().unwrap_or_default();
         available.extend(
@@ -115,7 +137,7 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "kopru") {
         let Some(shell) = args.get(1) else {
-            eprintln!("kullanım: rust2rattle kopru <kabuk.rs>");
+            eprintln!("usage / kullanım: rust2rattle bridge <shell.rs>  (kopru)");
             std::process::exit(2);
         };
         if let Err(e) = kopru::run(Path::new(shell)) {

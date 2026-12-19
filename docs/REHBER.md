@@ -153,6 +153,9 @@ Katkı gönderen herkes, aksini açıkça belirtmedikçe katkısını bu lisansl
 
 ## Köprü (`kopru`)
 
+Komutların İngilizce adları da çalışır: `shell` (kabukla), `thin` (incelt), `check` (uyum),
+`bridge` (kopru); seçenekler `--target` (--hedef), `--ported` (--var).
+
 Rattle kabuğu Rust'ta bırakır ve ona yabancı fonksiyon sınırından ulaşır; bu sınırdan yalnız sayılar,
 sayı dilimleri, metin ve opak tipler geçer. `rust2rattle kopru <kabuk.rs>` kabuğun açık (`pub`)
 yapılarını ve fonksiyonlarını okur, yanına üç dosya yazar:
