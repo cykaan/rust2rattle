@@ -60,6 +60,7 @@ pub(crate) fn run(
         .map(|e| e.file_name().to_string_lossy().replace('-', "_"))
         .collect();
     let available: &HashSet<String> = &available.union(&ported).cloned().collect();
+    let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {

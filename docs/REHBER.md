@@ -198,3 +198,13 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 `_kanitli` (kanıtlı) kütüphane ve testi, Rust tarafı için `rust_library` (`<crate>_rust`). İlk satırı
 `# rust2rattle port üretti` olmayan (elle yazılmış) dosyalara dokunulmaz. İkinci çalıştırma hiçbir
 şeyi değiştirmez.
+
+## Rattle'ın kütüphanesine göre kabuklama (`kabukla --rattle`)
+
+`--rattle <rattle-tr>` verilince (`port` bunu hep yapar) kabuklama, ne projede ne Rattle'ın
+kütüphanesinde (ve `kutuphaneler/`de) tanımlı olan bir metodu (`x.get_index(i)`) ya da standart tipe
+eklenmiş bir fonksiyonu (`Vec::from_path_lossy`) dış kütüphane kodu sayar ve kabuğa taşır. Araç tipleri
+değil adları okur; bu kural, başka kütüphanenin tipindeki bir değer üzerinden yapılan çağrıları
+yakalar. Ölçüm (kod çalıştırmadan): semver, pathfinding ve ripgrep'te kabuklamadan sonra uyum
+engeli 18 → 6 → 4; kalanlar Rattle'ın gerçekten kabul etmedikleri (iki `build.rs`, bir `repr(C)`) ve
+bir makronun içindeki çağrı.

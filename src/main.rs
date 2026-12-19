@@ -198,6 +198,15 @@ fn main() {
         );
         return;
     }
+    // `kabukla --rattle <rattle-tr>`: Rattle'ın kütüphanesinde ve projede olmayan metotlar da dışa bağlı.
+    if args.first().is_some_and(|a| a == "kabukla")
+        && let Some(i) = args.iter().position(|a| a == "--rattle")
+    {
+        let r = PathBuf::from(args.get(i + 1).cloned().unwrap_or_default());
+        args.drain(i..(i + 2).min(args.len()));
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let _ = KNOWN.set((uyum::library_names(&r), own_names(&root)));
+    }
     let mode = match args.first().map(String::as_str) {
         Some("kabukla") => Mode::Shell,
         Some("incelt") => Mode::Thin(target),
@@ -481,6 +490,29 @@ fn imports(ast: &syn::File) -> (HashMap<String, Vec<String>>, Vec<String>) {
         }
     }
     (out, globs)
+}
+
+/// `port` doldurur: (Rattle'ın kütüphanesindeki adlar, projenin kendi tanımladığı adlar). Doluysa
+/// kabuklama, ikisinde de olmayan bir metot çağrısını dış kütüphane tipinin metodu sayar (ör.
+/// `IndexMap::get_index`): kodu isimden okuyan araç değerin tipini bilmez, Rattle'ın derleyicisi bilir.
+static KNOWN: std::sync::OnceLock<(HashSet<String>, HashSet<String>)> = std::sync::OnceLock::new();
+
+/// Projedeki bütün crate'lerin kendi tanımladığı adlar (fonksiyon, metot, tip).
+fn own_names(root: &Path) -> HashSet<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut own = HashSet::new();
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files {
+            if let Ok(ast) = syn::parse_file(&fs::read_to_string(&f).unwrap_or_default()) {
+                own.extend(uyum::defined(&ast));
+            }
+        }
+    }
+    own
 }
 
 struct CrateCtx<'a> {
@@ -798,10 +830,32 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
         {
             self.calls.insert(format!("{}/{}", self.c.name, one.ident));
         }
+        if let syn::Expr::Path(p) = &*c.func
+            && let Some((library, own)) = KNOWN.get()
+        {
+            let segs: Vec<String> = p
+                .path
+                .segments
+                .iter()
+                .map(|s| s.ident.to_string())
+                .collect();
+            if let Some(why) = uyum::unknown_assoc(&segs, library, own, &self.c.external) {
+                self.reasons.insert(format!("bilinmeyen fonksiyon: {why}"));
+            }
+        }
         visit::visit_expr_call(self, c);
     }
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
         self.calls.insert(format!(".{}/{}", self.c.name, m.method));
+        let name = m.method.to_string();
+        if let Some((library, own)) = KNOWN.get()
+            && !library.contains(&name)
+            && !own.contains(&name)
+        {
+            self.reasons.insert(format!(
+                "bilinmeyen metot: .{name}() (dış kütüphane tipinin olabilir)"
+            ));
+        }
         visit::visit_expr_method_call(self, m);
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
@@ -1059,6 +1113,23 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kutuphanenin_ekledigi_fonksiyon_bilinmez() {
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
+        let (lib, own, ext) = (
+            set(&["with_capacity", "sqrt"]),
+            set(&["kendi"]),
+            set(&["bstr"]),
+        );
+        let segs = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let f = |p: &[&str]| uyum::unknown_assoc(&segs(p), &lib, &own, &ext);
+        assert!(f(&["Vec", "from_path_lossy"]).is_some());
+        assert!(f(&["Vec", "with_capacity"]).is_none());
+        assert!(f(&["f32", "kendi"]).is_none());
+        assert!(f(&["bstr", "B"]).is_none());
+        assert!(f(&["Option", "Some"]).is_none());
+    }
+
     #[test]
     fn kisayollarin_icine_girilmez() {
         // Bazel'in `bazel-*` kısayolları önbellekteki kütüphanelere gider; oraya dokunulmamalı.

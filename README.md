@@ -56,6 +56,7 @@ the browser), release build, two cloud CPU cores:
 | In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
 | `check` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
 | `port` on the engine (11 crates) | 3 go into Rattle (pathfinding, file formats, physics with its bridge), 8 stay in Rust with the reason (browser players, programs, crates waiting for `glam` in Rattle); Bazel builds the Rust side from scratch. In **23 s**, the second run changes nothing |
+| On other people's code, no build run | `shell --rattle` then `check`: blocked functions **33 → 0** in semver, **105 → 0** in pathfinding, **410 → 2** in ripgrep; Rattle blockers left: 2, 0 and 2 (two build scripts, one `repr(C)`, one call inside a macro). Every rewritten file still parses |
 | `bridge` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
 
 ## What it does
@@ -86,6 +87,10 @@ the browser), release build, two cloud CPU cores:
   variant for crates with no shell, and the Rust side for the shells. Crates that can't go into
   Rattle yet stay in Rust, each with the reason. Run it twice, nothing changes; Bazel files you
   wrote by hand are never overwritten.
+- **Knows what Rattle knows.** With `--rattle` (and always in `port`), a method or function that
+  is neither in your project nor in Rattle's library counts as outside code, so a call like
+  `map.get_index(i)` on another library's type goes into the shell too, even though the tool
+  reads names and not types.
 - **Builds the bridge.** Rattle keeps the shell in Rust and calls it across a foreign-function
   boundary that takes only numbers, slices, text and opaque types. `bridge` reads the shell and
   writes all three sides: the Rust functions Rattle calls, their `extern "Rust"` declaration, and a

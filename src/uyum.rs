@@ -246,27 +246,8 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 .iter()
                 .map(|s| s.ident.to_string())
                 .collect();
-            // `f32::sqrt(x)`, `Vec::with_capacity(n)` gibi: kütüphane tipinin fonksiyonu.
-            if let [.., ty, f] = segs.as_slice() {
-                let std_ty = ty.starts_with(|c: char| c.is_uppercase())
-                    || [
-                        "f32", "f64", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32",
-                        "i64", "isize", "str", "char", "mem", "ptr", "cmp", "iter", "array",
-                    ]
-                    .contains(&ty.as_str());
-                let external = self.external.contains(&segs[0]);
-                if std_ty
-                    && !external
-                    && !self.library.is_empty()
-                    && !self.library.contains(f)
-                    && !self.own.contains(f)
-                    && f.starts_with(|c: char| c.is_lowercase())
-                {
-                    self.block(
-                        p.path.segments.last().unwrap().ident.span(),
-                        format!("`{ty}::{f}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"),
-                    );
-                }
+            if let Some(why) = unknown_assoc(&segs, self.library, self.own, self.external) {
+                self.block(p.path.segments.last().unwrap().ident.span(), why);
             }
         }
         visit::visit_expr_call(self, c);
@@ -283,6 +264,30 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 }
 
 /// Dosyada tanımlanan fonksiyon ve metot adları (çağrılanlar değil).
+/// `f32::sqrt(x)`, `Vec::with_capacity(n)` gibi kütüphane tipinin fonksiyonu Rattle'ın kütüphanesinde
+/// ve projede yoksa neden (ör. `Vec::from_path_lossy`: bir kütüphanenin `Vec`'e eklediği fonksiyon).
+pub(crate) fn unknown_assoc(
+    segs: &[String],
+    library: &HashSet<String>,
+    own: &HashSet<String>,
+    external: &HashSet<String>,
+) -> Option<String> {
+    let [.., ty, f] = segs else { return None };
+    let std_ty = ty.starts_with(|c: char| c.is_uppercase())
+        || [
+            "f32", "f64", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
+            "str", "char", "mem", "ptr", "cmp", "iter", "array",
+        ]
+        .contains(&ty.as_str());
+    (std_ty
+        && !external.contains(&segs[0])
+        && !library.is_empty()
+        && !library.contains(f)
+        && !own.contains(f)
+        && f.starts_with(|c: char| c.is_lowercase()))
+    .then(|| format!("`{ty}::{f}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"))
+}
+
 pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     struct D(HashSet<String>);
     impl<'ast> Visit<'ast> for D {
