@@ -294,8 +294,254 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
         if touched {
             ensure_rattle_feature(&c.dir.join("Cargo.toml"));
         }
+        let n = captures_index(root, rattle, &c.dir, &c.pkg);
+        if n > 0 {
+            out.push(format!(
+                "{} `caps[..]` → `caps.get(..)`/`caps.name(..)` ({n} yerde): Rattle'daki regex'te `Captures` `str` ile dizinlenemiyor",
+                c.name
+            ));
+        }
     }
     out
+}
+
+/// Bir yeniden yazım: dosya, bayt aralığı, yeni metin.
+type Rewrite = (PathBuf, usize, usize, String);
+
+/// `cargo check` çıktısında (JSON) `pick` ile seçilen hataların birincil aralıkları ve metinleri.
+fn error_spans(
+    root: &Path,
+    pkg: &str,
+    pick: &dyn Fn(&str, &str) -> bool,
+) -> Vec<(PathBuf, usize, usize)> {
+    let out = std::process::Command::new(
+        std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
+    )
+    .args([
+        "check",
+        "-q",
+        "--tests",
+        "--message-format=json",
+        "-p",
+        pkg,
+        "--features",
+        "regex/rattle",
+    ])
+    .current_dir(root)
+    .stderr(std::process::Stdio::null())
+    .output();
+    let Ok(out) = out else { return vec![] };
+    let mut v = vec![];
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(j) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let Some(m) = j.get("message") else { continue };
+        let text = m.get("message").and_then(|x| x.as_str()).unwrap_or("");
+        let code = m
+            .get("code")
+            .and_then(|c| c.get("code"))
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
+        if !pick(code, text) {
+            continue;
+        }
+        let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| {
+            s.iter()
+                .find(|x| x.get("is_primary") == Some(&serde_json::Value::Bool(true)))
+        }) else {
+            continue;
+        };
+        if let (Some(f), Some(a), Some(b)) = (
+            span.get("file_name").and_then(|x| x.as_str()),
+            span.get("byte_start").and_then(|x| x.as_u64()),
+            span.get("byte_end").and_then(|x| x.as_u64()),
+        ) {
+            v.push((root.join(f), a as usize, b as usize));
+        }
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn apply(rewrites: Vec<Rewrite>) {
+    let mut by_file: std::collections::BTreeMap<PathBuf, Vec<(usize, usize, String)>> =
+        Default::default();
+    for (f, a, b, t) in rewrites {
+        by_file.entry(f).or_default().push((a, b, t));
+    }
+    for (f, mut es) in by_file {
+        let Ok(mut t) = fs::read_to_string(&f) else {
+            continue;
+        };
+        es.sort_by_key(|e| std::cmp::Reverse(e.0));
+        for (a, b, new) in es {
+            t.replace_range(a..b, &new);
+        }
+        let _ = fs::write(&f, t);
+    }
+}
+
+/// `[from, to)` bir dizinleme ifadesinin köşeli parantez kısmıysa ifadenin tamamının aralığı.
+fn index_expr_at(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
+    struct Find {
+        starts: Vec<usize>,
+        text_len: usize,
+        want: (usize, usize),
+        found: Option<(usize, usize)>,
+        text: String,
+    }
+    impl Find {
+        fn off(&self, lc: proc_macro2::LineColumn) -> usize {
+            let start = self.starts[lc.line - 1];
+            self.text[start..]
+                .char_indices()
+                .nth(lc.column)
+                .map_or(self.text_len, |(i, _)| start + i)
+        }
+    }
+    impl<'a> Visit<'a> for Find {
+        fn visit_expr_index(&mut self, e: &'a syn::ExprIndex) {
+            let br = e.bracket_token.span;
+            let (o, c) = (self.off(br.open().start()), self.off(br.close().end()));
+            if (o, c) == self.want || (o <= self.want.0 && self.want.1 <= c && self.found.is_none())
+            {
+                self.found = Some((self.off(e.span().start()), c));
+            }
+            visit::visit_expr_index(self, e);
+        }
+    }
+    let ast = syn::parse_file(text).ok()?;
+    let mut starts = vec![0];
+    starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+    let mut f = Find {
+        starts,
+        text_len: text.len(),
+        want: (from, to),
+        found: None,
+        text: text.to_string(),
+    };
+    f.visit_file(&ast);
+    f.found
+}
+
+/// `x[i]` metnini taban ve dizine ayırır (sondaki `]`'ye eşleşen `[`).
+fn split_index(t: &str) -> Option<(&str, &str)> {
+    let t = t.trim();
+    let body = t.strip_suffix(']')?;
+    let mut depth = 0i32;
+    for (i, c) in body.char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth == 0 => return Some((body[..i].trim(), body[i + 1..].trim())),
+            '[' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Rattle'daki regex'te (regex-lite) `Captures` `str` döndüren `Index` uygulayamıyor (Rattle'da
+/// `Index::Output` boyutlu olmalı). Crate'in `caps[i]`/`caps["ad"]` yazımlarını, iki regex'te de olan
+/// `caps.get(i)`/`caps.name("ad")` biçimine çevirir; Rust derlemesi aynı kalır. Yerleri derleyici
+/// bulur: denetim geçici olarak Rattle'daki regex'le (`[patch]`, `regex/rattle`) yapılır, sonra
+/// `Cargo.toml`/`Cargo.lock` eski hâline döner.
+fn captures_index(root: &Path, rattle: &Path, dir: &Path, pkg: &str) -> usize {
+    let ours = rattle.join("kutuphaneler/regex");
+    let uses_regex = fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|m| m.parse::<toml::Table>().ok())
+        .is_some_and(|d| d.get("dependencies").and_then(|x| x.get("regex")).is_some());
+    if !uses_regex || !ours.join("Cargo.toml").exists() {
+        return 0;
+    }
+    let manifest = root.join("Cargo.toml");
+    let lock = root.join("Cargo.lock");
+    let (Ok(old_manifest), old_lock) = (fs::read_to_string(&manifest), fs::read_to_string(&lock))
+    else {
+        return 0;
+    };
+    if old_manifest.contains("[patch.crates-io]") {
+        return 0; // shortcut: kullanıcının kendi `[patch]`'i varsa dokunma; o zaman elle.
+    }
+    let patched = format!(
+        "{}\n\n[patch.crates-io]\nregex = {{ path = {:?} }}\n",
+        old_manifest.trim_end(),
+        ours.display().to_string()
+    );
+    if fs::write(&manifest, patched).is_err() {
+        return 0;
+    }
+    // Kilit dosyası asıl regex'e sabitler; yama tutsun diye geçici olarak kalkar (sonda geri gelir).
+    let _ = fs::remove_file(&lock);
+    let mut done = 0;
+    let indexing = |code: &str, text: &str| code == "E0608" && text.contains("Captures");
+    for _ in 0..4 {
+        let spans = error_spans(root, pkg, &indexing);
+        if spans.is_empty() {
+            break;
+        }
+        let mut rw = vec![];
+        for (f, a, b) in spans {
+            let Ok(t) = fs::read_to_string(&f) else {
+                continue;
+            };
+            // Derleyici yalnız `[..]`'yı işaretler; tabanı da kapsayan ifadeyi koddan bul.
+            let Some((a, b)) = index_expr_at(&t, a, b) else {
+                continue;
+            };
+            let Some((base, idx)) = split_index(&t[a..b]) else {
+                continue;
+            };
+            let method = if idx.starts_with('"') { "name" } else { "get" };
+            let simple = base
+                .chars()
+                .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            let base = if simple {
+                base.to_string()
+            } else {
+                format!("({base})")
+            };
+            rw.push((
+                f,
+                a,
+                b,
+                format!("(*{base}.{method}({idx}).unwrap().as_str())"),
+            ));
+        }
+        done += rw.len();
+        apply(rw);
+    }
+    // Dizin bir değişkense türünü bilmeden `get` yazıldı; `&str` çıktıysa `name` olmalı.
+    let mismatch = |code: &str, _: &str| code == "E0308";
+    for _ in 0..4 {
+        let mut rw = vec![];
+        for (f, a, b) in error_spans(root, pkg, &mismatch) {
+            let Ok(t) = fs::read_to_string(&f) else {
+                continue;
+            };
+            let before = &t[..a];
+            if before.ends_with(".get(") {
+                rw.push((f, a - 5, a - 1, ".name".to_string()));
+            }
+            let _ = b;
+        }
+        if rw.is_empty() {
+            break;
+        }
+        apply(rw);
+    }
+    let _ = fs::write(&manifest, old_manifest);
+    match old_lock {
+        Ok(l) => {
+            let _ = fs::write(&lock, l);
+        }
+        Err(_) => {
+            let _ = fs::remove_file(&lock);
+        }
+    }
+    done
 }
 
 enum Edit {
@@ -330,6 +576,13 @@ pub(crate) fn ensure_rattle_feature(manifest: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dizin_ayirma() {
+        assert_eq!(split_index("&caps[1]"), Some(("&caps", "1")));
+        assert_eq!(split_index("m.c[v[0]]"), Some(("m.c", "v[0]")));
+        assert_eq!(split_index("caps[\"ad\"]"), Some(("caps", "\"ad\"")));
+    }
 
     #[test]
     fn const_adlari() {
