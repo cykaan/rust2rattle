@@ -39,3 +39,22 @@ cargo test
 ```
 
 `tests/ornek` küçük bir örnek projedir; her kuralın bir örneği oradadır.
+
+## Kabukla: dışa bağlı kodu otomatik ayırmak
+
+```sh
+ikiz kabukla --var glam <proje-klasörü>
+```
+
+Dosyaları yerinde değiştirir; önce commit atın. Dış kütüphaneye doğrudan dokunan her şey
+(fonksiyon, metot, tip, `impl ... for`, `extern` bloğu, dış öznitelikli öğe) dosyanın yanındaki
+`<ad>_kabuk.rs` dosyasına taşınır. Bunlara yalnız çağrı yapan fonksiyonlar yerinde kalır ve
+taşınabilir olur. Taşınan öğeler `pub(crate)` olur; kabuk `use super::*` ile dosyayı, dosya
+`pub use kabuk::*` ile kabuğu görür, yani kodun geri kalanı değişmeden derlenir.
+
+Rustreal'in orijinalinde (821 fonksiyon): dışa bağlı 173 → 0, taşınabilir 648 → 684.
+Bütün crate'ler uyarısız derlendi, 229 testin hepsi geçti, `rr check` çıktısı bire bir aynı.
+
+Yapmadıkları: dışa dokunan bir fonksiyonun içindeki saf hesabı ayrı fonksiyona çıkarmaz
+(elle yapılan Rustreal fork'unda bu sayede 880'e çıkıldı); satır içi `mod x { ... }` içine girmez;
+taşınan gövdede `super::`/`self::` ile başlayan yolları düzeltmez.

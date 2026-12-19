@@ -1,0 +1,409 @@
+//! Kabukçu (`ikiz kabukla`): dış kütüphanelere doğrudan dokunan kodu her dosyanın yanındaki
+//! `<ad>_kabuk.rs` dosyasına taşır; geri kalanı düz Rust kalır. Yalnız dolaylı bağımlı olanlar
+//! (dışa bağlı bir fonksiyonu çağıranlar) taşınmaz: çağırdıkları kabuğa geçince kendiliğinden
+//! taşınabilir olurlar.
+//!
+//! Taşınan öğe kendi metniyle (yorumları, öznitelikleri) kesilir; erişilebilsin diye görünürlüğü
+//! `pub(crate)` yapılır. Kabuk alt modüldür (`use super::*`), dosya da `pub use kabuk::*` ile
+//! onu geri alır; böylece iki taraf birbirini eskisi gibi görür.
+
+use super::*;
+use proc_macro2::{LineColumn, TokenStream, TokenTree};
+use quote::ToTokens;
+use syn::punctuated::Punctuated;
+
+/// Öznitelikler: dilin kendi öznitelikleri dışındaki her şey (`#[wasm_bindgen]` gibi) dış bağımlılıktır.
+const BUILTIN_ATTRS: &[&str] = &[
+    "doc", "cfg", "cfg_attr", "test", "allow", "warn", "deny", "forbid", "expect", "inline", "must_use", "repr",
+    "path", "macro_export", "macro_use", "automatically_derived", "non_exhaustive", "track_caller", "cold",
+    "deprecated", "rustfmt", "clippy", "ignore", "should_panic", "no_mangle", "export_name", "link", "derive",
+];
+const STD_DERIVES: &[&str] = &["Debug", "Clone", "Copy", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default"];
+
+pub(crate) fn attr_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], attrs: &[syn::Attribute]) -> BTreeSet<String> {
+    let mut b = BodyVisitor::new(ctx, imports, globs, None);
+    let segs = |p: &syn::Path| p.segments.iter().map(|s| s.ident.to_string()).collect::<Vec<_>>();
+    for a in attrs {
+        let p = a.path();
+        if p.is_ident("derive") {
+            if let Ok(list) = a.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated) {
+                for d in list.iter().filter(|d| !(d.segments.len() == 1 && STD_DERIVES.contains(&d.segments[0].ident.to_string().as_str()))) {
+                    b.check(segs(d));
+                }
+            }
+        } else if !(p.segments.len() == 1 && BUILTIN_ATTRS.contains(&p.segments[0].ident.to_string().as_str())) {
+            b.check(segs(p));
+        }
+    }
+    b.reasons
+}
+
+fn fn_reasons(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], impl_ty: Option<String>, attrs: &[syn::Attribute], sig: &syn::Signature, body: &syn::Block) -> BTreeSet<String> {
+    let mut b = BodyVisitor::new(ctx, imports, globs, impl_ty);
+    if sig.unsafety.is_some() {
+        b.reasons.insert("unsafe fonksiyon".into());
+    }
+    b.visit_signature(sig);
+    b.visit_block(body);
+    b.reasons.extend(attr_reasons(ctx, imports, globs, attrs));
+    b.reasons
+}
+
+/// Kaynak metin: satır/sütun → bayt.
+struct Text<'a> {
+    s: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> Text<'a> {
+    fn new(s: &'a str) -> Self {
+        Text { s, starts: std::iter::once(0).chain(s.match_indices('\n').map(|(i, _)| i + 1)).collect() }
+    }
+    fn at(&self, lc: LineColumn) -> usize {
+        let ls = self.starts[lc.line - 1];
+        self.s[ls..].char_indices().nth(lc.column).map_or(self.s.len(), |(i, _)| ls + i)
+    }
+    /// Öğenin kapladığı yer: hemen üstündeki `//` yorumları ve satır sonu dahil.
+    fn extent(&self, ts: TokenStream) -> (usize, usize) {
+        let toks: Vec<TokenTree> = ts.into_iter().collect();
+        let mut start = self.at(toks[0].span().start());
+        let mut end = self.at(toks[toks.len() - 1].span().end());
+        let mut ls = self.s[..start].rfind('\n').map_or(0, |i| i + 1);
+        if self.s[ls..start].trim().is_empty() {
+            start = ls;
+            while ls > 0 {
+                let prev = self.s[..ls - 1].rfind('\n').map_or(0, |i| i + 1);
+                let line = self.s[prev..ls - 1].trim();
+                if line.starts_with("//") && !line.starts_with("///") && !line.starts_with("//!") {
+                    start = prev;
+                    ls = prev;
+                } else {
+                    break;
+                }
+            }
+        }
+        let eol = self.s[end..].find('\n').map_or(self.s.len(), |i| end + i + 1);
+        if self.s[end..eol].trim().is_empty() {
+            end = eol;
+        }
+        (start, end)
+    }
+    /// Özniteliklerden sonraki ilk belirtecin yeri; görünürlüğü yoksa `pub(crate) ` buraya girer.
+    fn vis_at(&self, ts: TokenStream) -> Option<usize> {
+        match after_attrs(ts)? {
+            TokenTree::Ident(i) if i == "pub" => None,
+            t => Some(self.at(t.span().start())),
+        }
+    }
+    /// `s..e` aralığının metni, `ins` yerlerine `pub(crate) ` eklenmiş olarak.
+    fn piece(&self, s: usize, e: usize, mut ins: Vec<usize>) -> String {
+        ins.sort();
+        let (mut out, mut at) = (String::new(), s);
+        for i in ins.into_iter().filter(|i| (s..e).contains(i)) {
+            out.push_str(&self.s[at..i]);
+            out.push_str("pub(crate) ");
+            at = i;
+        }
+        out.push_str(&self.s[at..e]);
+        out
+    }
+}
+
+fn after_attrs(ts: TokenStream) -> Option<TokenTree> {
+    let mut it = ts.into_iter();
+    loop {
+        match it.next()? {
+            TokenTree::Punct(p) if p.as_char() == '#' => {
+                it.next();
+            }
+            t => return Some(t),
+        }
+    }
+}
+
+/// Öğenin başındaki `#[...]` gruplarının içleri.
+fn leading_attrs(ts: TokenStream) -> Vec<proc_macro2::Group> {
+    let mut out = Vec::new();
+    let mut it = ts.into_iter();
+    while let Some(TokenTree::Punct(p)) = it.next() {
+        if p.as_char() != '#' {
+            break;
+        }
+        if let Some(TokenTree::Group(g)) = it.next() {
+            out.push(g);
+        }
+    }
+    out
+}
+
+fn idents(ts: TokenStream, out: &mut HashSet<String>) {
+    for t in ts {
+        match t {
+            TokenTree::Ident(i) => {
+                out.insert(i.to_string());
+            }
+            TokenTree::Group(g) => idents(g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
+/// Bir dosyayı kabuklar. Değişiklik varsa yeni (dosya, kabuk) metnini ve taşınanların listesini döndürür.
+pub(crate) fn file(ctx: &CrateCtx, path: &Path, text: &str, ast: &syn::File, imports: &HashMap<String, Vec<String>>, globs: &[String]) -> Option<(String, String, Vec<String>)> {
+    if is_shell(&path.display().to_string()) || text.contains("mod kabuk") {
+        return None;
+    }
+    let t = Text::new(text);
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut body = String::new();
+    let mut moved = Vec::new();
+    let is_test = |attrs: &[syn::Attribute]| attrs.iter().any(|a| a.path().is_ident("test") || (a.path().is_ident("cfg") && quote_tokens(a).contains("test")));
+    for item in &ast.items {
+        let ts = item.to_token_stream();
+        let mut whole = |name: String, vis: bool, extra: Vec<usize>| {
+            let (s, e) = t.extent(item.to_token_stream());
+            let mut ins = extra;
+            if vis {
+                ins.extend(t.vis_at(item.to_token_stream()));
+            }
+            body.push_str(&t.piece(s, e, ins));
+            body.push('\n');
+            cuts.push((s, e));
+            moved.push(name);
+        };
+        match item {
+            syn::Item::Fn(f) if !is_test(&f.attrs) => {
+                if !fn_reasons(ctx, imports, globs, None, &f.attrs, &f.sig, &f.block).is_empty() {
+                    whole(f.sig.ident.to_string(), true, Vec::new());
+                }
+            }
+            syn::Item::Impl(i) if !is_test(&i.attrs) => {
+                let ty = match &*i.self_ty {
+                    syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+                    _ => None,
+                };
+                if i.trait_.is_some() {
+                    let mut b = BodyVisitor::new(ctx, imports, globs, ty.clone());
+                    b.visit_item_impl(i);
+                    if !b.reasons.is_empty() || !attr_reasons(ctx, imports, globs, &i.attrs).is_empty() {
+                        whole(format!("impl … for {}", ty.unwrap_or_default()), false, Vec::new());
+                    }
+                    continue;
+                }
+                // Kendi impl'i: yalnız dışa dokunan üyeler taşınır.
+                let mut members = Vec::new();
+                for m in &i.items {
+                    let r = match m {
+                        syn::ImplItem::Fn(f) if !is_test(&f.attrs) => fn_reasons(ctx, imports, globs, ty.clone(), &f.attrs, &f.sig, &f.block),
+                        syn::ImplItem::Const(c) => {
+                            let mut b = BodyVisitor::new(ctx, imports, globs, ty.clone());
+                            b.visit_impl_item_const(c);
+                            b.reasons
+                        }
+                        _ => BTreeSet::new(),
+                    };
+                    if !r.is_empty() {
+                        members.push(m);
+                    }
+                }
+                if members.is_empty() {
+                    continue;
+                }
+                let (s, e) = t.extent(ts.clone());
+                let head = t.at(after_attrs(ts.clone())?.span().start());
+                let open = t.at(i.brace_token.span.open().start());
+                body.push_str(&t.s[s..head]);
+                body.push_str(t.s[head..open].trim_end());
+                body.push_str(" {\n");
+                for m in &members {
+                    let (ms, me) = t.extent(m.to_token_stream());
+                    body.push_str(&t.piece(ms, me, t.vis_at(m.to_token_stream()).into_iter().collect()));
+                    if members.len() < i.items.len() {
+                        cuts.push((ms, me));
+                    }
+                    if let syn::ImplItem::Fn(f) = m {
+                        moved.push(format!("{}::{}", ty.clone().unwrap_or_default(), f.sig.ident));
+                    }
+                }
+                body.push_str("}\n\n");
+                if members.len() == i.items.len() {
+                    cuts.push((s, e));
+                }
+            }
+            syn::Item::Struct(_) | syn::Item::Enum(_) | syn::Item::Union(_) | syn::Item::Type(_) | syn::Item::Const(_) | syn::Item::Static(_) | syn::Item::Trait(_) => {
+                let attrs: &[syn::Attribute] = match item {
+                    syn::Item::Struct(x) => &x.attrs,
+                    syn::Item::Enum(x) => &x.attrs,
+                    syn::Item::Union(x) => &x.attrs,
+                    syn::Item::Type(x) => &x.attrs,
+                    syn::Item::Const(x) => &x.attrs,
+                    syn::Item::Static(x) => &x.attrs,
+                    syn::Item::Trait(x) => &x.attrs,
+                    _ => unreachable!(),
+                };
+                let mut b = BodyVisitor::new(ctx, imports, globs, None);
+                b.visit_item(item);
+                if b.reasons.is_empty() && attr_reasons(ctx, imports, globs, attrs).is_empty() {
+                    continue;
+                }
+                // Tipin dosyada kalan metotları alanlarına erişebilsin.
+                let fields: Vec<usize> = match item {
+                    syn::Item::Struct(s) => s.fields.iter().filter(|f| matches!(f.vis, syn::Visibility::Inherited)).filter_map(|f| t.vis_at(f.to_token_stream())).collect(),
+                    _ => Vec::new(),
+                };
+                let name = ts.clone().into_iter().find_map(|x| match x {
+                    TokenTree::Ident(i) if !["pub", "struct", "enum", "union", "type", "const", "static", "trait", "mut", "unsafe", "crate"].contains(&i.to_string().as_str()) => Some(i.to_string()),
+                    _ => None,
+                });
+                whole(name.unwrap_or_default(), true, fields);
+            }
+            syn::Item::ForeignMod(_) => whole("extern { … }".into(), false, Vec::new()),
+            syn::Item::Macro(m) if !m.mac.path.is_ident("macro_rules") => {
+                let name = m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+                if !OK_MACROS.contains(&name.as_str()) && !ctx.local_macros.contains(&name) {
+                    whole(format!("{name}!"), false, Vec::new());
+                }
+            }
+            _ => {}
+        }
+    }
+    if moved.is_empty() {
+        return None;
+    }
+    // `use` satırları: dosyada kalan kodun kullanmadığı adlar kabuğa geçer.
+    let rest = cut(text, &cuts);
+    let mut used = HashSet::new();
+    // Dosyada kalan adlar: kabuktaki dış `*` içe aktarımlarıyla çakışırsa açıkça alınacaklar.
+    let mut kept = BTreeSet::new();
+    if let Ok(r) = syn::parse_file(&rest) {
+        for it in &r.items {
+            // `#[cfg]`li öğe her hedefte yok; açıkça içe aktarılırsa derleme bozulur.
+            let has_cfg = leading_attrs(it.to_token_stream()).iter().any(|g| g.stream().into_iter().next().is_some_and(|x| x.to_string() == "cfg"));
+            match it {
+                _ if has_cfg && !matches!(it, syn::Item::Use(_)) => {}
+                syn::Item::Use(u) => {
+                    let f = syn::File { shebang: None, attrs: Vec::new(), items: vec![syn::Item::Use(u.clone())] };
+                    kept.extend(super::imports(&f).0.into_keys().filter(|n| n != "self"));
+                }
+                syn::Item::Struct(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Enum(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Union(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Type(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Trait(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Const(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Static(x) => drop(kept.insert(x.ident.to_string())),
+                syn::Item::Fn(x) => drop(kept.insert(x.sig.ident.to_string())),
+                _ => {}
+            }
+            if !matches!(it, syn::Item::Use(_)) {
+                idents(it.to_token_stream(), &mut used);
+            }
+        }
+    }
+    let mut ext_glob = false;
+    let mut uses = String::new();
+    for item in &ast.items {
+        let syn::Item::Use(u) = item else { continue };
+        if !matches!(u.vis, syn::Visibility::Inherited) {
+            continue;
+        }
+        let file = syn::File { shebang: None, attrs: Vec::new(), items: vec![item.clone()] };
+        let (names, gl) = super::imports(&file);
+        let root = use_root(&u.tree);
+        let external = ctx.c.external.contains(&root);
+        let to_shell = if gl.is_empty() { !names.keys().any(|n| used.contains(n)) } else { external };
+        if !to_shell {
+            continue;
+        }
+        ext_glob |= external && !gl.is_empty();
+        let (s, e) = t.extent(item.to_token_stream());
+        let mut line = t.s[s..e].to_string();
+        // Kabuk bir alt modül: `self::`/`super::` bir basamak yukarıyı gösterir.
+        if root == "self" {
+            line = line.replacen("self::", "super::", 1);
+        } else if root == "super" {
+            line = line.replacen("super::", "super::super::", 1);
+        }
+        uses.push_str(&line);
+        cuts.push((s, e));
+    }
+    // Kalan `use` satırları da kesildiyse onların adları artık dosyada değil.
+    for n in uses_names(&uses) {
+        kept.remove(&n);
+    }
+    if ext_glob && !kept.is_empty() {
+        uses.push_str(&format!("use super::{{{}}};\n", kept.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    let stem = path.file_stem()?.to_string_lossy().to_string();
+    let shell_name = format!("{stem}_kabuk.rs");
+    let mut parent = cut(text, &cuts);
+    while parent.contains("\n\n\n") {
+        parent = parent.replace("\n\n\n", "\n\n");
+    }
+    let parent = format!(
+        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (ikiz kabukla).\n#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
+        parent.trim_end()
+    );
+    let shell = format!(
+        "//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `ikiz kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
+        path.file_name()?.to_string_lossy(),
+        body.trim_end()
+    ) + "\n";
+    Some((parent, shell, moved))
+}
+
+fn uses_names(text: &str) -> Vec<String> {
+    syn::parse_file(text).map(|f| super::imports(&f).0.into_keys().collect()).unwrap_or_default()
+}
+
+fn use_root(t: &syn::UseTree) -> String {
+    match t {
+        syn::UseTree::Path(p) => p.ident.to_string(),
+        syn::UseTree::Name(n) => n.ident.to_string(),
+        syn::UseTree::Rename(r) => r.ident.to_string(),
+        syn::UseTree::Glob(_) => String::new(),
+        syn::UseTree::Group(g) => g.items.first().map(use_root).unwrap_or_default(),
+    }
+}
+
+fn cut(text: &str, cuts: &[(usize, usize)]) -> String {
+    let mut cs = cuts.to_vec();
+    cs.sort();
+    let (mut out, mut at) = (String::new(), 0);
+    for (s, e) in cs {
+        if s >= at {
+            out.push_str(&text[at..s]);
+            at = e;
+        }
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dışa_dokunanı_kabuğa_taşır() {
+        let dir = std::env::temp_dir().join(format!("kabukla-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"deneme\"\n[dependencies]\ndis = \"1\"\n").unwrap();
+        let lib = "use dis::Motor;\nuse std::collections::HashMap;\n\n/// Motoru tutar.\nstruct Araba {\n    motor: Motor,\n    hiz: f32,\n}\n\nimpl Araba {\n    fn hizlan(&mut self) {\n        self.hiz += 1.0;\n    }\n    // motora sorar\n    fn calistir(&self) -> bool {\n        self.motor.calis()\n    }\n}\n\nfn sur(a: &mut Araba) -> bool {\n    a.hizlan();\n    a.calistir()\n}\n\nfn say(h: &HashMap<u8, u8>) -> usize {\n    h.len()\n}\n";
+        fs::write(dir.join("src/lib.rs"), lib).unwrap();
+        analyze(&dir, &HashSet::new(), true);
+        let (funcs, _) = analyze(&dir, &HashSet::new(), false);
+        assert!(funcs.iter().all(|f| f.reasons.is_empty() || f.sinir), "{funcs:#?}");
+        let parent = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        let shell = fs::read_to_string(dir.join("src/lib_kabuk.rs")).unwrap();
+        syn::parse_file(&parent).unwrap();
+        syn::parse_file(&shell).unwrap();
+        // Saf olan yerinde kalır; dışa dokunan, yorumu ve görünürlüğüyle kabuğa geçer.
+        assert!(parent.contains("fn hizlan") && parent.contains("fn sur") && parent.contains("use std::collections::HashMap;"));
+        assert!(!parent.contains("Motor") && parent.contains("mod kabuk;"));
+        assert!(shell.contains("use dis::Motor;") && shell.contains("/// Motoru tutar.\npub(crate) struct Araba"));
+        assert!(shell.contains("pub(crate) motor: Motor") && shell.contains("    // motora sorar\n    pub(crate) fn calistir"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

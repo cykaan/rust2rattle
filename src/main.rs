@@ -2,11 +2,14 @@
 //! olduğu gibi taşınabileceğini (saf), hangilerinin dışa bağlı olduğunu raporlar.
 //!
 //! Kullanım: `ikiz <proje-klasörü>`; rapor Markdown olarak ekrana yazılır.
+//! `ikiz kabukla <proje-klasörü>`: dışa doğrudan dokunan kodu kabuk dosyalarına taşır (dosyaları değiştirir).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
+
+mod kabukla;
 
 /// İşletim sistemine dokunan std modülleri: Rattle'ın std'sinde var ama kanıtı zor; engel değil, not.
 const OS_MODULES: &[&str] = &["fs", "net", "process", "env", "io", "time", "thread", "os", "sync"];
@@ -54,13 +57,21 @@ fn main() {
         available.extend(list.split(',').filter(|x| !x.is_empty()).map(|x| x.replace('-', "_")));
         args.drain(i..(i + 2).min(args.len()));
     }
+    let shell = args.first().is_some_and(|a| a == "kabukla");
+    if shell {
+        args.remove(0);
+    }
     let root = args.first().cloned().unwrap_or_else(|| ".".into());
-    let (funcs, skipped) = analyze(Path::new(&root), &available);
+    if shell {
+        analyze(Path::new(&root), &available, true);
+    }
+    let (funcs, skipped) = analyze(Path::new(&root), &available, false);
     print!("{}", report(&root, &funcs, &skipped, &available));
 }
 
 /// Bütün crate'leri bulur, fonksiyonları toplar ve dolaylı bağımlılıkları işler.
-fn analyze(root: &Path, available: &HashSet<String>) -> (Vec<Func>, Vec<String>) {
+/// `shell` doğruysa dosyaları kabuklar (yeniden yazar); rapor için yeniden çağrılmalı.
+fn analyze(root: &Path, available: &HashSet<String>, shell: bool) -> (Vec<Func>, Vec<String>) {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     for c in &mut crates {
@@ -80,26 +91,37 @@ fn analyze(root: &Path, available: &HashSet<String>) -> (Vec<Func>, Vec<String>)
                     let rel = f.strip_prefix(root).unwrap_or(&f).display().to_string();
                     let (imports, globs) = imports(&ast);
                     let globs: Vec<String> = globs.into_iter().filter(|g| c.external.contains(g)).collect();
-                    parsed.push((rel, ast, imports, globs));
+                    parsed.push((rel, ast, imports, globs, f, text));
                 }
                 Err(e) => skipped.push(format!("{} ({e})", f.display())),
             }
         }
         // 1. geçiş: crate'in kendi tipleri ve dış tipte alanları.
         let mut ctx = CrateCtx { c, local_macros: HashSet::new(), local_types: HashSet::new(), ext_fields: HashMap::new() };
-        for (_, ast, _, _) in &parsed {
+        for (_, ast, ..) in &parsed {
             let mut t = TypeNames(&mut ctx.local_types, &mut ctx.local_macros);
             t.visit_file(ast);
         }
-        for (_, ast, imports, globs) in &parsed {
+        for (_, ast, imports, globs, ..) in &parsed {
             let mut fv = FieldVisitor { ctx: &ctx, imports, globs, found: Vec::new() };
             fv.visit_file(ast);
             for (ty, field, why) in fv.found {
                 ctx.ext_fields.entry(ty).or_default().insert(field, why);
             }
         }
+        if shell {
+            for (rel, ast, imports, globs, path, text) in &parsed {
+                if let Some((parent, kabuk, moved)) = kabukla::file(&ctx, path, text, ast, imports, globs) {
+                    let dest = path.with_file_name(format!("{}_kabuk.rs", path.file_stem().unwrap_or_default().to_string_lossy()));
+                    fs::write(path, parent).expect("dosya yazılamadı");
+                    fs::write(&dest, kabuk).expect("kabuk yazılamadı");
+                    eprintln!("{rel}: {} öğe kabuğa → {}", moved.len(), moved.join(", "));
+                }
+            }
+            continue;
+        }
         // 2. geçiş: fonksiyonlar.
-        for (rel, ast, imports, globs) in &parsed {
+        for (rel, ast, imports, globs, ..) in &parsed {
             let mut v = ItemVisitor { ctx: &ctx, file: rel.clone(), imports, globs, impl_ty: None, out: &mut funcs };
             v.visit_file(ast);
         }
@@ -299,6 +321,7 @@ impl ItemVisitor<'_> {
         }
         b.visit_signature(sig);
         b.visit_block(body);
+        b.reasons.extend(kabukla::attr_reasons(self.ctx, self.imports, self.globs, attrs));
         self.out.push(Func {
             krate: self.ctx.c.name.clone(),
             name,
@@ -605,7 +628,7 @@ mod tests {
 
     #[test]
     fn ornek_proje() {
-        let (funcs, skipped) = analyze(Path::new("tests/ornek"), &HashSet::new());
+        let (funcs, skipped) = analyze(Path::new("tests/ornek"), &HashSet::new(), false);
         assert!(skipped.is_empty());
         let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n} yok"));
         assert!(get("topla").reasons.is_empty());
@@ -628,7 +651,7 @@ mod tests {
         assert!(get("ic_use").reasons.is_empty(), "fonksiyon içindeki use");
 
         // glam Rattle'a taşınmış sayılınca glam'a bağlı her şey açılmalı.
-        let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]));
+        let (funcs, _) = analyze(Path::new("tests/ornek"), &HashSet::from(["glam".to_string()]), false);
         let get = |n: &str| funcs.iter().find(|f| f.name == n).unwrap();
         assert!(get("vektor").reasons.is_empty() && get("sarici").reasons.is_empty());
         assert!(get("Dunya::ilerlet").reasons.is_empty() && get("Dunya::yeni").reasons.is_empty());
