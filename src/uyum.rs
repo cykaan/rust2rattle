@@ -101,6 +101,30 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_item_static(self, s);
     }
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // `F: FnMut(&T)` gibi sınırda adı yazılmamış referans gizli bir `for<'a>`'dır (regex'te görüldü).
+        struct Hidden(Vec<proc_macro2::Span>);
+        impl<'b> Visit<'b> for Hidden {
+            fn visit_parenthesized_generic_arguments(
+                &mut self,
+                p: &'b syn::ParenthesizedGenericArguments,
+            ) {
+                for t in &p.inputs {
+                    if let syn::Type::Reference(r) = t
+                        && r.lifetime.is_none()
+                    {
+                        self.0.push(r.and_token.span);
+                    }
+                }
+            }
+        }
+        let mut h = Hidden(vec![]);
+        h.visit_generics(&i.generics);
+        for span in h.0 {
+            self.note(
+                span,
+                "`impl` sınırında `Fn(&..)`: gizli `for<'a>`; kanıtsız derlenir, bu `impl`'i çağıran yerlerin kanıtı henüz üretilemiyor".into(),
+            );
+        }
         // Rattle kanıtı (pathfinding'de görüldü): "no proof can be generated yet for a call that needs a
         // bound between lifetimes which the function's trait doesn't have".
         if let Some(w) = &i.generics.where_clause {
