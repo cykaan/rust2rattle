@@ -4,7 +4,7 @@
 //! taşınabilir olurlar.
 //!
 //! Taşınan öğe kendi metniyle (yorumları, öznitelikleri) kesilir; erişilebilsin diye görünürlüğü
-//! `pub(crate)` yapılır. Kabuk alt modüldür (`use super::*`), dosya da `pub use kabuk::*` ile
+//! `pub(super)` yapılır (yalnız eski modülü görsün; özel tiplerle birlikte uyarısız). Kabuk alt modüldür (`use super::*`), dosya da `pub use kabuk::*` ile
 //! onu geri alır; böylece iki taraf birbirini eskisi gibi görür.
 
 use super::*;
@@ -158,20 +158,20 @@ impl<'a> Text<'a> {
         }
         (start, end)
     }
-    /// Özniteliklerden sonraki ilk belirtecin yeri; görünürlüğü yoksa `pub(crate) ` buraya girer.
+    /// Özniteliklerden sonraki ilk belirtecin yeri; görünürlüğü yoksa `pub(super) ` buraya girer.
     fn vis_at(&self, ts: TokenStream) -> Option<usize> {
         match after_attrs(ts)? {
             TokenTree::Ident(i) if i == "pub" => None,
             t => Some(self.at(t.span().start())),
         }
     }
-    /// `s..e` aralığının metni, `ins` yerlerine `pub(crate) ` eklenmiş olarak.
+    /// `s..e` aralığının metni, `ins` yerlerine `pub(super) ` eklenmiş olarak.
     fn piece(&self, s: usize, e: usize, mut ins: Vec<usize>) -> String {
         ins.sort();
         let (mut out, mut at) = (String::new(), s);
         for i in ins.into_iter().filter(|i| (s..e).contains(i)) {
             out.push_str(&self.s[at..i]);
-            out.push_str("pub(crate) ");
+            out.push_str("pub(super) ");
             at = i;
         }
         out.push_str(&self.s[at..e]);
@@ -432,8 +432,16 @@ pub(crate) fn file(
             }
         }
     }
+    // Dosyanın hiçbir yerinde adıyla geçmeyen içe aktarma bir trait'tir (metotları için): kalan kod da
+    // ona muhtaç olabilir (ör. `bstr::ByteSlice` → `.find_byte()`).
+    let mut anywhere = HashSet::new();
+    for it in ast.items.iter().filter(|i| !matches!(i, syn::Item::Use(_))) {
+        idents(it.to_token_stream(), &mut anywhere);
+    }
     let mut ext_glob = false;
     let mut uses = String::new();
+    // Yerinde de kalan trait içe aktarmaları: kesilip dosyanın sonuna uyarısız olarak geri yazılır.
+    let mut traits = String::new();
     for item in &ast.items {
         let syn::Item::Use(u) = item else { continue };
         if !matches!(u.vis, syn::Visibility::Inherited) {
@@ -466,6 +474,17 @@ pub(crate) fn file(
         }
         uses.push_str(&line);
         cuts.push((s, e));
+        // Dış olmayan içe aktarma (std, projenin kendi crate'leri) her zaman yerinde de kalır: kalan kod
+        // onun trait'lerinin metotlarını kullanıyor olabilir ve bu Rattle'ı engellemez. Dış olanı yalnız
+        // adıyla hiç geçmeyen bir trait içeriyorsa kalır.
+        if gl.is_empty()
+            && (!external || names.keys().any(|n| n != "self" && !anywhere.contains(n)))
+        {
+            traits.push_str(&format!(
+                "#[allow(unused_imports)]\n{}\n",
+                t.s[s..e].trim_end()
+            ));
+        }
     }
     // Kalan `use` satırları da kesildiyse onların adları artık dosyada değil.
     for n in uses_names(&uses) {
@@ -484,7 +503,7 @@ pub(crate) fn file(
         parent = parent.replace("\n\n\n", "\n\n");
     }
     let parent = format!(
-        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (rust2rattle kabukla).\n#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
+        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (rust2rattle kabukla).\n{traits}#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
         parent.trim_end()
     );
     let shell = format!(
@@ -560,11 +579,11 @@ mod tests {
         assert!(!parent.contains("Motor") && parent.contains("mod kabuk;"));
         assert!(
             shell.contains("use dis::Motor;")
-                && shell.contains("/// Motoru tutar.\npub(crate) struct Araba")
+                && shell.contains("/// Motoru tutar.\npub(super) struct Araba")
         );
         assert!(
-            shell.contains("pub(crate) motor: Motor")
-                && shell.contains("    // motora sorar\n    pub(crate) fn calistir")
+            shell.contains("pub(super) motor: Motor")
+                && shell.contains("    // motora sorar\n    pub(super) fn calistir")
         );
         fs::remove_dir_all(&dir).unwrap();
     }

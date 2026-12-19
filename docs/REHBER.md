@@ -205,6 +205,14 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 kütüphanesinde (ve `kutuphaneler/`de) tanımlı olan bir metodu (`x.get_index(i)`) ya da standart tipe
 eklenmiş bir fonksiyonu (`Vec::from_path_lossy`) dış kütüphane kodu sayar ve kabuğa taşır. Araç tipleri
 değil adları okur; bu kural, başka kütüphanenin tipindeki bir değer üzerinden yapılan çağrıları
-yakalar. Ölçüm (kod çalıştırmadan): semver, pathfinding ve ripgrep'te kabuklamadan sonra uyum
-engeli 18 → 6 → 4; kalanlar Rattle'ın gerçekten kabul etmedikleri (iki `build.rs`, bir `repr(C)`) ve
+yakalar. Ölçüm: semver, pathfinding ve ripgrep'te kabuklamadan sonra uyum engeli 18 → 6 → 4 ve
+projelerin kendi testleri (38, 361 ve 1.389) olduğu gibi geçiyor, yeni uyarı yok; kalanlar Rattle'ın gerçekten kabul etmedikleri (iki `build.rs`, bir `repr(C)`) ve
 bir makronun içindeki çağrı.
+
+### Kabuklamada görünürlük ve içe aktarmalar
+
+Kabuğa taşınan, görünürlüğü olmayan öğeler `pub(super)` olur: yalnız eski modül (ve altları) görür;
+özel tiplerle birlikte kullanılınca uyarı çıkmaz. İçe aktarmalar: taşınan kodun ihtiyacı kabuğa
+kopyalanır; dış olmayanlar (std, projenin crate'leri) ve adıyla hiç geçmeyen (trait) dış içe aktarmalar
+dosyanın sonunda `#[allow(unused_imports)]` ile yerinde de kalır, çünkü kalan kod onların metotlarını
+kullanıyor olabilir.
