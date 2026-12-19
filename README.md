@@ -55,6 +55,7 @@ the browser), release build, two cloud CPU cores:
 | After both | every crate builds with no warnings, all 229 tests pass, the game checker prints the same, byte for byte |
 | In the browser | a 600-frame game (night, rain, a crowd, chasers, 60 falling boxes) on a frozen clock: every screenshot **pixel for pixel** the same as before, in both the WebGL and the wgpu player |
 | `check` on the walking crate (2,200 lines) | nothing that Rattle refuses; 15 trig calls whose last bit may differ in Rattle |
+| **In Rattle itself** | three of the engine's crates built by Rattle's own compiler: pathfinding and file formats compiled, tested and **proved free of undefined behaviour** with no contracts written; physics compiled and its tests passed through the generated bridge to Rapier |
 | `port` on the engine (11 crates) | 3 go into Rattle (pathfinding, file formats, physics with its bridge), 8 stay in Rust with the reason (browser players, programs, crates waiting for `glam` in Rattle); Bazel builds the Rust side from scratch. In **23 s**, the second run changes nothing |
 | On other people's code | `shell --rattle`, then their own tests: **semver** 38/38, **pathfinding** 361/361, **ripgrep** 1,389/1,389 pass, no new warnings. Blocked functions 33 → 0, 105 → 0, 410 → 2; Rattle blockers left 2, 0, 2 (two build scripts, one `repr(C)`, one call inside a macro) |
 | `bridge` on the physics shell (Rapier) | 10 functions bridged, none left to write by hand; 300 steps of 60 falling boxes come out **bit for bit** the same through the bridge |
