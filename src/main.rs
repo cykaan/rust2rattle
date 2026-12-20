@@ -455,7 +455,12 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
     {
         let mut external = HashSet::new();
         collect_deps(&doc, &mut external);
-        let web = text.contains("web-sys") || text.contains("wasm-bindgen");
+        // Tarayıcıya yazılmış: düz `[dependencies]`'de web-sys/wasm-bindgen var. Yalnız wasm hedefine
+        // özel (`[target.'cfg(..wasm..)'.dependencies]`) ya da test bağımlılığı olan (fastrand, url) sayılmaz.
+        let web = doc
+            .get("dependencies")
+            .and_then(|d| d.as_table())
+            .is_some_and(|d| d.contains_key("web-sys") || d.contains_key("wasm-bindgen"));
         out.push(Crate {
             name: pkg.replace('-', "_"),
             pkg: pkg.to_string(),
