@@ -2,6 +2,10 @@
 //! hedef tipi yazar. Rattle, hedefi sonradan çözülen işaretçi dönüşümünü reddeder ("Write the
 //! pointer's type"); Rust'ta ikisi de aynı koddur. Tipi rust-analyzer söyler; yazılan her dosyadan
 //! sonra `cargo check` çalışır, derlenmeyen dönüşüm eski haline döner.
+//!
+//! Aynı adım `x.fork()` / `x.try_fork()` çağrılarını (rand_core `SeedableRng`) `<T>::from_rng(&mut x)` /
+//! `<T>::try_from_rng(&mut x)` yapar: rattle-tr'de bu ikisi kapalı (kanıtlayıcı `Self: Rng` koşulunu
+//! aktaramıyor), gövdeleri tam olarak bu çağrı. `T` de rust-analyzer'dan gelir.
 
 use super::*;
 use crate::incelt::{Ra, cargo_check};
@@ -18,9 +22,19 @@ struct Cast {
     hole: (usize, usize),
 }
 
+/// `x.fork()` / `x.try_fork()`: çağrının ve alıcının (`x`) bayt aralığı.
+struct Fork {
+    call: (usize, usize),
+    recv: (usize, usize),
+    /// `try_fork` mu; alıcı yazarken paranteze alınmalı mı.
+    try_: bool,
+    paren: bool,
+}
+
 struct Finder<'a> {
     t: &'a Text<'a>,
     out: Vec<Cast>,
+    forks: Vec<Fork>,
 }
 
 impl<'ast> Visit<'ast> for Finder<'_> {
@@ -36,6 +50,58 @@ impl<'ast> Visit<'ast> for Finder<'_> {
         }
         visit::visit_expr_cast(self, c);
     }
+
+    fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+        let name = m.method.to_string();
+        if (name == "fork" || name == "try_fork") && m.args.is_empty() && m.turbofish.is_none() {
+            let call = self.t.extent(m.to_token_stream());
+            let recv = self.t.extent(m.receiver.to_token_stream());
+            if call.0 < call.1 && recv.0 < recv.1 {
+                use syn::Expr::*;
+                let paren = !matches!(
+                    &*m.receiver,
+                    Path(_) | Field(_) | MethodCall(_) | Call(_) | Index(_) | Paren(_)
+                );
+                self.forks.push(Fork { call, recv, try_: name == "try_fork", paren });
+            }
+        }
+        visit::visit_expr_method_call(self, m);
+    }
+}
+
+fn forks(text: &str) -> Vec<Fork> {
+    let Ok(ast) = syn::parse_file(text) else {
+        return vec![];
+    };
+    let t = Text::new(text);
+    let mut f = Finder { t: &t, out: vec![], forks: vec![] };
+    f.visit_file(&ast);
+    f.forks
+}
+
+/// fork düzeltmesi: alıcının tipi `T` ya da `&mut T`, çağrının tipi `T` (fork) ya da `Result<T, _>`
+/// (try_fork) olmalı; değilse başka bir `fork` metodudur, dokunulmaz.
+fn fork_edit(text: &str, f: &Fork, recv_ty: &str, call_ty: &str) -> Option<Edit> {
+    let (by_ref, ty) = match recv_ty.strip_prefix("&mut ") {
+        Some(t) => (true, t.trim()),
+        None => (false, recv_ty.trim()),
+    };
+    if !writable(ty) {
+        return None;
+    }
+    let ok = if f.try_ {
+        call_ty.strip_prefix("Result<").is_some_and(|r| r.starts_with(ty) && r[ty.len()..].starts_with(','))
+    } else {
+        call_ty == ty
+    };
+    if !ok {
+        return None;
+    }
+    let r = &text[f.recv.0..f.recv.1];
+    let r = if f.paren { format!("({r})") } else { r.to_string() };
+    let arg = if by_ref { format!("&mut *{r}") } else { format!("&mut {r}") };
+    let func = if f.try_ { "try_from_rng" } else { "from_rng" };
+    Some((f.call.0, f.call.1, format!("<{ty}>::{func}({arg})")))
 }
 
 fn casts(text: &str) -> Vec<Cast> {
@@ -43,7 +109,7 @@ fn casts(text: &str) -> Vec<Cast> {
         return vec![];
     };
     let t = Text::new(text);
-    let mut f = Finder { t: &t, out: vec![] };
+    let mut f = Finder { t: &t, out: vec![], forks: vec![] };
     f.visit_file(&ast);
     f.out
 }
@@ -54,6 +120,11 @@ fn pointee(ty: &str) -> Option<&str> {
         .strip_prefix("*const ")
         .or_else(|| ty.strip_prefix("*mut "))?
         .trim();
+    writable(p).then_some(p)
+}
+
+/// Kaynağa yazılabilir tip: çözülmemiş (`_`, `{unknown}`) ya da yazılamayan (`impl`, kapanış) değil.
+fn writable(p: &str) -> bool {
     let bad = p.is_empty()
         || p.split(|c: char| !(c.is_alphanumeric() || c == '_'))
             .any(|w| w == "_")
@@ -61,7 +132,7 @@ fn pointee(ty: &str) -> Option<&str> {
         || p.contains("impl ")
         || p.contains('\n')
         || p.contains("'_");
-    (!bad).then_some(p)
+    !bad
 }
 
 /// Projedeki her crate'te dönüşümlerin tipini yazar. Döndürür: rapor satırları.
@@ -79,7 +150,8 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
         rust_files(&c.dir, &crate_dirs, &mut files);
         files.retain(|f| {
             !is_shell(&f.to_string_lossy())
-                && fs::read_to_string(f).is_ok_and(|t| !casts(&t).is_empty())
+                && fs::read_to_string(f)
+                    .is_ok_and(|t| !casts(&t).is_empty() || !forks(&t).is_empty())
         });
         if !files.is_empty() {
             work.push((c, files));
@@ -94,6 +166,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
         // dosya → (özgün metin, yazılan dönüşümler: `_`'nin yeri, yazılan tip)
         let mut done: Vec<(PathBuf, String, Vec<Edit>)> = Vec::new();
         let mut unknown = 0;
+        let mut fork_unknown = 0;
         for f in files {
             let f = fs::canonicalize(&f).unwrap_or(f);
             let text = fs::read_to_string(&f).unwrap();
@@ -106,6 +179,18 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                 {
                     Some(p) => edits.push((cast.hole.0, cast.hole.1, p.to_string())),
                     None => unknown += 1,
+                }
+            }
+            for fk in forks(&text) {
+                // İçinde başka düzeltme olan (ya da başkasının içinde kalan) çağrıya dokunma.
+                if edits.iter().any(|(s, e, _)| *s < fk.call.1 && fk.call.0 < *e) {
+                    continue;
+                }
+                let recv_ty = ra.expr_type(&f, &text, fk.recv.0, fk.recv.1);
+                let call_ty = ra.expr_type(&f, &text, fk.call.0, fk.call.1);
+                match recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c)) {
+                    Some(e) => edits.push(e),
+                    None => fork_unknown += 1,
                 }
             }
             if !edits.is_empty() {
@@ -146,10 +231,23 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                 }
             }
         }
-        let mut written = 0;
+        let (mut written, mut forked) = (0, 0);
         for (f, text, edits) in &done {
             fs::write(f, apply(text, edits)).unwrap();
+            forked += edits.iter().filter(|e| e.2.contains("from_rng(")).count();
             written += edits.len();
+        }
+        written -= forked;
+        if forked + fork_unknown > 0 {
+            report.push(format!(
+                "`{}`: {forked} fork/try_fork çağrısı from_rng'ye çevrildi{}",
+                c.name,
+                if fork_unknown > 0 {
+                    format!(", {fork_unknown} tanesine dokunulmadı (tip bulunamadı ya da rand'ın fork'u değil)")
+                } else {
+                    String::new()
+                }
+            ));
         }
         if written + unknown > 0 {
             report.push(format!(
@@ -187,6 +285,22 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!(&src[c[0].hole.0..c[0].hole.1], "_");
         assert_eq!(&src[c[0].expr.0..c[0].expr.1], "a as *const _");
+    }
+
+    #[test]
+    fn fork_çağrıları() {
+        let src = "fn f(a: &mut X, mut b: Y) { let c = a.fork(); let d = b.try_fork(); let e = (a).fork(); p.fork(1); }";
+        let fs = forks(src);
+        assert_eq!(fs.len(), 3);
+        let e0 = fork_edit(src, &fs[0], "&mut X", "X").unwrap();
+        assert_eq!(e0.2, "<X>::from_rng(&mut *a)");
+        assert_eq!(&src[e0.0..e0.1], "a.fork()");
+        let e1 = fork_edit(src, &fs[1], "Y", "Result<Y, Infallible>").unwrap();
+        assert_eq!(e1.2, "<Y>::try_from_rng(&mut b)");
+        // Başka bir fork (örn. süreç çatallama): dönüş tipi alıcıyla aynı değil.
+        assert!(fork_edit(src, &fs[0], "&mut X", "Pid").is_none());
+        assert!(fork_edit(src, &fs[1], "Y", "Result<YY, E>").is_none());
+        assert!(fork_edit(src, &fs[0], "&mut {unknown}", "{unknown}").is_none());
     }
 
     #[test]

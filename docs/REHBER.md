@@ -261,6 +261,12 @@ inceltmeyle birlikte yapar (`--no-thin` ile ikisi de atlanır).
 kalmadı. Kalan 11'in 7'si başka bir platformun kodunda (Windows, Redox) ya da makro içinde,
 rust-analyzer'ın göremediği yerde; 4'ünün (generic-array) tipini rust-analyzer çözemedi. bytes (876), generic-array ve itertools'un testleri değişmeden geçiyor.
 
+Aynı adım rand_core'un `x.fork()` / `x.try_fork()` çağrılarını `<T>::from_rng(&mut x)` /
+`<T>::try_from_rng(&mut x)` yapar. rattle-tr'de bu iki metot kapalı: kanıtlayıcı `Self: Rng` koşulunu
+aktaramıyor. Gövdeleri zaten tam olarak bu çağrı, yani davranış değişmez. `T` rust-analyzer'dan gelir;
+alıcı `&mut T` ise `&mut *x` yazılır. Çağrının tipi alıcınınkiyle uyuşmazsa (başka bir `fork` metodu)
+dokunulmaz. Denemede dört çağrının dördü çevrildi, program aynı sayıları üretti.
+
 ## Derleme betiğini sabitlemek (`betik`, `pin`)
 
 Rattle'da `build.rs` yok. Betiklerin çoğu yalnız derleyicinin sürümünü yoklar ve

@@ -7,7 +7,7 @@
 //! Her komutun İngilizce adı da var: shell (kabukla), thin (incelt), check (uyum), bridge (kopru);
 //! seçenekler: --target (--hedef), --ported (--var).
 //! `rust2rattle port --rattle <rattle-tr> <proje>`: hepsi bir arada; sonunda Rattle'da (Bazel) derlenmeye hazır proje.
-//! `rust2rattle tipyaz [--hedef <hedef>] <proje>`: `as *const _` / `as *mut _` dönüşümlerine hedef tipi yazar (rust-analyzer).
+//! `rust2rattle tipyaz [--hedef <hedef>] <proje>`: `as *const _` / `as *mut _` dönüşümlerine hedef tipi yazar, `fork()`/`try_fork()` çağrılarını `from_rng` yapar (rust-analyzer).
 //! `rust2rattle betik <proje>`: derleme betiğini bir kez çalıştırır, açtığı `cfg`'leri `rattle` özelliğine bağlar.
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
