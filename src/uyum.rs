@@ -517,6 +517,10 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         {
             return; // testler ayrı: Rattle onları da derler ama önce kod
         }
+        // Rattle derlemesinde kapalı modül (foldhash'in adresle tohum üreten `global`'i) denetlenmez.
+        if off_in_rattle(&m.attrs) {
+            return;
+        }
         visit::visit_item_mod(self, m);
     }
     fn visit_ident(&mut self, i: &'ast proc_macro2::Ident) {
@@ -559,7 +563,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
         // `#[test]` fonksiyonu geliştirme bağımlılıklarını kullanabilir (winnow: term_transcript); testler ayrı.
-        if f.attrs.iter().any(|a| a.path().is_ident("test")) {
+        if f.attrs.iter().any(|a| a.path().is_ident("test")) || off_in_rattle(&f.attrs) {
             return;
         }
         visit::visit_item_fn(self, f);

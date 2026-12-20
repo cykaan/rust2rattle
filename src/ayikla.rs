@@ -375,6 +375,11 @@ pub(crate) fn gate_clone_from(root: &Path) -> Vec<String> {
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let mut at = CloneFroms(vec![]);
             syn::visit::Visit::visit_file(&mut at, &ast);
+            // `clone_from`'u panikle sınayan testler (`#[cfg(panic = "unwind")]`): Rattle'da panik programı
+            // durdurur, varsayılan `clone_from` panikte tabloyu olduğu gibi bırakır (hashbrown).
+            let mut tests = UnwindCloneTests(vec![]);
+            syn::visit::Visit::visit_file(&mut tests, &ast);
+            at.0.extend(tests.0);
             if at.0.is_empty() {
                 continue;
             }
@@ -399,6 +404,27 @@ pub(crate) fn gate_clone_from(root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// `#[cfg(panic = "unwind")]` ile işaretli ve `clone_from` çağıran test fonksiyonlarının ilk satırları.
+struct UnwindCloneTests(Vec<usize>);
+
+impl<'ast> syn::visit::Visit<'ast> for UnwindCloneTests {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let attrs: Vec<String> = f
+            .attrs
+            .iter()
+            .map(|a| quote::ToTokens::to_token_stream(a).to_string().replace(' ', ""))
+            .collect();
+        let is_unwind_test = attrs.iter().any(|a| a == "#[test]")
+            && attrs.iter().any(|a| a.contains("panic=\"unwind\""))
+            && !crate::uyum::off_in_rattle(&f.attrs);
+        if is_unwind_test && quote::ToTokens::to_token_stream(&f.block).to_string().contains("clone_from") {
+            let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
+            self.0.push(start.min(f.sig.span().start().line));
+        }
+        syn::visit::visit_item_fn(self, f);
+    }
 }
 
 /// `impl .. Clone for ..` içindeki `fn clone_from`'ların (öznitelikleri dahil) ilk satırları.
@@ -951,4 +977,107 @@ mod dis_test_testleri {
         assert!(super::path_use("tests::x()", "tests"));
         assert!(!super::path_use("fn tests() {}", "tests"));
     }
+}
+
+/// `cfg_select! { .. }` işlemci komutu kullanan bir modülü (`mod sse2;`, içinde `::arch::`) seçebiliyorsa,
+/// başına `feature = "rattle" => { <yedek kolun içeriği> }` kolu eklenir: Rattle bu komutları vermiyor, yedek
+/// (`_ =>`) kol komutsuz genel uygulamadır (hashbrown'ın `control/group`'u). Rust'ta seçim değişmez.
+pub(crate) fn gate_arch_select(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let Some(new) = add_rattle_arm(f, &text) else { continue };
+            let _ = fs::write(f, new);
+            touched = true;
+            out.push(format!(
+                "{} {}: `cfg_select!` Rattle'da işlemci komutsuz yedek kolu seçer",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display()
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// Eşleşen kapanan süslü parantezin konumu (`open` bir `{`'nin konumu).
+fn matching_brace(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, ch) in text[open..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn add_rattle_arm(file: &Path, text: &str) -> Option<String> {
+    let here = file.parent().unwrap_or(Path::new("."));
+    let stem = file.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+    let base = if matches!(stem, "lib" | "main" | "mod") { here.to_path_buf() } else { here.join(stem) };
+    let mut result = text.to_string();
+    let mut changed = false;
+    let mut from = 0;
+    while let Some(i) = result[from..].find("cfg_select! {") {
+        let start = from + i;
+        // Satır başında (öğe olarak) çağrılan makro; `macro_rules! cfg_select` tanımı değil.
+        let line_start = result[..start].rfind('\n').map_or(0, |p| p + 1);
+        let open = start + "cfg_select! ".len();
+        let Some(close) = matching_brace(&result, open) else { break };
+        from = close;
+        if !result[line_start..start].trim().is_empty() {
+            continue;
+        }
+        let body = &result[open + 1..close];
+        if body.contains("feature = \"rattle\"") {
+            continue;
+        }
+        // Kollardaki `mod ad;` bildirimleri işlemci komutu kullanıyor mu?
+        let arch_mod = body.split("mod ").skip(1).any(|rest| {
+            let name: String = rest.chars().take_while(|ch| is_ident_char(*ch)).collect();
+            !name.is_empty()
+                && rest[name.len()..].trim_start().starts_with(';')
+                && [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")]
+                    .iter()
+                    .find_map(|p| fs::read_to_string(p).ok())
+                    .is_some_and(|t| t.contains("::arch::") || t.contains("core::arch") || t.contains("std::arch"))
+        });
+        if !arch_mod {
+            continue;
+        }
+        // Yedek kol: `_ => { .. }`.
+        let Some(fb) = body.find("_ =>") else { continue };
+        let Some(fb_open_rel) = body[fb..].find('{') else { continue };
+        let fb_open = open + 1 + fb + fb_open_rel;
+        let Some(fb_close) = matching_brace(&result, fb_open) else { continue };
+        let fallback = result[fb_open..=fb_close].to_string();
+        let indent: String = result[open + 1..]
+            .lines()
+            .nth(1)
+            .map(|l| l.chars().take_while(|c| c.is_whitespace()).collect())
+            .unwrap_or_else(|| "    ".into());
+        let arm = format!(
+            "\n{indent}// rattle-tr: Rattle işlemci komutlarını (SSE2/NEON) vermiyor; yedek kol seçilir.\n{indent}feature = \"rattle\" => {fallback}"
+        );
+        result.insert_str(open + 1, &arm);
+        changed = true;
+        from = close + arm.len();
+    }
+    changed.then_some(result)
 }

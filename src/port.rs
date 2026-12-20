@@ -101,6 +101,7 @@ pub(crate) fn run(
         .collect();
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::gate_external_tests(&root));
+    gated.extend(crate::ayikla::gate_arch_select(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -659,24 +660,26 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
         return (vec![], HashSet::new(), HashSet::new());
     };
     // isteğe bağlı bağımlılık: anahtar → paket adı
-    let optional: HashMap<String, String> = doc
-        .get("dependencies")
-        .and_then(|d| d.as_table())
-        .map(|t| {
-            t.iter()
-                .filter(|(_, v)| v.get("optional").and_then(|o| o.as_bool()) == Some(true))
-                .map(|(k, v)| {
-                    (
-                        k.clone(),
-                        v.get("package")
-                            .and_then(|p| p.as_str())
-                            .unwrap_or(k)
-                            .to_string(),
-                    )
-                })
-                .collect()
+    // `[dependencies]` ve hedefe özel `[target.'cfg(..)'.dependencies]` (hashbrown'ın `cfg(any())` serde'si).
+    let mut dep_tables: Vec<&toml::Table> = doc.get("dependencies").and_then(|d| d.as_table()).into_iter().collect();
+    if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
+        dep_tables.extend(
+            targets
+                .values()
+                .filter_map(|v| v.get("dependencies").and_then(|d| d.as_table())),
+        );
+    }
+    let optional: HashMap<String, String> = dep_tables
+        .iter()
+        .flat_map(|t| t.iter())
+        .filter(|(_, v)| v.get("optional").and_then(|o| o.as_bool()) == Some(true))
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.get("package").and_then(|p| p.as_str()).unwrap_or(k).to_string(),
+            )
         })
-        .unwrap_or_default();
+        .collect();
     let table = doc.get("features").and_then(|f| f.as_table());
     // Yalnız işlemciye özgü komut modülünü açan özellik Rattle'da açılmaz (base64'ün `simd-unsafe`'i).
     let arch = arch_only_features(dir);
@@ -948,9 +951,20 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         } else {
             String::new()
         };
+        // Rattle'da bulunmayan açık isteğe bağlı bağımlılıklar (hashbrown'ın `allocator-api2`'si): onları açan
+        // özellikler Rattle derlemesinde kapanır.
+        let mut missing_optional: Vec<String> = vec![];
         for e in &i.ext {
             // Varsayılan derlemede kapalı isteğe bağlı bağımlılık Rattle'a da girmez.
             if optional.contains(&e.package) && !enabled.contains(&e.package) {
+                continue;
+            }
+            if optional.contains(&e.package)
+                && !module_dir
+                    .parent()
+                    .is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists())
+            {
+                missing_optional.push(e.key.clone());
                 continue;
             }
             // Rattle'a çevrilmiş kütüphane (rattle-tr `kutuphaneler/`): Rattle tarafı onu kullanır.
@@ -1028,7 +1042,17 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             } else {
                 vec!["rattle".into()]
             };
-            names.extend(default_features(&i.dir).0);
+            // Kodda anılmasa da açık olan isteğe bağlı bağımlılık (örtük özelliğiyle) Rattle'da yoksa o da kapanır.
+            for p in &enabled {
+                let present = module_dir
+                    .parent()
+                    .is_some_and(|r| r.join("kutuphaneler").join(p).join("BUILD.bazel").exists());
+                if !present && !missing_optional.contains(p) {
+                    missing_optional.push(p.clone());
+                }
+            }
+            let off = features_needing(&i.dir, &missing_optional);
+            names.extend(default_features(&i.dir).0.into_iter().filter(|f| !off.contains(f)));
             if names.is_empty() {
                 String::new()
             } else {
@@ -1296,4 +1320,37 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
+}
+
+/// Verilen isteğe bağlı bağımlılıkları açan özellikler: bağımlılığın örtük özelliği (`allocator-api2`) ve
+/// değerlerinde `dep:x`, `x` ya da `x/..` geçenler (dolaylı olarak açanlar da).
+fn features_needing(dir: &Path, keys: &[String]) -> HashSet<String> {
+    let mut off: HashSet<String> = keys.iter().cloned().collect();
+    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok())
+    else {
+        return off;
+    };
+    let Some(table) = doc.get("features").and_then(|f| f.as_table()) else { return off };
+    loop {
+        let before = off.len();
+        for (f, vals) in table {
+            if f == "default" || off.contains(f) {
+                continue;
+            }
+            let needs = vals.as_array().is_some_and(|vs| {
+                vs.iter().filter_map(|v| v.as_str()).any(|v| {
+                    let d = v.strip_prefix("dep:").unwrap_or(v);
+                    let d = d.split('/').next().unwrap_or(d);
+                    !d.ends_with('?') && off.contains(d)
+                })
+            });
+            if needs {
+                off.insert(f.clone());
+            }
+        }
+        if off.len() == before {
+            break;
+        }
+    }
+    off
 }

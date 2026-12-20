@@ -54,6 +54,12 @@ does the mechanical part:
 - A `#[cfg(test)]` module that uses a crate found only in `dev-dependencies` (`rand`, `rstest`, `quickcheck` …),
   or that uses such a module by path, becomes `#[cfg(all(test, not(feature = "rattle")))]`: the Rust tests run as
   before, and Rattle's test target builds without them (base64, regex-automata).
+- A `cfg_select!` that can pick a module of CPU instructions gets a first arm `feature = "rattle" => {..}` with the
+  fallback arm's body (hashbrown's `control::group` uses its `generic` scan). Tests that check `clone_from` under
+  `panic = "unwind"` are switched off with the written `clone_from`s.
+- Optional dependencies under `[target.'cfg(..)'.dependencies]` count as optional. An optional dependency that is on
+  by default but has no Rattle build yet (hashbrown's `allocator-api2`) is left off, with every feature that needs it.
+- `rust2rattle check` skips a module or function that is switched off for Rattle.
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.
