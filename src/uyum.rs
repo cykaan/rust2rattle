@@ -125,6 +125,10 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_item_static(self, s);
     }
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // Rattle derlemesinde kapalı kod (`#[cfg(not(feature = "rattle"))]`) denetlenmez.
+        if off_in_rattle(&i.attrs) {
+            return;
+        }
         // `F: FnMut(&T)` gibi sınırda adı yazılmamış referans gizli bir `for<'a>`'dır (regex'te görüldü).
         struct Hidden(Vec<proc_macro2::Span>);
         impl<'b> Visit<'b> for Hidden {
@@ -507,6 +511,35 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             );
         }
     }
+    fn visit_where_predicate(&mut self, p: &'ast syn::WherePredicate) {
+        // Rattle: "this has no size, so it has to be behind a reference" (hybrid-array: `[T]: Index<I>`).
+        if let syn::WherePredicate::Type(t) = p
+            && (matches!(t.bounded_ty, syn::Type::Slice(_))
+                || matches!(&t.bounded_ty, syn::Type::Path(q) if q.path.is_ident("str")))
+        {
+            use syn::spanned::Spanned;
+            self.block(
+                t.bounded_ty.span(),
+                "dilime ya da `str`'ye sınır (`[T]: Trait`): Rattle'da bunlar yalnız `&` ile var"
+                    .into(),
+            );
+        }
+        visit::visit_where_predicate(self, p);
+    }
+    fn visit_type_trait_object(&mut self, _: &'ast syn::TypeTraitObject) {
+        // `dyn Trait<Assoc<T> = ..>` Rattle'da var; içine girilmez.
+    }
+    fn visit_assoc_type(&mut self, a: &'ast syn::AssocType) {
+        // Rattle: "not supported yet: `Trait<Of<u8> = ..>`, except in a `dyn`" (hybrid-array:
+        // `U: ArraySize<ArrayType<T> = [T; N]>`).
+        if a.generics.is_some() {
+            self.block(
+                a.ident.span(),
+                format!("`{}<..> = ..` sınırı (genel ilişkili tipe eşitlik): Rattle'da yalnız `dyn` içinde var", a.ident),
+            );
+        }
+        visit::visit_assoc_type(self, a);
+    }
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
         // `#[test]` fonksiyonu geliştirme bağımlılıklarını kullanabilir (winnow: term_transcript); testler ayrı.
         if f.attrs.iter().any(|a| a.path().is_ident("test")) {
@@ -514,6 +547,15 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_item_fn(self, f);
     }
+}
+
+fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("cfg")
+            && quote_tokens(a)
+                .replace(' ', "")
+                .contains("not(feature=\"rattle\")")
+    })
 }
 
 /// Dosyada tanımlanan fonksiyon ve metot adları (çağrılanlar değil).
