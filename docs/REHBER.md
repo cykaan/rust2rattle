@@ -215,11 +215,18 @@ etmeyebileceği için onlara dokunulmaz. Taşınan `mod ad;` satırına eski yer
 yazılır (kabuk `#[path]` ile yüklendiği için alt klasörü kendi bulamaz). Dosyadaki
 `pub use kabuk::*;` satırı `unreachable_pub` uyarısına kapalıdır (zerocopy onu hata sayar).
 
+Ayrıca: kabuğa taşınan içe aktarmalar `pub(super) use` olur (eski modülün alt modülleri onları
+`use super::*` ile alıyor olabilir); dosyanın kendi `*` aktarmaları kabukta da yapılır; dış bir
+`prelude::*` dosyada da kalır (trait metotları); `extern { … }` içindeki fonksiyonlar görünür olur;
+kabuğun açıkça aldığı adlar kendi `#[cfg]` koşullarıyla alınır. Dilbilgisini bilmediğimiz bir makro,
+içinde dosyanın geri kalanının kullandığı gizli bir öğe ya da alan tanımlıyorsa (zerocopy'nin
+`cryptocorrosion_derive_traits!`'i alanlara `pub` almaz) yerinde kalır.
+
 20 Aralık 2026'da en çok indirilen 100 crate'in kapsamdaki 86'sında, kabuklamadan sonra derlenen
-crate sayısı 65'ten 81'e çıktı (getrandom, zerocopy, rustls, rustix, http, toml, sha2, parking_lot_core,
-futures-util, tracing ve öbürleri). Kalan 5'i (rand_chacha, generic-array, errno, time, ppv-lite86)
-önceden de derlenmiyordu. http (437), zerocopy (271), getrandom, sha2, toml ve parking_lot_core'un
-testleri kabukladıktan sonra geçiyor.
+crate sayısı 65'ten 86'ya çıktı: hepsi. http (437), zerocopy (271), generic-array (35),
+rand_chacha (14), getrandom, sha2, toml, parking_lot_core, errno ve ppv-lite86'nın testleri
+kabukladıktan sonra geçiyor; time'ın birim testi de (entegrasyon testleri crates.io paketinde
+özgün hâliyle de derlenmiyor).
 
 ## Rattle'ın kütüphanesine göre kabuklama (`kabukla --rattle`)
 
