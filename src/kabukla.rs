@@ -170,12 +170,125 @@ impl<'a> Text<'a> {
         let (mut out, mut at) = (String::new(), s);
         for i in ins.into_iter().filter(|i| (s..e).contains(i)) {
             out.push_str(&self.s[at..i]);
-            out.push_str("pub(super) ");
+            out.push_str(RAISED);
             at = i;
         }
         out.push_str(&self.s[at..e]);
         out
     }
+}
+
+/// Dalları düz öğe olan makrolar: içlerindeki öğelerin görünürlüğü de yükseltilir. Başka makroların
+/// dilbilgisi `pub` kabul etmeyebilir (rand_chacha, tracing), onlara dokunulmaz.
+const ITEM_MACROS: &[&str] = &["cfg_if", "cfg_select", "cfg_match"];
+
+/// Görünürlüğü olmayan alanların görünürlük eklenecek yerleri.
+fn inherited_fields(t: &Text<'_>, fields: &syn::Fields) -> Vec<usize> {
+    fields
+        .iter()
+        .filter(|f| matches!(f.vis, syn::Visibility::Inherited))
+        .filter_map(|f| t.vis_at(f.to_token_stream()))
+        .collect()
+}
+
+/// Makro gövdesindeki `{ ... }` bloklarında öğe olarak okunabilenlerin (`cfg_if!` dalları) görünürlüğü
+/// eklenecek yerleri. `impl`, `use` ve makrolar atlanır; iç içe `cfg_if!` de taranır.
+fn item_positions(t: &Text<'_>, ts: TokenStream, out: &mut Vec<usize>) {
+    for tt in ts {
+        let TokenTree::Group(g) = tt else { continue };
+        if g.delimiter() != proc_macro2::Delimiter::Brace {
+            continue;
+        }
+        let Ok(f) = syn::parse2::<syn::File>(g.stream()) else {
+            continue;
+        };
+        for it in &f.items {
+            match it {
+                syn::Item::Impl(_) | syn::Item::Use(_) | syn::Item::ExternCrate(_) => {}
+                syn::Item::Macro(m)
+                    if m.mac
+                        .path
+                        .segments
+                        .last()
+                        .is_some_and(|x| ITEM_MACROS.contains(&x.ident.to_string().as_str())) =>
+                {
+                    item_positions(t, m.mac.tokens.clone(), out)
+                }
+                syn::Item::Macro(_) => {}
+                _ => out.extend(t.vis_at(it.to_token_stream())),
+            }
+        }
+    }
+}
+
+/// Kabuğa taşınırken eklenen görünürlüğün geçici yazımı: `shift` onu kaydırmasın diye.
+const RAISED: &str = "pub(kabuk_ust) ";
+
+fn ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$'
+}
+
+/// `word::` ile başlayan her yol başını (öncesinde `:` ya da ad harfi olmayan) `with::` yapar.
+fn replace_path_head(text: &str, word: &str, with: &str) -> String {
+    let pat = format!("{word}::");
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (i, _) in text.match_indices(&pat) {
+        if i > 0 && (ident_byte(b[i - 1]) || b[i - 1] == b':') {
+            continue;
+        }
+        out.push_str(&text[last..i]);
+        out.push_str(with);
+        out.push_str("::");
+        last = i + pat.len();
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Taşınan kod bir alt modüle (`kabuk`) girer: "bir üst" anlamındaki her yazım bir basamak kayar.
+/// `super::x` → `super::super::x`, `self::x` → `super::x`, `pub(super)` → `pub(in super::super)`,
+/// `pub(self)` → `pub(super)`. Yoksa `pub(super)` öğe yalnız eski modülü görür, eski modülün üstü onu
+/// kaybeder (rustls, rustix).
+fn shift(text: &str) -> String {
+    let t = replace_path_head(text, "super", "super::super");
+    let t = replace_path_head(&t, "self", "super");
+    t.replace("pub(super)", "pub(in super::super)")
+        .replace("pub(self)", "pub(super)")
+        .replace("pub(in self)", "pub(super)")
+}
+
+/// Kabuk `#[path]` ile yüklenir; içindeki `mod ad;` artık eski dosyanın alt klasörünü bulamaz
+/// (getrandom). Her birine eski yerini gösteren `#[path]` yazılır. `dir`: kabuğun klasörü,
+/// `child`: eski dosyanın alt modüllerinin klasörü (`dir`'e göre).
+fn pin_mod_paths(text: &str, dir: &Path, child: &str) -> String {
+    let mut out = String::new();
+    let mut prev = "";
+    for line in text.split_inclusive('\n') {
+        let t = line.trim();
+        let decl = [RAISED, "pub(super) ", "pub(crate) ", "pub "]
+            .iter()
+            .find_map(|p| t.strip_prefix(p))
+            .unwrap_or(t);
+        let name = decl
+            .strip_prefix("mod ")
+            .and_then(|r| r.strip_suffix(';'))
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && n.bytes().all(ident_byte));
+        if let Some(n) = name.filter(|_| !prev.trim_start().starts_with("#[path")) {
+            let rel = [format!("{child}{n}.rs"), format!("{child}{n}/mod.rs")]
+                .into_iter()
+                .find(|r| dir.join(r).exists());
+            if let Some(rel) = rel {
+                let indent = &line[..line.len() - line.trim_start().len()];
+                out.push_str(&format!("{indent}#[path = \"{rel}\"]\n"));
+            }
+        }
+        out.push_str(line);
+        prev = line;
+    }
+    out
 }
 
 pub(crate) fn after_attrs(ts: TokenStream) -> Option<TokenTree> {
@@ -351,12 +464,10 @@ pub(crate) fn file(
                 }
                 // Tipin dosyada kalan metotları alanlarına erişebilsin.
                 let fields: Vec<usize> = match item {
-                    syn::Item::Struct(s) => s
-                        .fields
-                        .iter()
-                        .filter(|f| matches!(f.vis, syn::Visibility::Inherited))
-                        .filter_map(|f| t.vis_at(f.to_token_stream()))
-                        .collect(),
+                    syn::Item::Struct(s) => inherited_fields(&t, &s.fields),
+                    syn::Item::Union(u) => {
+                        inherited_fields(&t, &syn::Fields::Named(u.fields.clone()))
+                    }
                     _ => Vec::new(),
                 };
                 let name = ts.clone().into_iter().find_map(|x| match x {
@@ -383,7 +494,26 @@ pub(crate) fn file(
                     .map(|s| s.ident.to_string())
                     .unwrap_or_default();
                 if !OK_MACROS.contains(&name.as_str()) && !ctx.local_macros.contains(&name) {
-                    whole(format!("{name}!"), false, Vec::new());
+                    // `cfg_if!` gibi öğe taşıyan makro: içindeki öğeler de eski modülce görülebilmeli.
+                    let mut inner = Vec::new();
+                    match name.as_str() {
+                        n if ITEM_MACROS.contains(&n) => {
+                            item_positions(&t, m.mac.tokens.clone(), &mut inner)
+                        }
+                        // `pin_project! { struct X { #[pin] a: T } }`: alanlar eski modülce okunur.
+                        "pin_project" => {
+                            if let Ok(f) = syn::parse2::<syn::File>(m.mac.tokens.clone()) {
+                                for it in &f.items {
+                                    if let syn::Item::Struct(st) = it {
+                                        inner.extend(t.vis_at(it.to_token_stream()));
+                                        inner.extend(inherited_fields(&t, &st.fields));
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                    whole(format!("{name}!"), false, inner);
                 }
             }
             _ => {}
@@ -502,9 +632,17 @@ pub(crate) fn file(
         parent = parent.replace("\n\n\n", "\n\n");
     }
     let parent = format!(
-        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (rust2rattle kabukla).\n{traits}#[allow(unused_imports)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
+        "{}\n\n// Dış kütüphanelere dokunan kısım `{shell_name}` dosyasında (rust2rattle kabukla).\n{traits}#[allow(unused_imports, unreachable_pub)]\npub use kabuk::*;\n#[path = \"{shell_name}\"]\nmod kabuk;\n",
         parent.trim_end()
     );
+    // Eski dosyanın alt modülleri: `lib.rs`, `main.rs`, `mod.rs` için kendi klasörü, ötekiler için `<ad>/`.
+    let dir = path.parent()?;
+    let child = if ["lib", "main", "mod"].contains(&stem.as_str()) {
+        String::new()
+    } else {
+        format!("{stem}/")
+    };
+    let body = pin_mod_paths(&shift(&body), dir, &child).replace(RAISED, "pub(super) ");
     let shell = format!(
         "//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `rust2rattle kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
         path.file_name()?.to_string_lossy(),
@@ -545,6 +683,33 @@ fn cut(text: &str, cuts: &[(usize, usize)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn üst_yazımları_kayar() {
+        let src = "pub(super) fn a() { super::b(); self::c(); x::super_y(); Self::d(); }\npub(self) struct S { pub(super) f: u8 }\npub(in super::m) fn e() {}\n";
+        let t = shift(src);
+        assert!(t.contains("pub(in super::super) fn a() { super::super::b(); super::c(); x::super_y(); Self::d(); }"));
+        assert!(t.contains("pub(super) struct S { pub(in super::super) f: u8 }"));
+        assert!(t.contains("pub(in super::super::m) fn e()"));
+        // Kabuğa taşınırken eklenen görünürlük kaymaz.
+        assert_eq!(shift(RAISED).replace(RAISED, "pub(super) "), "pub(super) ");
+    }
+
+    #[test]
+    fn modül_yolu_sabitlenir() {
+        let dir = std::env::temp_dir().join("r2r_modyolu");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("backends/derin")).unwrap();
+        fs::write(dir.join("backends/use_file.rs"), "").unwrap();
+        fs::write(dir.join("backends/derin/mod.rs"), "").unwrap();
+        let src = "cfg_if! { if #[cfg(unix)] {\n        mod use_file;\n        pub(kabuk_ust) mod derin;\n        mod yok;\n    } }\n";
+        let t = pin_mod_paths(src, &dir, "backends/");
+        assert!(t.contains("        #[path = \"backends/use_file.rs\"]\n        mod use_file;"));
+        assert!(
+            t.contains("#[path = \"backends/derin/mod.rs\"]\n        pub(kabuk_ust) mod derin;")
+        );
+        assert!(!t.contains("yok.rs"));
+    }
+
     use super::*;
 
     #[test]

@@ -204,6 +204,23 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 
 Çevrilmiş kütüphaneler (rattle-tr `kutuphaneler/`: memchr, num-traits, unicode-ident, glam) varsa `port` bunları kendisi bağlar: `MODULE.bazel`'e `rattle_kutuphaneler` modülü, `BUILD.bazel`'e `@rattle_kutuphaneler//<paket>:<crate>` girer. Kütüphanenin kanıtlı hedefi yoksa (memchr ve glam ham işaretçi kullandığı için elle kanıt ister) crate'in `.kanitli` hedefi de yazılmaz. Rattle'a giren bir crate'in klasörü `.bazelignore`'daysa oradan çıkarılır.
 
+### Alt modüle taşınınca kayan yazımlar
+
+Kabuk eski dosyanın alt modülüdür (`mod kabuk`), o yüzden taşınan kodda "bir üst" anlamındaki her
+yazım bir basamak kayar: `super::x` → `super::super::x`, `self::x` → `super::x`, `pub(super)` →
+`pub(in super::super)`, `pub(self)` → `pub(super)`. Görünürlüğü olmayan öğe, alan (struct ve union)
+ve metot `pub(super)` olur. `cfg_if!`, `cfg_select!` ve `cfg_match!` dallarındaki öğeler de
+yükseltilir; `pin_project!` içindeki yapı ve alanları da. Başka makroların dilbilgisi `pub` kabul
+etmeyebileceği için onlara dokunulmaz. Taşınan `mod ad;` satırına eski yerini gösteren `#[path]`
+yazılır (kabuk `#[path]` ile yüklendiği için alt klasörü kendi bulamaz). Dosyadaki
+`pub use kabuk::*;` satırı `unreachable_pub` uyarısına kapalıdır (zerocopy onu hata sayar).
+
+20 Aralık 2026'da en çok indirilen 100 crate'in kapsamdaki 86'sında, kabuklamadan sonra derlenen
+crate sayısı 65'ten 81'e çıktı (getrandom, zerocopy, rustls, rustix, http, toml, sha2, parking_lot_core,
+futures-util, tracing ve öbürleri). Kalan 5'i (rand_chacha, generic-array, errno, time, ppv-lite86)
+önceden de derlenmiyordu. http (437), zerocopy (271), getrandom, sha2, toml ve parking_lot_core'un
+testleri kabukladıktan sonra geçiyor.
+
 ## Rattle'ın kütüphanesine göre kabuklama (`kabukla --rattle`)
 
 `--rattle <rattle-tr>` verilince (`port` bunu hep yapar) kabuklama, ne projede ne Rattle'ın

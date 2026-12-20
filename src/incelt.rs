@@ -182,7 +182,9 @@ impl Ra {
         }
         // Makro içinde rust-analyzer sorulan aralığın değil, çevresindeki ifadenin (bütün makronun) tipini
         // verebilir; cevaptaki aralık sorulanla aynı değilse bu tip bizim ifademizin değildir.
-        if r.get("range").is_some_and(|g| g["start"] != a || g["end"] != b) {
+        if r.get("range")
+            .is_some_and(|g| g["start"] != a || g["end"] != b)
+        {
             return None;
         }
         let md = r["contents"]["value"].as_str()?;
@@ -200,7 +202,12 @@ impl Ra {
     }
 
     /// `at` baytındaki adın tanımı: dosya ve o dosyadaki bayt konumu (rust-analyzer'ın goto-definition'ı).
-    pub(crate) fn definition(&mut self, path: &Path, text: &str, at: usize) -> Option<(PathBuf, usize)> {
+    pub(crate) fn definition(
+        &mut self,
+        path: &Path,
+        text: &str,
+        at: usize,
+    ) -> Option<(PathBuf, usize)> {
         self.set(path, text);
         let r = self.request(
             "textDocument/definition",
