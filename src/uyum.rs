@@ -182,7 +182,16 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 .map(|s| s.ident.to_string())
                 .unwrap_or_default();
             let assoc = i.items.iter().any(|x| matches!(x, syn::ImplItem::Type(_)));
-            if assoc || !self.own.contains(&name) {
+            // Kendi trait'i de olsa imzada `Self::Owned` gibi bir ilişkili tip Rattle'da "this has no size"
+            // ile reddedilir (heck: `impl ToKebabCase for str { fn to_kebab_case(&self) -> Self::Owned }`).
+            let assoc_in_sig = i.items.iter().any(|x| match x {
+                syn::ImplItem::Fn(f) => quote::ToTokens::to_token_stream(&f.sig)
+                    .to_string()
+                    .replace(" ", "")
+                    .contains("Self::"),
+                _ => false,
+            });
+            if assoc || assoc_in_sig || !self.own.contains(&name) {
                 use syn::spanned::Spanned;
                 self.block(
                     i.self_ty.span(),
