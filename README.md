@@ -38,7 +38,8 @@ does the mechanical part:
   Two of those spots are routine: `from_utf8_unchecked` calls go through a small module that is the same
   call in Rust and the checked `from_utf8` under `rattle` (Rattle's prover wants a hand proof for the
   unchecked one), and test code with non-ASCII names, which Rattle can't read, is cut down to the
-  definitions and lines that use them (bitflags keeps 54 of its tests).
+  definitions and lines that use them (bitflags keeps 54 of its tests). A hand-written `clone_from` is
+  closed under `rattle` too (Rattle's is `final`; the default does the same).
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.

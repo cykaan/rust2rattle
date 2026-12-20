@@ -387,7 +387,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_path(self, p);
     }
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
-        if f.sig.ident == "clone_from" {
+        if f.sig.ident == "clone_from" && !off_in_rattle(&f.attrs) {
             self.block(
                 f.sig.ident.span(),
                 "yazılmış `clone_from` (Rattle'da `final`)".into(),
@@ -549,7 +549,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 }
 
-fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
+pub(crate) fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().is_ident("cfg")
             && quote_tokens(a)

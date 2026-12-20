@@ -106,6 +106,76 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     m
 }
 
+/// Kendi yazılmış `clone_from`'lar Rattle derlemesinde kapanır: Rattle'da `Clone::clone_from` `final`
+/// (yeniden yazılamaz); varsayılanı `*self = source.clone()` ile aynı sonucu verir. Döner: rapor satırları.
+pub(crate) fn gate_clone_from(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("fn clone_from") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut at = CloneFroms(vec![]);
+            syn::visit::Visit::visit_file(&mut at, &ast);
+            if at.0.is_empty() {
+                continue;
+            }
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            at.0.sort_unstable();
+            at.0.dedup();
+            for &line in at.0.iter().rev() {
+                let indent: String = ls[line - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(line - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `clone_from` final; varsayılanı aynı sonucu verir"));
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+            touched = true;
+            out.push(format!(
+                "{} {}: {} yazılmış `clone_from` Rattle derlemesinde kapalı (varsayılanı kullanılır)",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                at.0.len()
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// `impl .. Clone for ..` içindeki `fn clone_from`'ların (öznitelikleri dahil) ilk satırları.
+struct CloneFroms(Vec<usize>);
+
+impl<'ast> syn::visit::Visit<'ast> for CloneFroms {
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        let is_clone = i
+            .trait_
+            .as_ref()
+            .and_then(|(_, p, _)| p.segments.last())
+            .is_some_and(|s| s.ident == "Clone");
+        if is_clone {
+            for item in &i.items {
+                if let syn::ImplItem::Fn(f) = item
+                    && f.sig.ident == "clone_from"
+                    && !crate::uyum::off_in_rattle(&f.attrs)
+                {
+                    let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
+                    self.0.push(start.min(f.sig.span().start().line));
+                }
+            }
+        }
+        syn::visit::visit_item_impl(self, i);
+    }
+}
+
 /// Test kodundaki ASCII olmayan adlı öğeleri ve onları kullanan satırları çıkarır. Kütüphane kodunda
 /// böyle ad varsa dokunmaz (uyum denetimi onu engel olarak raporlar). Döner: rapor satırları.
 pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
@@ -342,6 +412,26 @@ fn lines_of(item: &syn::Item) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_from_kapanir() {
+        let dir = std::env::temp_dir().join(format!("r2r_clone_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"orn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub struct A(Vec<u8>);\nimpl Clone for A {\n    fn clone(&self) -> A { A(self.0.clone()) }\n    #[inline]\n    fn clone_from(&mut self, o: &A) { self.0.clone_from(&o.0) }\n}\n",
+        )
+        .unwrap();
+        let rep = gate_clone_from(&dir);
+        let t = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert_eq!(rep.len(), 1);
+        assert!(t.contains("    #[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `clone_from` final; varsayılanı aynı sonucu verir\n    #[inline]\n    fn clone_from"), "{t}");
+        assert!(fs::read_to_string(dir.join("Cargo.toml")).unwrap().contains("rattle = []"));
+        assert!(gate_clone_from(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn utf8_cagrilari_yonlenir() {
