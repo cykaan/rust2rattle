@@ -996,7 +996,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         };
         let _ = write!(
             b,
-            "# Rattle'da, kanıtsız: derlenir{}.\nrattle_library(\n    name = \"{n}\",\n{features}    proved = False,\n    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
+            "# Rattle'da, kanıtsız: derlenir{}.\n# const_eval: `thread_local!` gibi sabitler std'nin tiplerini derleme anında ister (fastrand).\nrattle_library(\n    name = \"{n}\",\n    const_eval = True,\n{features}    proved = False,\n    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
             if tests {
                 " ve testleri çalışır"
             } else {
