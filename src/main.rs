@@ -42,6 +42,8 @@ const OS_MODULES: &[&str] = &[
 ];
 /// Rattle'ın core/alloc/std kütüphanesinde de bulunan makrolar (rattle/library'den alındı).
 const OK_MACROS: &[&str] = &[
+    // Fonksiyon gövdesindeki `macro_rules!` tanımı bir çağrı değil; Rattle da derler (regex-automata).
+    "macro_rules",
     "vec",
     "assert",
     "assert_eq",
@@ -456,6 +458,12 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
     {
         let mut external = HashSet::new();
         collect_deps(&doc, &mut external);
+        // Varsayılanda kapalı isteğe bağlı bağımlılık (regex-automata'nın `log`'u, `logging` özelliğiyle gelir)
+        // Rattle derlemesinde yok; ona dokunan kod da `cfg` ile düşer, dış kütüphane sayılmaz.
+        let (_, on, optional) = port::default_features(dir);
+        for p in optional.difference(&on) {
+            external.remove(&p.replace('-', "_"));
+        }
         // Tarayıcıya yazılmış: düz `[dependencies]`'de web-sys/wasm-bindgen var. Yalnız wasm hedefine
         // özel (`[target.'cfg(..wasm..)'.dependencies]`) ya da test bağımlılığı olan (fastrand, url) sayılmaz.
         let web = doc

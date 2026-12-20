@@ -43,6 +43,10 @@ does the mechanical part:
   type that only feeds a `debug_assert!` (percent-encoding, form_urlencoded); impls a crate's own macro makes with
   `str`/`Path`/`OsStr`/`CStr` as a trait's argument (`AsRef<str>`) are closed as well (either). A plain `#[repr(packed)]` (not `repr(C, packed)`) is dropped under `rattle`:
   it only saves memory, and Rust already forbids references into packed fields (aho-corasick).
+- A `macro_rules!` defined inside a function body counts as the crate's own macro, not an outside one
+  (regex-automata's `next_unchecked!`). An optional dependency that the default features leave off (regex-automata's
+  `log`, behind `logging`) is not an outside library: code that touches it is cut by `cfg` in the default build.
+  With these two, regex-automata and regex 1.x port with no bridge.
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.
