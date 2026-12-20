@@ -498,6 +498,15 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_item_mod(self, m);
     }
+    fn visit_ident(&mut self, i: &'ast proc_macro2::Ident) {
+        // Rattle'ın sözcük çözücüsü yalnız ASCII adları tanır: "no token starts with this character".
+        if !i.to_string().is_ascii() {
+            self.block(
+                i.span(),
+                format!("`{i}`: ASCII olmayan ad; Rattle bunu okuyamıyor"),
+            );
+        }
+    }
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
         // `#[test]` fonksiyonu geliştirme bağımlılıklarını kullanabilir (winnow: term_transcript); testler ayrı.
         if f.attrs.iter().any(|a| a.path().is_ident("test")) {
@@ -656,4 +665,26 @@ pub(crate) fn report(results: &[(String, Findings)]) -> String {
         }
     }
     s
+}
+
+/// Metindeki (makro çağrıları dahil) ilk ASCII olmayan ad: Rattle'ın sözcük çözücüsü bunları okuyamıyor
+/// (bitflags'in testindeki `const 一 = 1;`).
+pub(crate) fn non_ascii_ident(text: &str) -> Option<String> {
+    fn walk(ts: proc_macro2::TokenStream) -> Option<String> {
+        for t in ts {
+            match t {
+                proc_macro2::TokenTree::Ident(i) if !i.to_string().is_ascii() => {
+                    return Some(i.to_string());
+                }
+                proc_macro2::TokenTree::Group(g) => {
+                    if let Some(x) = walk(g.stream()) {
+                        return Some(x);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    walk(text.parse().ok()?)
 }

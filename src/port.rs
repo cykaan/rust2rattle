@@ -944,8 +944,25 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         let tests = {
             let mut fs_ = Vec::new();
             rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
-            fs_.iter()
-                .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("#[test]")))
+            let has = fs_
+                .iter()
+                .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("#[test]")));
+            // Kütüphane denetimden geçtiyse ASCII olmayan adlar testlerdedir (bitflags: `const 一`):
+            // Rattle onları okuyamaz, testler kurulmaz; kütüphane yine kurulur.
+            let odd = fs_.iter().find_map(|f| {
+                fs::read_to_string(f)
+                    .ok()
+                    .and_then(|t| crate::uyum::non_ascii_ident(&t))
+                    .map(|x| (f.clone(), x))
+            });
+            if let (true, Some((f, x))) = (has, &odd) {
+                println!(
+                    "- `{}`: testleri Rattle'da kurulmadı: {} içinde ASCII olmayan ad `{x}` var, Rattle okuyamıyor",
+                    i.pkg,
+                    f.display()
+                );
+            }
+            has && odd.is_none()
         };
         let (features, rust_deps) = if i.bridged {
             (
