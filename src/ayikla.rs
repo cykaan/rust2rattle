@@ -1178,7 +1178,10 @@ fn expand_one(text: &str, item: &syn::Item) -> Option<String> {
     let head = m.mac.path.span().start().line; // `cfg_if! {` satırı
     let first = m.attrs.first().map_or(head, |a| a.span().start().line);
     let close = m.mac.delimiter.span().close().start().line;
-    if !lines.get(head - 1)?.trim_end().ends_with('{') || lines.get(close - 1)?.trim() != "}" {
+    // `cfg_if! {` ya da `cfg_if!(` .. `}` / `);` (getrandom'ın `error.rs`'i).
+    let head_ok = lines.get(head - 1)?.trim_end().ends_with('{') || lines.get(head - 1)?.trim_end().ends_with('(');
+    let close_line = lines.get(close - 1)?.trim();
+    if !head_ok || !(close_line == "}" || close_line == ");" || close_line == ")") {
         return None;
     }
     let arms: Vec<(Option<syn::Meta>, Vec<syn::Item>, proc_macro2::Group)> = if kind == "cfg_select" {
@@ -1879,4 +1882,187 @@ impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
         }
         syn::visit::visit_item_fn(self, f);
     }
+}
+
+
+/// Dilim işaretçisi dönüşümü (`let p = ptr::from_mut(s) as *mut [U]; .. &mut *p`, `&*(s as *const [T] as *const [U])`):
+/// Rattle boyutsuz tipe ham işaretçiyi reddediyor. Aynı dilim `slice::from_raw_parts(_mut)(s.as_(mut_)ptr().cast::<U>(),
+/// s.len())` ile yapılır: yalnız boyutlu işaretçi (getrandom'ın `MaybeUninit<u8>` görünümleri). Rust'ta anlam aynı.
+pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("as *mut [") && !text.contains("as *const [") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = SliceCasts { lets: Default::default(), edits: vec![] };
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.edits.is_empty() {
+                continue;
+            }
+            let starts = line_starts(&text);
+            let mut edits: Vec<(usize, usize, String)> = v
+                .edits
+                .iter()
+                .filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone())))
+                .collect();
+            edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
+            let mut t = text.clone();
+            for (a, b, new) in &edits {
+                t.replace_range(*a..*b, new);
+            }
+            let _ = fs::write(f, t);
+            out.push(format!(
+                "{} {}: {} dilim işaretçisi dönüşümü `slice::from_raw_parts` ile (boyutsuz işaretçi yok)",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                edits.len()
+            ));
+        }
+    }
+    out
+}
+
+struct SliceCasts {
+    /// `let p = <dilim> as *mut [U];` → p → (dilim ifadesi, U, değiştirilebilir mi, `let`'in yeri)
+    lets: std::collections::HashMap<String, (String, String, bool)>,
+    edits: Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String)>,
+}
+
+/// `ptr::from_mut(s)` / `ptr::from_ref(s)` / `s as *mut [T]` / `s` → `s` (dilim ifadesi).
+fn slice_source(e: &syn::Expr) -> Option<String> {
+    let tok = |x: &dyn quote::ToTokens| quote::ToTokens::to_token_stream(x).to_string();
+    match e {
+        syn::Expr::Call(c)
+            if c.args.len() == 1
+                && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "from_mut" || s.ident == "from_ref")) =>
+        {
+            Some(tok(&c.args[0]))
+        }
+        syn::Expr::Cast(c) if matches!(&*c.ty, syn::Type::Ptr(p) if matches!(&*p.elem, syn::Type::Slice(_))) => slice_source(&c.expr),
+        syn::Expr::Paren(p) => slice_source(&p.expr),
+        syn::Expr::Path(_) | syn::Expr::Field(_) => Some(tok(e)),
+        _ => None,
+    }
+}
+
+/// `x as *mut [U]` → (kaynak dilim, U, mut).
+fn slice_cast(e: &syn::Expr) -> Option<(String, String, bool)> {
+    let syn::Expr::Cast(c) = e else { return None };
+    let syn::Type::Ptr(p) = &*c.ty else { return None };
+    let syn::Type::Slice(sl) = &*p.elem else { return None };
+    let src = slice_source(&c.expr)?;
+    Some((src, quote::ToTokens::to_token_stream(&*sl.elem).to_string(), p.mutability.is_some()))
+}
+
+fn from_raw(src: &str, elem: &str, mutable: bool) -> String {
+    if mutable {
+        format!("core::slice::from_raw_parts_mut(({src}).as_mut_ptr().cast::<{elem}>(), ({src}).len())")
+    } else {
+        format!("core::slice::from_raw_parts(({src}).as_ptr().cast::<{elem}>(), ({src}).len())")
+    }
+}
+
+impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
+    fn visit_local(&mut self, l: &'ast syn::Local) {
+        if let syn::Pat::Ident(pi) = &l.pat
+            && let Some(init) = &l.init
+            && let Some(cast) = slice_cast(&init.expr)
+        {
+            // `let p = ..;` silinir; `&mut *p` yerine dilim yazılır.
+            self.lets.insert(pi.ident.to_string(), cast);
+            let sp = l.span();
+            self.edits.push((sp.start(), sp.end(), String::new()));
+            return;
+        }
+        syn::visit::visit_local(self, l);
+    }
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        // `&mut *p` / `&*p` (p yukarıdaki `let`) ya da `&*(s as *const [T] as *const [U])`.
+        if let syn::Expr::Reference(r) = e
+            && let syn::Expr::Unary(u) = &*r.expr
+            && matches!(u.op, syn::UnOp::Deref(_))
+        {
+            let mut inner = &*u.expr;
+            while let syn::Expr::Paren(p) = inner {
+                inner = &p.expr;
+            }
+            let found = match inner {
+                syn::Expr::Path(p) => p.path.get_ident().and_then(|id| self.lets.get(&id.to_string()).cloned()),
+                other => slice_cast(other),
+            };
+            if let Some((src, elem, mutable)) = found
+                && mutable == r.mutability.is_some()
+            {
+                let sp = e.span();
+                self.edits.push((sp.start(), sp.end(), from_raw(&src, &elem, mutable)));
+                return;
+            }
+        }
+        syn::visit::visit_expr(self, e);
+    }
+}
+
+/// `target_env` Rattle'a sabitlenir: Rattle'da `target_env = ""`, Rust'ın denetim yaptığı makinede (`gnu`) değil.
+/// Ayrım yapılmazsa Rust başka arka ucu (çoğu zaman libc'li olanı) derler, Rattle başkasını; denetim Rattle'ın
+/// derleyeceği yolu hiç görmez. `target_env = ""` → `all()` (doğru), başka değerler → `any()` (yanlış); ikisi de
+/// her iki derleyicide aynı sonucu verir, böylece Rust ve Rattle aynı kodu seçer.
+pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let (new, n) = pin_env_text(&text);
+            if n == 0 {
+                continue;
+            }
+            let _ = fs::write(f, new);
+            out.push(format!(
+                "{} {}: {n} `target_env` koşulu Rattle'ınkine (`\"\"`) sabitlendi",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display()
+            ));
+        }
+    }
+    out
+}
+
+/// `target_env = "x"` → `all()` / `any()`; değişen yer sayısıyla.
+fn pin_env_text(text: &str) -> (String, usize) {
+    let (mut out, mut rest, mut n) = (String::new(), text, 0);
+    while let Some(i) = rest.find("target_env") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + "target_env".len()..];
+        let t = after.trim_start();
+        let parsed = t.strip_prefix('=').map(str::trim_start).and_then(|t| t.strip_prefix('"')).and_then(|t| {
+            let e = t.find('"')?;
+            Some((&t[..e], &t[e + 1..]))
+        });
+        let word_ok = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
+        match parsed {
+            Some((val, tail)) if word_ok => {
+                out.push_str(if val.is_empty() { "all()" } else { "any()" });
+                rest = tail;
+                n += 1;
+            }
+            _ => {
+                out.push_str("target_env");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, n)
 }

@@ -216,7 +216,7 @@ fn header_end(t: &str) -> usize {
 }
 
 /// Rattle derlemesi `Mutex` için `std`'yi `__r2r_std` adıyla bağlar (`no_std` crate'te de, `core as std` diyende de).
-fn ensure_std_for_rattle(lib: &Path) {
+pub(crate) fn ensure_std_for_rattle(lib: &Path) {
     let Ok(t) = fs::read_to_string(lib) else { return };
     if t.contains("// rust2rattle: kilitli küreseller için std") {
         return;

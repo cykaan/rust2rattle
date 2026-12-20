@@ -27,6 +27,8 @@ mod kopru;
 mod kuresel;
 mod makro;
 mod port;
+mod sabit;
+mod sistem;
 mod tipyaz;
 mod turet;
 mod uyum;
@@ -572,6 +574,7 @@ fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>)
 fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     let (enabled, _, _) = port::default_features(crate_dir);
     let mut off = vec![];
+    let mut edges: Vec<(PathBuf, Vec<PathBuf>, bool)> = vec![];
     for f in files {
         let Ok(text) = fs::read_to_string(f) else { continue };
         let Ok(file) = syn::parse_file(&text) else { continue };
@@ -632,13 +635,49 @@ fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
                         .and_then(|meta| cfg_value(&meta, &enabled))
                         == Some(false)
             });
-            if !disabled {
-                continue;
-            }
-            off.extend(mod_paths(dir, &base, m));
+            edges.push((f.clone(), mod_paths(dir, &base, m), disabled));
         }
     }
+    // Erişilebilirlik: kapalı bir modülün alt modülleri de kapalı (getrandom'ın `getrandom.rs`'i kapalıyken
+    // onun `#[path = "../utils/sys_fill_exact.rs"] mod utils;`'u da); aynı dosya başka yerde açık bildirilmişse
+    // açık kalır (getrandom'ın `linux_raw`'ı: hem `getrandom_backend = "linux_raw"` hem `target_env = ""` altında).
+    let under = |f: &PathBuf, c: &PathBuf| f == c || *f == c.join("mod.rs");
+    let declared = |f: &PathBuf| edges.iter().any(|(_, cs, _)| cs.iter().any(|c| under(f, c)));
+    let mut reach: HashSet<PathBuf> = files.iter().filter(|f| !declared(f)).cloned().collect();
+    loop {
+        let before = reach.len();
+        for (parent, cs, disabled) in &edges {
+            if *disabled || !reach.contains(parent) {
+                continue;
+            }
+            for f in files {
+                if cs.iter().any(|c| under(f, c)) {
+                    reach.insert(f.clone());
+                }
+            }
+        }
+        if reach.len() == before {
+            break;
+        }
+    }
+    off.extend(files.iter().filter(|f| !reach.contains(*f)).cloned());
+    off.retain(|o| !reach.contains(o));
     off
+}
+
+/// `a/b/../c` → `a/c` (dosya sistemine bakmadan).
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Bir `mod ad;` bildiriminin dosya yolları (`#[path]` dosyanın kendi dizinine göre).
@@ -652,7 +691,7 @@ fn mod_paths(dir: &Path, base: &Path, m: &syn::ItemMod) -> Vec<PathBuf> {
     });
     match path_attr {
         Some(p) => {
-            let f = dir.join(&p);
+            let f = normalize(&dir.join(&p));
             // `windows/mod.rs` gibi: dizinin tamamı da kapalı.
             match (f.file_name().is_some_and(|n| n == "mod.rs"), f.parent()) {
                 (true, Some(d)) => vec![f.clone(), d.to_path_buf()],
@@ -705,29 +744,34 @@ pub(crate) fn select_arms(tokens: &proc_macro2::TokenStream) -> Option<Vec<(Opti
 /// `cfg` koşulunun Rattle derlemesindeki değeri: açık özellikler ve `rattle` doğru; hedef Rattle'ınki
 /// (x86-64 Linux, 64 bit, küçük sonlu, panik programı durdurur). Bilinmeyen koşul (`test`, `target_feature`) `None`.
 pub(crate) fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
+    // Rattle derleyicisinin tablosuyla birebir (rattle/compiler/syntax/expand/src/conditions.rt): tanınmayan ad
+    // kapalıdır. Yalnız `test` ve `debug_assertions` derlemeye göre değişir: bilinmiyor.
     match meta {
         syn::Meta::Path(p) => {
             let name = p.get_ident()?.to_string();
             match name.as_str() {
-                "unix" => Some(true),
-                "windows" | "miri" => Some(false),
-                _ => None,
+                "test" | "debug_assertions" => None,
+                "true" | "unix" => Some(true),
+                _ => Some(false),
             }
         }
         syn::Meta::NameValue(nv) => {
             let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
             let v = s.value();
             let key = nv.path.get_ident()?.to_string();
-            match key.as_str() {
-                "feature" => Some(v == "rattle" || enabled.iter().any(|e| *e == v)),
-                "target_os" => Some(v == "linux"),
-                "target_family" => Some(v == "unix"),
-                "target_arch" => Some(v == "x86_64"),
-                "target_pointer_width" => Some(v == "64"),
-                "target_endian" => Some(v == "little"),
-                "panic" => Some(v == "abort"),
-                _ => None,
-            }
+            Some(match key.as_str() {
+                "feature" => v == "rattle" || enabled.iter().any(|e| *e == v),
+                "panic" => v == "abort",
+                "target_abi" | "target_env" => v.is_empty(),
+                "target_arch" => v == "x86_64",
+                "target_endian" => v == "little",
+                "target_family" => v == "unix",
+                "target_has_atomic" => matches!(v.as_str(), "8" | "16" | "32" | "64" | "ptr"),
+                "target_os" => v == "linux",
+                "target_pointer_width" => v == "64",
+                "target_vendor" => v == "unknown",
+                _ => false,
+            })
         }
         syn::Meta::List(list) => {
             let args = list
@@ -1457,6 +1501,9 @@ mod tests {
         assert_eq!(v(r#"all(test, feature = "std")"#), None);
         assert_eq!(v(r#"any(target_os = "linux", target_os = "android")"#), Some(true));
         assert_eq!(v("windows"), Some(false));
+        assert_eq!(v(r#"getrandom_backend = "custom""#), Some(false));
+        assert_eq!(v(r#"target_has_atomic = "8""#), Some(true));
+        assert_eq!(v(r#"target_feature = "sse2""#), Some(false));
         assert_eq!(v(r#"panic = "unwind""#), Some(false));
         assert_eq!(v(r#"not(feature = "rattle")"#), Some(false));
     }

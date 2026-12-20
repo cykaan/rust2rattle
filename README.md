@@ -100,9 +100,22 @@ does the mechanical part:
 - Tests that check what happens after a panic (`catch_unwind`, `#[should_panic]`) are off for Rattle, where a panic
   ends the program.
 
-With these, log, foldhash, hashbrown and scopeguard, written by hand before, port with no hand edits. getrandom and
-lazy_static stay hand-written: their job is the platform itself (the system's random call, lazy initialisation),
-so their Rattle version is written once in the registry and every project that uses them picks it up.
+- `cfg` values match Rattle's table exactly (`conditions.rt`): `target_env = ""`, `target_has_atomic` up to 64,
+  and every cfg Rattle doesn't know (`target_feature`, custom ones like `getrandom_backend`) is false.
+- `target_env = "x"` is pinned to Rattle's value (`""` → `all()`, others → `any()`), so the Rust check builds the
+  same backend Rattle will (getrandom's `linux_raw`, not the libc one).
+- A module is off when every declaration of it is off, and so is everything only it declares (getrandom's
+  `utils/sys_fill_exact.rs`, reached only from off backends). `#[path = "../x.rs"]` paths are normalised.
+- A generic-dependent constant (`impl<T> Lazy<T> { const INIT: Self = .. }`) becomes, in the Rattle build, a
+  `const fn __r2r_INIT() -> Self`; every `Type::INIT` / `Self::INIT`, macro bodies included, calls it (lazy_static).
+- Slice pointer casts (`&*(s as *const [T] as *const [U])`) become `slice::from_raw_parts(s.as_ptr().cast(), s.len())`
+  (no pointer to an unsized type).
+- A function that makes a Linux system call with `asm!` (`"syscall"`, `__NR_<name>`, arguments in `rdi`, `rsi`, …)
+  gets a Rattle twin that calls the same call through Rattle's std wrapper (`std::os::linux::getrandom(&mut [u8],
+  u32)`); a pointer + length pair becomes a slice. The Rust checks run with `--cfg r2r_rustc` and keep the `asm!`.
+
+With these, log, foldhash, hashbrown, scopeguard, lazy_static and getrandom, written by hand before, port with no
+hand edits.
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 

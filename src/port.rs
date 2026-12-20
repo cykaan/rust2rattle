@@ -42,6 +42,16 @@ pub(crate) fn run(
     thin: bool,
 ) -> Result<(), String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    // Rust'taki bütün denetimler `r2r_rustc` işaretiyle: Rattle'a özgü kod (std'nin sistem çağrısı sarmalayıcıları gibi,
+    // Rust'ta yok) yalnız Rattle'da derlenir; Rust aynı yerde asıl kodu görür. Rattle bu işareti tanımaz, kapalı sayar.
+    {
+        let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+        if !flags.contains("r2r_rustc") {
+            flags.push_str(" --cfg r2r_rustc --check-cfg cfg(r2r_rustc)");
+            // SAFETY: tek iş parçacıklı başlangıç; başka iş parçacığı ortamı okumuyor.
+            unsafe { std::env::set_var("RUSTFLAGS", flags.trim()) };
+        }
+    }
     // Kısayol çözülmez: `MODULE.bazel`'deki yol kullanıcının verdiği gibi kalsın (ör. ../rattle-tr).
     let rattle = std::path::absolute(rattle).map_err(|e| format!("{}: {e}", rattle.display()))?;
     let module_dir = rattle.join("rattle");
@@ -100,6 +110,7 @@ pub(crate) fn run(
         .map(|c| c.pkg.clone())
         .collect();
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
+    gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
@@ -121,8 +132,11 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::utf8_checked(&root));
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
+    gated.extend(crate::ayikla::slice_ptr_casts(&root));
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
+    gated.extend(crate::sabit::run(&root));
+    gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
     gated.extend(crate::ayikla::strip_non_ascii_tests(&root));
     gated.extend(crate::ayikla::gate_clone_from(&root));
@@ -1455,6 +1469,13 @@ fn rattle_feature_names(i: &Info, kutuphaneler: &Path) -> Vec<String> {
     }
     let off = features_needing(&i.dir, &missing);
     let mut names = vec!["rattle".to_string()];
-    names.extend(default_features(&i.dir).0.into_iter().filter(|f| !off.contains(f)));
+    // Yalnız `[features]` tablosundaki adlar: `dep:x` ile açılan isteğe bağlı bağımlılığın örtük özelliği yok
+    // (rand'in `getrandom`'ı `sys_rng` ile açılır; `--features getrandom` Cargo'da hata).
+    let declared: HashSet<String> = fs::read_to_string(i.dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|m| m.parse::<toml::Table>().ok())
+        .and_then(|d| d.get("features").and_then(|f| f.as_table()).map(|t| t.keys().cloned().collect()))
+        .unwrap_or_default();
+    names.extend(default_features(&i.dir).0.into_iter().filter(|f| !off.contains(f) && declared.contains(f)));
     names
 }
