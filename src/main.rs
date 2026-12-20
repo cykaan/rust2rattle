@@ -24,6 +24,7 @@ mod kabukla;
 mod kapat;
 mod kismi;
 mod kopru;
+mod kuresel;
 mod makro;
 mod port;
 mod tipyaz;

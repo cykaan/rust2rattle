@@ -82,6 +82,18 @@ does the mechanical part:
   the Rattle build (chacha20's `soft` backend instead of SSE2/AVX2).
 - `cfg_if!` is opened like `cfg_select!`, nested ones too (each nested arm adds the outer condition).
 - The shell step also drops items whose `cfg` is false on Rattle's target.
+- `static mut X: T = e` becomes, in the Rattle build only, `static X__R2R: Mutex<T>`; its uses go through a small
+  macro that is `X` in Rust and `(*X__R2R.lock().unwrap())` in Rattle (same place, same value). Skipped when a use
+  takes its address, appears twice in one statement (the lock would wait on itself) or lives in another file; checked
+  by `cargo check --features rattle`, undone if it fails (log).
+- Unaligned integer reads through a raw pointer (`b.as_ptr().add(o).cast::<u64>().read_unaligned()`) go through a
+  helper that is the same read in Rust and a bounds-checked `from_ne_bytes` in Rattle (foldhash).
+- `&e as *const _` / `&mut e as *mut _` become `core::ptr::from_ref(&e)` / `from_mut(&mut e)` (same meaning; the
+  type can be inferred).
+- The Rust-side check also runs with exactly the Rattle build's feature list; test-only items that don't compile
+  with it are switched off for Rattle (hashbrown's `AllocError` imports).
+
+With these, log, foldhash and hashbrown, written by hand before, port with no hand edits.
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 

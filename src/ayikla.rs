@@ -554,7 +554,7 @@ pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
 }
 
 /// `src/tests.rs`, `src/tests/..` ya da `test.rs` gibi yalnız testlerin yaşadığı dosya.
-fn test_file(src: &Path, f: &Path) -> bool {
+pub(crate) fn test_file(src: &Path, f: &Path) -> bool {
     let rel = f.strip_prefix(src).unwrap_or(f);
     rel.components().any(|c| c.as_os_str() == "tests")
         || matches!(rel.file_stem().and_then(|s| s.to_str()), Some("tests" | "test"))
@@ -1544,4 +1544,277 @@ pub(crate) fn force_soft_backends(root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+const READ_MOD: &str = "__r2r_oku";
+const INTS: [(&str, usize); 10] = [
+    ("u16", 2), ("u32", 4), ("u64", 8), ("u128", 16), ("usize", 8),
+    ("i16", 2), ("i32", 4), ("i64", 8), ("i128", 16), ("isize", 8),
+];
+
+/// Bayt diliminden ham işaretçiyle hizasız tamsayı okuma (`b.as_ptr().add(o).cast::<u64>().read_unaligned()`,
+/// `ptr::read_unaligned(b.as_ptr().add(o) as *const u64)`): Rattle ham işaretçiyi kanıtsız bırakıyor ve kanıtlı
+/// derlemede elle kanıt istiyor. Çağrılar crate'e eklenen `__r2r_oku` modülüne yönlenir: Rust'ta aynı ham okuma,
+/// Rattle derlemesinde sınırı denetlenen dilim okuması (`from_ne_bytes`); değer aynı (foldhash'in `load`'ı).
+pub(crate) fn safe_unaligned_reads(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let lib = c.dir.join("src/lib.rs");
+        let Ok(lib_text) = fs::read_to_string(&lib) else { continue };
+        if lib_text.contains(&format!("mod {READ_MOD}")) {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut used: Vec<&str> = vec![];
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("read_unaligned") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = UnalignedReads(vec![]);
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.0.is_empty() {
+                continue;
+            }
+            let starts = line_starts(&text);
+            let mut edits: Vec<(usize, usize, String)> = v
+                .0
+                .iter()
+                .filter_map(|(s, e, ty, base, off)| {
+                    let a = byte_at(&text, &starts, *s)?;
+                    let b = byte_at(&text, &starts, *e)?;
+                    Some((a, b, format!("crate::{READ_MOD}::{ty}_ne(&({base})[..], {off})")))
+                })
+                .collect();
+            edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
+            let mut t = text.clone();
+            for (a, b, new) in &edits {
+                t.replace_range(*a..*b, new);
+            }
+            for (_, _, ty, _, _) in &v.0 {
+                if let Some((name, _)) = INTS.iter().find(|(n, _)| n == ty)
+                    && !used.contains(name)
+                {
+                    used.push(name);
+                }
+            }
+            let _ = fs::write(f, t);
+            out.push(format!(
+                "{} {}: {} ham hizasız okuma Rattle'da denetimli dilim okuması",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                edits.len()
+            ));
+        }
+        if used.is_empty() {
+            continue;
+        }
+        let lib_text = fs::read_to_string(&lib).unwrap_or(lib_text);
+        let mut m = format!(
+            "\n// rust2rattle: ham işaretçiyle hizasız okumalar. Rust'ta aynı okuma; Rattle derlemesinde sınırı denetlenen\n\
+             // dilim okuması (aynı baytlar, aynı değer).\n#[doc(hidden)]\n#[allow(dead_code, unused_unsafe, clippy::all)]\npub(crate) mod {READ_MOD} {{\n"
+        );
+        for ty in used {
+            let n = INTS.iter().find(|(t, _)| *t == ty).map_or(8, |(_, n)| *n);
+            m.push_str(&format!(
+                "    #[cfg(not(feature = \"rattle\"))]\n    #[inline(always)]\n    pub(crate) unsafe fn {ty}_ne(bytes: &[u8], at: usize) -> {ty} {{\n        unsafe {{ bytes.as_ptr().add(at).cast::<{ty}>().read_unaligned() }}\n    }}\n\n    #[cfg(feature = \"rattle\")]\n    #[inline(always)]\n    pub(crate) unsafe fn {ty}_ne(bytes: &[u8], at: usize) -> {ty} {{\n        let mut word = [0u8; {n}];\n        word.copy_from_slice(&bytes[at..at + {n}]);\n        {ty}::from_ne_bytes(word)\n    }}\n\n"
+            ));
+        }
+        m.push_str("}\n");
+        let _ = fs::write(&lib, format!("{}\n{}", lib_text.trim_end(), m));
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+    }
+    out
+}
+
+/// (başlangıç, bitiş, tip, taban ifadesi, kayma) — satır/sütun olarak.
+struct UnalignedReads(Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String, String, String)>);
+
+fn int_ty(t: &syn::Type) -> Option<String> {
+    let syn::Type::Path(p) = t else { return None };
+    let id = p.path.get_ident()?.to_string();
+    INTS.iter().any(|(n, _)| *n == id).then_some(id)
+}
+
+/// `X.as_ptr()` ya da `X.as_ptr().add(O)` → (X, O).
+fn base_offset(e: &syn::Expr) -> Option<(String, String)> {
+    let tok = |x: &dyn quote::ToTokens| quote::ToTokens::to_token_stream(x).to_string();
+    let syn::Expr::MethodCall(m) = e else { return None };
+    if m.method == "as_ptr" && m.args.is_empty() {
+        return Some((tok(&*m.receiver), "0".into()));
+    }
+    if m.method == "add" && m.args.len() == 1
+        && let syn::Expr::MethodCall(inner) = &*m.receiver
+        && inner.method == "as_ptr"
+        && inner.args.is_empty()
+    {
+        return Some((tok(&*inner.receiver), tok(&m.args[0])));
+    }
+    None
+}
+
+impl<'ast> syn::visit::Visit<'ast> for UnalignedReads {
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        let found = match e {
+            // `p.cast::<T>().read_unaligned()` ya da `(p as *const T).read_unaligned()`
+            syn::Expr::MethodCall(m) if m.method == "read_unaligned" && m.args.is_empty() => {
+                let mut r = &*m.receiver;
+                while let syn::Expr::Paren(p) = r {
+                    r = &p.expr;
+                }
+                match r {
+                    syn::Expr::MethodCall(c) if c.method == "cast" && c.args.is_empty() => c
+                        .turbofish
+                        .as_ref()
+                        .and_then(|tf| match tf.args.first() {
+                            Some(syn::GenericArgument::Type(t)) => int_ty(t),
+                            _ => None,
+                        })
+                        .zip(base_offset(&c.receiver)),
+                    syn::Expr::Cast(c) => match &*c.ty {
+                        syn::Type::Ptr(p) => int_ty(&p.elem).zip(base_offset(&c.expr)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            // `ptr::read_unaligned(p as *const T)`
+            syn::Expr::Call(c)
+                if c.args.len() == 1
+                    && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "read_unaligned")) =>
+            {
+                match &c.args[0] {
+                    syn::Expr::Cast(cast) => match &*cast.ty {
+                        syn::Type::Ptr(p) => int_ty(&p.elem).zip(base_offset(&cast.expr)),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some((ty, (base, off))) = found {
+            let sp = e.span();
+            self.0.push((sp.start(), sp.end(), ty, base, off));
+            return;
+        }
+        syn::visit::visit_expr(self, e);
+    }
+}
+
+fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()
+}
+
+/// Satır/sütun (sütun karakter sayısı) → bayt konumu.
+fn byte_at(text: &str, starts: &[usize], lc: proc_macro2::LineColumn) -> Option<usize> {
+    let ls = *starts.get(lc.line.checked_sub(1)?)?;
+    let line = &text[ls..];
+    let off = line.char_indices().nth(lc.column).map_or(line.len(), |(i, _)| i);
+    Some(ls + off)
+}
+
+#[cfg(test)]
+mod oku_testleri {
+    #[test]
+    fn hizasiz_okumalar_yonlenir() {
+        let dir = std::env::temp_dir().join(format!("r2r_oku_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"ok\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        let src = "pub fn f(v: &[u8], o: usize) -> u64 {\n    unsafe { v.as_ptr().add(o).cast::<u64>().read_unaligned() }\n}\npub fn g(v: &[u8]) -> u32 {\n    unsafe { core::ptr::read_unaligned(v.as_ptr() as *const u32) }\n}\n";
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+        let r = super::safe_unaligned_reads(&dir);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let got = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert!(got.contains("crate::__r2r_oku::u64_ne(&(v)[..], o)"), "{got}");
+        assert!(got.contains("crate::__r2r_oku::u32_ne(&(v)[..], 0)"), "{got}");
+        assert!(got.contains("pub(crate) mod __r2r_oku"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+pub(crate) fn line_starts_pub(text: &str) -> Vec<usize> {
+    line_starts(text)
+}
+
+pub(crate) fn byte_at_pub(text: &str, starts: &[usize], lc: proc_macro2::LineColumn) -> Option<usize> {
+    byte_at(text, starts, lc)
+}
+
+/// `&e as *const _` / `&mut e as *mut _`: Rattle hedef tipi çıkaramıyor (foldhash'in adresle tohum üretimi).
+/// Aynı işi yapan `core::ptr::from_ref(&e)` / `core::ptr::from_mut(&mut e)` yazılır: genel fonksiyon olduğundan tip
+/// çıkarılır. Rust'ta anlam aynı.
+pub(crate) fn ref_casts(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("as *const _") && !text.contains("as *mut _") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = RefCasts(vec![]);
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.0.is_empty() {
+                continue;
+            }
+            let starts = line_starts(&text);
+            let mut edits: Vec<(usize, usize, String)> = v
+                .0
+                .iter()
+                .filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone())))
+                .collect();
+            edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
+            let mut t = text.clone();
+            for (a, b, new) in &edits {
+                t.replace_range(*a..*b, new);
+            }
+            let _ = fs::write(f, t);
+            out.push(format!(
+                "{} {}: {} `&x as *const _` → `ptr::from_ref(&x)`",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                edits.len()
+            ));
+        }
+    }
+    out
+}
+
+struct RefCasts(Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String)>);
+
+impl<'ast> syn::visit::Visit<'ast> for RefCasts {
+    fn visit_expr_cast(&mut self, c: &'ast syn::ExprCast) {
+        if let syn::Type::Ptr(p) = &*c.ty
+            && matches!(&*p.elem, syn::Type::Infer(_))
+            && let syn::Expr::Reference(r) = &*c.expr
+        {
+            let inner = quote::ToTokens::to_token_stream(&*c.expr).to_string();
+            let mutable = p.mutability.is_some();
+            let func = if mutable {
+                if r.mutability.is_none() {
+                    // `&e as *mut _`: paylaşılan referanstan değiştirilebilir işaretçi; dokunma.
+                    return syn::visit::visit_expr_cast(self, c);
+                }
+                "from_mut"
+            } else {
+                "from_ref"
+            };
+            let sp = c.span();
+            self.0.push((sp.start(), sp.end(), format!("core::ptr::{func}({inner})")));
+            return;
+        }
+        syn::visit::visit_expr_cast(self, c);
+    }
 }

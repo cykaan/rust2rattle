@@ -315,3 +315,109 @@ fn owner_off(items: &[syn::Item], i: &syn::ItemImpl) -> bool {
         _ => false,
     })
 }
+
+/// Rattle'ın özellik listesiyle (`extra`) kütüphanenin testleri derlenmiyorsa, hatası yalnız test amaçlı bir öğede
+/// (`#[test]`, `#[cfg(test)]` ya da test modülünün içi) olanlar Rattle derlemesinde kapanır (hashbrown'ın
+/// `#[cfg(test)] use ..AllocError`'ı). Kütüphanenin kendisine dokunulmaz. Döner: rapor satırları.
+pub(crate) fn gate_test_errors(root: &Path, pkg: &str, extra: &[&str]) -> Vec<String> {
+    let spec = pkg_spec(root, pkg);
+    let mut report = vec![];
+    for _ in 0..8 {
+        let Ok(o) = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["check", "-q", "--message-format=json", "--lib", "--profile", "test", "-p", &spec])
+            .args(extra)
+            .current_dir(root)
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            break;
+        };
+        let mut targets: Vec<(PathBuf, usize, String)> = vec![];
+        for line in String::from_utf8_lossy(&o.stdout).lines() {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            if v["reason"] != "compiler-message" || v["message"]["level"] != "error" {
+                continue;
+            }
+            let msg = v["message"]["message"].as_str().unwrap_or("").to_string();
+            for s in v["message"]["spans"].as_array().into_iter().flatten().filter(|s| s["is_primary"] == true) {
+                let file = s["file_name"].as_str().unwrap_or("");
+                let path = if Path::new(file).is_absolute() { PathBuf::from(file) } else { root.join(file) };
+                if path.starts_with(root) && !is_shell(&path.display().to_string())
+                    && let Some(l) = s["line_start"].as_u64()
+                {
+                    targets.push((path, l as usize, format!("Rust (Rattle özellikleriyle): {msg}")));
+                }
+            }
+        }
+        if targets.is_empty() {
+            break;
+        }
+        let mut n = 0;
+        let mut by_file: std::collections::BTreeMap<PathBuf, Vec<(usize, String)>> = Default::default();
+        for (f, l, w) in targets {
+            by_file.entry(f).or_default().push((l, w));
+        }
+        for (f, lines) in by_file {
+            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut inserts: Vec<(usize, String, String)> = vec![];
+            for (line, why) in lines {
+                // `src/tests.rs` gibi yalnız testlerin yaşadığı dosyada her öğe test amaçlıdır.
+                let whole_test = f.ancestors().find(|a| a.ends_with("src")).is_some_and(|src| crate::ayikla::test_file(src, &f));
+                if let Some((start, name)) = enclosing_test(&ast.items, line, whole_test)
+                    && !inserts.iter().any(|(s, _, _)| *s == start)
+                {
+                    inserts.push((start, name, why));
+                }
+            }
+            if inserts.is_empty() {
+                continue;
+            }
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            inserts.sort_by_key(|(s, _, _)| std::cmp::Reverse(*s));
+            for (start, name, why) in &inserts {
+                let indent: String = ls[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(start - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: test öğesi Rattle'ın özellikleriyle derlenmiyor"));
+                report.push(format!("test: {}:{start} `{name}` Rattle'da kapalı ({why})", f.strip_prefix(root).unwrap_or(&f).display()));
+            }
+            n += inserts.len();
+            let _ = fs::write(&f, ls.join("\n") + "\n");
+        }
+        if n == 0 {
+            break;
+        }
+    }
+    report
+}
+
+fn is_test_attrs(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("test")
+            || (a.path().is_ident("cfg")
+                && a.parse_args::<syn::Meta>().is_ok_and(|m| quote::ToTokens::to_token_stream(&m).to_string().split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "test")))
+    })
+}
+
+/// `line`'ı içeren, yalnız test amaçlı en dar öğe (test modülünün içindeyse modülün öğesi).
+fn enclosing_test(items: &[syn::Item], line: usize, in_test: bool) -> Option<(usize, String)> {
+    for item in items {
+        let span = item.span();
+        let attrs = attrs_of(item);
+        let start = first_line(attrs, span);
+        if line < start || line > span.end().line {
+            continue;
+        }
+        if off(attrs) {
+            return None;
+        }
+        let test = in_test || is_test_attrs(attrs);
+        if let syn::Item::Mod(m) = item
+            && let Some((_, inner)) = &m.content
+        {
+            // Test modülünün içinde en dar öğe; içte bulunamazsa (başlıkta) modülün kendisi.
+            return enclosing_test(inner, line, test).or_else(|| test.then(|| (start, describe(item))));
+        }
+        return test.then(|| (start, describe(item)));
+    }
+    None
+}

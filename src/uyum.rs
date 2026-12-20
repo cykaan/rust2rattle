@@ -121,7 +121,7 @@ impl Scan<'_> {
 
 impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
-        if matches!(s.mutability, syn::StaticMutability::Mut(_)) {
+        if matches!(s.mutability, syn::StaticMutability::Mut(_)) && !off_in_rattle(&s.attrs) {
             self.block(s.ident.span(), format!("`static mut {}`", s.ident));
         }
         visit::visit_item_static(self, s);

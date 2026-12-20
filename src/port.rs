@@ -119,6 +119,9 @@ pub(crate) fn run(
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
     gated.extend(crate::ayikla::utf8_checked(&root));
+    gated.extend(crate::ayikla::safe_unaligned_reads(&root));
+    gated.extend(crate::ayikla::ref_casts(&root));
+    gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::ayikla::strip_non_ascii_tests(&root));
     gated.extend(crate::ayikla::gate_clone_from(&root));
     gated.extend(crate::ayikla::gate_debug_raw_ptrs(&root));
@@ -196,6 +199,22 @@ pub(crate) fn run(
                 ));
             }
             runs.push(vec!["--features", "rattle"]);
+        }
+        // Rattle'ın göreceği özellik listesiyle (BUILD'deki) sınama: varsayılan özellikler Rattle'da başka olabilir
+        // (hashbrown'da `allocator-api2` yok). Bu listeyle derlenmeyen yalnız-test öğeleri Rattle'da kapanır.
+        let rattle_list = if !i.bridged && has_rattle_feature(&i.dir) {
+            rattle_feature_names(i, &rattle.join("kutuphaneler"))
+        } else {
+            vec![]
+        };
+        let rattle_list_arg = rattle_list.join(",");
+        if !rattle_list.is_empty() {
+            let closed = crate::kismi::gate_test_errors(&root, &i.pkg, &["--no-default-features", "--features", &rattle_list_arg]);
+            if !closed.is_empty() {
+                i.checked.push(format!("{} yalnız-test öğesi Rattle'ın özellikleriyle derlenmiyordu, Rattle'da kapalı", closed.len()));
+                gated.extend(closed);
+            }
+            runs.push(vec!["--no-default-features", "--features", &rattle_list_arg]);
         }
         let tests_too = !tests_broken_before.contains(&i.pkg);
         if !tests_too {
@@ -1414,4 +1433,26 @@ fn features_needing(dir: &Path, keys: &[String]) -> HashSet<String> {
         }
     }
     off
+}
+
+/// Rattle derlemesinin özellik listesi (BUILD'deki `crate_features`): `rattle`, varsayılanlar (ya da `--ozellikler`),
+/// Rattle'da bulunmayan isteğe bağlı bağımlılıkları açanlar hariç. Rust'taki sınama da aynı listeyle yapılır.
+fn rattle_feature_names(i: &Info, kutuphaneler: &Path) -> Vec<String> {
+    let (_, enabled, optional) = default_features(&i.dir);
+    let present = |p: &str| kutuphaneler.join(p).join("BUILD.bazel").exists();
+    let mut missing: Vec<String> = vec![];
+    for e in &i.ext {
+        if optional.contains(&e.package) && enabled.contains(&e.package) && !present(&e.package) {
+            missing.push(e.key.clone());
+        }
+    }
+    for p in &enabled {
+        if !present(p) && !missing.contains(p) {
+            missing.push(p.clone());
+        }
+    }
+    let off = features_needing(&i.dir, &missing);
+    let mut names = vec!["rattle".to_string()];
+    names.extend(default_features(&i.dir).0.into_iter().filter(|f| !off.contains(f)));
+    names
 }
