@@ -273,6 +273,13 @@ kendi varsayılan gövdesiyse çevrilir; bir `impl` içindeyse çevrilmez. Alıc
 SeedableRng>`) hangi gövdenin çalışacağı derlemede belli olur, o da çevrilmez. İkisi de raporda
 "elle bakılmalı" diye, dosya ve satırıyla yazılır.
 
+Makro argümanlarındaki çağrılar (`println!("{}", a.fork())`, `vec![...]`) da taranır. Makro içinde
+rust-analyzer çoğu zaman sorulan parçanın değil bütün makronun tipini verir; cevaptaki aralık sorulanla
+aynı değilse tip kullanılmaz (bu kontrol `as *const _` dönüşümleri için de geçerlidir). Alıcı düz bir ad
+ya da alansa tip, adın tanımından alınır (`let mut a: T`, `rng: T`). Tipi yine bulunamayan çağrı
+(örneğin `Benim(5).fork()`) ve derlenmediği için geri alınan düzeltme raporda, elle yapılacak
+değişiklikle birlikte yazılır; hiçbiri sessizce atlanmaz.
+
 ## Derleme betiğini sabitlemek (`betik`, `pin`)
 
 Rattle'da `build.rs` yok. Betiklerin çoğu yalnız derleyicinin sürümünü yoklar ve

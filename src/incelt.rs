@@ -150,6 +150,19 @@ impl Ra {
         }
     }
 
+    /// `at` baytındaki adın (değişken, alan) üzerinde hover'ın düz metni.
+    pub(crate) fn hover_at(&mut self, path: &Path, text: &str, at: usize) -> Option<String> {
+        self.set(path, text);
+        let r = self.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}),
+        );
+        if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
+            eprintln!("  hover@ {:?}: {}", &text[at..(at + 12).min(text.len())], r);
+        }
+        Some(r["contents"]["value"].as_str()?.to_string())
+    }
+
     /// `start..end` baytlarındaki ifadenin tipi (rust-analyzer'ın aralık üzerindeki hover'ı).
     pub(crate) fn expr_type(
         &mut self,
@@ -166,6 +179,11 @@ impl Ra {
         );
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             eprintln!("  hover {:?}: {}", &text[start..end], r);
+        }
+        // Makro içinde rust-analyzer sorulan aralığın değil, çevresindeki ifadenin (bütün makronun) tipini
+        // verebilir; cevaptaki aralık sorulanla aynı değilse bu tip bizim ifademizin değildir.
+        if r.get("range").is_some_and(|g| g["start"] != a || g["end"] != b) {
+            return None;
         }
         let md = r["contents"]["value"].as_str()?;
         // İstemci markdown istemediği için düz metin gelir; gelirse kod bloğunu al.

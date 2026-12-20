@@ -31,6 +31,16 @@ struct Fork {
     /// `try_fork` mu; alıcı yazarken paranteze alınmalı mı.
     try_: bool,
     paren: bool,
+    /// Alıcı düz bir ad ya da alan mı (`a`, `self.rng`).
+    named: bool,
+}
+
+/// Bir adın hover metninden tipi: `let mut a: T` → `T`, `Ag\n\nrng: T` → `T`, `r: &mut R` → `&mut R`.
+fn name_type(hover: &str) -> Option<String> {
+    let last = hover.lines().rev().find(|l| !l.trim().is_empty())?;
+    let (_, ty) = last.split_once(": ")?;
+    let ty = ty.trim().trim_end_matches(',');
+    (!ty.is_empty() && !ty.contains(['(', ')']) && !ty.contains("->")).then(|| ty.to_string())
 }
 
 struct Finder<'a> {
@@ -67,10 +77,24 @@ impl<'ast> Visit<'ast> for Finder<'_> {
                     Path(_) | Field(_) | MethodCall(_) | Call(_) | Index(_) | Paren(_)
                 );
                 let method = self.t.extent(m.method.to_token_stream()).0;
-                self.forks.push(Fork { call, recv, method, try_: name == "try_fork", paren });
+                let named = matches!(&*m.receiver, Path(_) | Field(_));
+                self.forks.push(Fork { call, recv, method, try_: name == "try_fork", paren, named });
             }
         }
         visit::visit_expr_method_call(self, m);
+    }
+
+    /// `println!("{}", a.fork())` gibi makroların argümanları syn için düz token'dır; virgülle ayrılmış
+    /// ifadeler olarak okunabiliyorsa içleri de taranır (konumlar kaynaktaki yerleridir).
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        use syn::parse::Parser;
+        let p = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated;
+        if let Ok(args) = p.parse2(m.tokens.clone()) {
+            for e in &args {
+                self.visit_expr(e);
+            }
+        }
+        visit::visit_macro(self, m);
     }
 
     fn visit_type_param(&mut self, p: &'ast syn::TypeParam) {
@@ -228,13 +252,36 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                 }
                 let recv_ty = ra.expr_type(&f, &text, fk.recv.0, fk.recv.1);
                 let call_ty = ra.expr_type(&f, &text, fk.call.0, fk.call.1);
-                let Some(e) = recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c))
-                else {
-                    fork_unknown += 1;
-                    continue;
-                };
                 let line = text[..fk.call.0].matches('\n').count() + 1;
                 let at = format!("{}:{line}", f.strip_prefix(root).unwrap_or(&f).display());
+                // Makro içinde aralık hover'ı çalışmaz; alıcı düz bir ad ya da alansa (`a`, `self.rng`)
+                // tipi adın tanımından alınır (`let mut a: T`, `rng: T`). Çağrının tipi, gerçek
+                // `SeedableRng::fork` için alıcınınkiyle aynıdır; başka bir fork olmadığını tanım kontrolü sağlar.
+                let (recv_ty, call_ty) = match (recv_ty, call_ty) {
+                    (Some(r), Some(c)) => (Some(r), Some(c)),
+                    _ if fk.named => match ra.hover_at(&f, &text, fk.recv.1 - 1).as_deref().and_then(name_type) {
+                        Some(t) => {
+                            let base = t.strip_prefix("&mut ").unwrap_or(&t).trim().to_string();
+                            let c = if fk.try_ { format!("Result<{base}, _>") } else { base };
+                            (Some(t), Some(c))
+                        }
+                        None => (None, None),
+                    },
+                    _ => (None, None),
+                };
+                let Some(e) = recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c))
+                else {
+                    // Tip yok (çoğunlukla makro içi): elle yapılacak değişikliği hazır yaz.
+                    let r = &text[fk.recv.0..fk.recv.1];
+                    let r = if fk.paren { format!("({r})") } else { r.to_string() };
+                    let func = if fk.try_ { "try_from_rng" } else { "from_rng" };
+                    fork_unknown += 1;
+                    fork_kept.push(format!(
+                        "{at} (tip bulunamadı; tip fork'u yeniden yazmadıysa: `{}` → `<TİP>::{func}(&mut {r})`)",
+                        &text[fk.call.0..fk.call.1]
+                    ));
+                    continue;
+                };
                 // `<T>::` içindeki tip: genel parametreyse hangi gövdenin çalışacağı derlemede belli olur.
                 let ty = e.2[1..e.2.find(">::").unwrap_or(1)].to_string();
                 if ty == "Self" || generics.contains(&ty) {
@@ -250,13 +297,21 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                         "{at} (`{ty}` fork'u kendi gövdesiyle yazmış: {})",
                         df.display()
                     )),
-                    None => fork_kept.push(format!("{at} (fork'un tanımı bulunamadı)")),
+                    None => fork_kept.push(format!(
+                        "{at} (fork'un tanımı bulunamadı; {ty} fork'u yeniden yazmadıysa: `{}` → `{}`)",
+                        &text[fk.call.0..fk.call.1],
+                        e.2
+                    )),
                 }
             }
             if !edits.is_empty() {
                 done.push((f, text, edits));
             }
         }
+        let fork_tried: Vec<(PathBuf, Edit)> = done
+            .iter()
+            .flat_map(|(f, _, es)| es.iter().filter(|e| e.2.contains("from_rng(")).map(|e| (f.clone(), e.clone())))
+            .collect();
         // Yaz, derle; hatanın düştüğü satırdaki dönüşüm geri alınır, en çok üç tur.
         for _ in 0..3 {
             for (f, text, edits) in &done {
@@ -298,6 +353,18 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             written += edits.len();
         }
         written -= forked;
+        // Derlenmediği için geri alınan fork düzeltmeleri.
+        for (f, e) in &fork_tried {
+            if !done.iter().any(|(df, _, es)| df == f && es.contains(e)) {
+                let text = fs::read_to_string(f).unwrap_or_default();
+                let line = text[..e.0.min(text.len())].matches('\n').count() + 1;
+                fork_kept.push(format!(
+                    "{}:{line} (`{}` derlenmedi, geri alındı)",
+                    f.strip_prefix(root).unwrap_or(f).display(),
+                    e.2
+                ));
+            }
+        }
         for k in &fork_kept {
             report.push(format!("`{}`: fork çevrilmedi, elle bakılmalı: {k}", c.name));
         }
@@ -306,7 +373,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                 "`{}`: {forked} fork/try_fork çağrısı from_rng'ye çevrildi{}",
                 c.name,
                 if fork_unknown > 0 {
-                    format!(", {fork_unknown} tanesine dokunulmadı (tip bulunamadı ya da rand'ın fork'u değil)")
+                    format!(", {fork_unknown} tanesinin tipi bulunamadı")
                 } else {
                     String::new()
                 }
@@ -374,6 +441,18 @@ mod tests {
         assert!(!is_default_fork(src, src.rfind("fork").unwrap()));
         let (_, g) = forks("fn f<R: SeedableRng>(r: &mut R) -> R { r.fork() }");
         assert!(g.contains("R"));
+        let src = r#"fn f() { println!("{} {}", a.fork().x, vec![b.try_fork()].len()); }"#;
+        let (fs, _) = forks(src);
+        let calls: Vec<_> = fs.iter().map(|f| &src[f.call.0..f.call.1]).collect();
+        assert_eq!(calls, ["a.fork()", "b.try_fork()"]);
+    }
+
+    #[test]
+    fn ad_tipi() {
+        assert_eq!(name_type("let mut a: Xoshiro256PlusPlus").as_deref(), Some("Xoshiro256PlusPlus"));
+        assert_eq!(name_type("forkdene::Ag\n\nrng: Xoshiro256PlusPlus").as_deref(), Some("Xoshiro256PlusPlus"));
+        assert_eq!(name_type("r: &mut R").as_deref(), Some("&mut R"));
+        assert_eq!(name_type("fn f(a: u8) -> X"), None);
     }
 
     #[test]
