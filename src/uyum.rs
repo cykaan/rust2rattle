@@ -45,6 +45,30 @@ pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
                 walk(&p, out);
             } else if p.extension().is_some_and(|x| x == "rt" || x == "rs") {
                 let t = fs::read_to_string(&p).unwrap_or_default();
+                // Makrolar `ad!` olarak: `macro_rules! ad` ve `pub use ... as ad` takma adları
+                // (Rattle'da `addr_of_mut!`, `address_of_mut`'un takma adı).
+                for line in t.lines() {
+                    let l = line.trim_start();
+                    if let Some(r) = l.strip_prefix("macro_rules! ") {
+                        let n: String = r
+                            .chars()
+                            .take_while(|c| c.is_alphanumeric() || *c == '_')
+                            .collect();
+                        if !n.is_empty() {
+                            out.insert(format!("{n}!"));
+                        }
+                    } else if l.starts_with("pub use ") {
+                        for part in l.split(" as ").skip(1) {
+                            let n: String = part
+                                .chars()
+                                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                                .collect();
+                            if !n.is_empty() {
+                                out.insert(format!("{n}!"));
+                            }
+                        }
+                    }
+                }
                 let mut rest = t.as_str();
                 while let Some(i) = rest.find("fn ") {
                     let before = rest[..i].chars().last();

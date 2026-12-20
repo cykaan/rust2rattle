@@ -909,7 +909,14 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
             .last()
             .map(|s| s.ident.to_string())
             .unwrap_or_default();
-        if !OK_MACROS.contains(&name.as_str()) && !self.ctx.local_macros.contains(&name) {
+        // `--rattle` ile Rattle'ın kütüphanesindeki makrolar da bilinir (ör. `ptr::addr_of_mut!`).
+        let in_rattle = KNOWN
+            .get()
+            .is_some_and(|(library, _)| library.contains(&format!("{name}!")));
+        if !OK_MACROS.contains(&name.as_str())
+            && !self.ctx.local_macros.contains(&name)
+            && !in_rattle
+        {
             self.reasons.insert(format!("makro: {name}!"));
         }
         visit::visit_macro(self, m);
