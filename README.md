@@ -56,7 +56,7 @@ few small library additions) on a Hetzner CPX42, December 2026. "Proved" means R
 | unicode-ident | yes | (no tests) | | |
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
-| serde_core / serde | yes | yes (serde_core) | no | the prover ran out of memory (over 32 GB) on serde_core; `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
+| serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
 | rand_core | yes | — | yes | `SeedableRng::fork`/`try_fork` are left out of the Rattle build: the prover can't yet pass on a bound that may outlive its type |
 | rand_xoshiro (with serde) | yes | yes | no | waits on the serde proof |
 
@@ -72,7 +72,7 @@ each has a short note on what was changed.
 - Some things are closed under `rattle` rather than ported (listed per crate in the table above),
   so the Rattle build of a crate can have less API than the Rust build.
 - Rattle needs x86-64 Linux and about 16 GB of RAM to build. Proving a crate the size of serde_core needs
-  more than 32 GB.
+  about 28 GB (a 32 GB machine; 16 GB with 16 GB swap is not enough).
 
 ## Install
 
