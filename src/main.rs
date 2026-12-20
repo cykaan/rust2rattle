@@ -538,49 +538,95 @@ fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>)
     }
 }
 
-/// Kapalı özellik altındaki `mod x;` bildirimlerinin dosya/dizin yolları.
+/// Kapalı özellik altındaki `mod x;` bildirimlerinin dosya/dizin yolları. `cfg` içinde `feature = "X"`,
+/// `all`, `any`, `not` değerlendirilir (`rattle` açık sayılır); başka bir koşul (`unix` gibi) bilinmez sayılır ve
+/// modül kapatılmaz. `#[path = "imp_pl.rs"]` ile verilen dosya adı izlenir (once_cell'in `parking_lot` kolu).
 fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     let (enabled, _, _) = port::default_features(crate_dir);
     let mut off = vec![];
     for f in files {
         let Ok(text) = fs::read_to_string(f) else { continue };
-        let lines: Vec<&str> = text.lines().map(str::trim).collect();
-        for (i, l) in lines.iter().enumerate() {
-            let Some(feat) = l
-                .strip_prefix("#[cfg(feature = \"")
-                .and_then(|r| r.strip_suffix("\")]"))
-            else {
-                continue;
-            };
-            if feat.contains('"') || feat == "rattle" || enabled.iter().any(|e| e == feat) {
+        let Ok(file) = syn::parse_file(&text) else { continue };
+        let dir = f.parent().unwrap_or(Path::new("."));
+        let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+        let base = if matches!(stem, "lib" | "main" | "mod") {
+            dir.to_path_buf()
+        } else {
+            dir.join(stem)
+        };
+        for item in &file.items {
+            let syn::Item::Mod(m) = item else { continue };
+            if m.content.is_some() {
                 continue;
             }
-            // Aradaki öznitelik ve belge satırlarını geç; ardından `mod ad;` gelmeli.
-            let Some(decl) = lines[i + 1..]
-                .iter()
-                .find(|x| !x.starts_with("#[") && !x.starts_with("///"))
-            else {
+            let disabled = m.attrs.iter().any(|a| {
+                a.path().is_ident("cfg")
+                    && a.parse_args::<syn::Meta>()
+                        .ok()
+                        .and_then(|meta| cfg_value(&meta, &enabled))
+                        == Some(false)
+            });
+            if !disabled {
                 continue;
-            };
-            let decl = decl
-                .trim_start_matches("pub(crate) ")
-                .trim_start_matches("pub(super) ")
-                .trim_start_matches("pub ");
-            let Some(name) = decl.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) else {
-                continue;
-            };
-            let dir = f.parent().unwrap_or(Path::new("."));
-            let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
-            let base = if matches!(stem, "lib" | "main" | "mod") {
-                dir.to_path_buf()
-            } else {
-                dir.join(stem)
-            };
-            off.push(base.join(format!("{name}.rs")));
-            off.push(base.join(name));
+            }
+            let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+                syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+                    syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            match path_attr {
+                // `#[path]` dosyanın kendi dizinine göredir (lib.rs/mod.rs için de).
+                Some(p) => off.push(dir.join(p)),
+                None => {
+                    let name = m.ident.to_string();
+                    off.push(base.join(format!("{name}.rs")));
+                    off.push(base.join(name));
+                }
+            }
         }
     }
     off
+}
+
+/// `cfg` koşulunun değeri: açık özellikler ve `rattle` doğru; bilinmeyen koşul `None`.
+fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
+    match meta {
+        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => {
+                let f = s.value();
+                Some(f == "rattle" || enabled.iter().any(|e| *e == f))
+            }
+            _ => None,
+        },
+        syn::Meta::List(list) => {
+            let args = list
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .ok()?;
+            let vals: Vec<Option<bool>> = args.iter().map(|m| cfg_value(m, enabled)).collect();
+            if list.path.is_ident("not") {
+                return match vals.as_slice() {
+                    [v] => v.map(|b| !b),
+                    _ => None,
+                };
+            }
+            if list.path.is_ident("all") {
+                if vals.contains(&Some(false)) {
+                    return Some(false);
+                }
+                return if vals.iter().all(|v| *v == Some(true)) { Some(true) } else { None };
+            }
+            if list.path.is_ident("any") {
+                if vals.contains(&Some(true)) {
+                    return Some(true);
+                }
+                return if vals.iter().all(|v| *v == Some(false)) { Some(false) } else { None };
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn rust_files_all(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
@@ -1258,6 +1304,18 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cfg_kosulu_degerlendirilir() {
+        let on = vec!["std".to_string(), "alloc".to_string()];
+        let v = |src: &str| super::cfg_value(&syn::parse_str::<syn::Meta>(src).unwrap(), &on);
+        assert_eq!(v(r#"all(feature = "std", feature = "parking_lot")"#), Some(false));
+        assert_eq!(v(r#"all(feature = "std", not(feature = "parking_lot"))"#), Some(true));
+        assert_eq!(v(r#"all(feature = "critical-section", not(feature = "std"))"#), Some(false));
+        assert_eq!(v(r#"any(unix, feature = "std")"#), Some(true));
+        assert_eq!(v(r#"all(unix, feature = "std")"#), None);
+        assert_eq!(v(r#"not(feature = "rattle")"#), Some(false));
+    }
+
     #[test]
     fn kutuphanenin_ekledigi_fonksiyon_bilinmez() {
         let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<String>>();
