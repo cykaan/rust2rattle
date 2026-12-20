@@ -106,6 +106,54 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     m
 }
 
+/// Yalnız `#[repr(packed)]` (C düzeni değil) taşıyan yapılarda paketleme Rattle derlemesinde kalkar: Rattle
+/// `repr(packed)`'i desteklemiyor, bu da yalnız bellekte yer kazancı (Rust zaten paketli alanlara referansı
+/// yasakladığı için kod onlara referans almıyor; anlam aynı). `repr(C, packed)` ya da FFI yapılarına dokunulmaz.
+pub(crate) fn gate_packed(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("#[repr(packed)]") {
+                continue;
+            }
+            let mut n = 0;
+            let new: Vec<String> = text
+                .lines()
+                .map(|l| {
+                    if l.trim() == "#[repr(packed)]" {
+                        n += 1;
+                        l.replace("#[repr(packed)]", "#[cfg_attr(not(feature = \"rattle\"), repr(packed))] // rattle-tr: Rattle'da paketleme yok; yalnız bellek düzeni")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
+            if n == 0 {
+                continue;
+            }
+            let _ = fs::write(f, new.join("\n") + "\n");
+            touched = true;
+            out.push(format!(
+                "{} {}: {} `#[repr(packed)]` Rattle derlemesinde kalktı (yalnız bellek düzeni)",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                n
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
 /// Crate'in kendi makrosuna ilk argüman olarak `str`/`Path`/`OsStr`/`CStr` verilen ve makronun bunu bir trait'in
 /// argümanı yaptığı (`AsRef<$t>`) öğe çağrıları Rattle derlemesinde kapanır: Rattle boyutsuz tipi trait argümanı
 /// olarak henüz almıyor (either'ın `impl_specific_ref_and_mut!(str,)`). Döner: rapor satırları.

@@ -118,6 +118,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_clone_from(&root));
     gated.extend(crate::ayikla::gate_debug_raw_ptrs(&root));
     gated.extend(crate::ayikla::gate_unsized_trait_arg_macros(&root));
+    gated.extend(crate::ayikla::gate_packed(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
