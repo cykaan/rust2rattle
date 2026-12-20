@@ -1,0 +1,350 @@
+//! Derleme betiğini sabitleme (`rust2rattle pin`): Rattle'da `build.rs` yok. Betiğin çoğu yalnız
+//! derleyiciyi yoklayıp `cargo:rustc-cfg=...` basar. Rattle tanımadığı her `cfg` adını kapalı sayar,
+//! tanıdığı tek ayar `feature` (ve sabit hedef: x86-64 Linux). O yüzden betik bir kez Cargo'yla
+//! çalıştırılır; açtığı her `cfg(X)` kaynakta `cfg(any(X, feature = "rattle"))` olur. Rust derlemesi
+//! aynı kalır (`rattle` özelliği kapalı), Rattle'da betiğin bu makinedeki cevabı geçerli olur.
+//! `cargo:rustc-env` değerleri `[package.metadata.rust2rattle] build_env` olarak saklanır ve
+//! `port` onları Bazel'de `crate_env`'e yazar. Kütüphane bağlayan ya da `OUT_DIR`'a kod üreten
+//! betik sabitlenmez.
+
+use super::*;
+use std::process::{Command, Stdio};
+
+/// Betiğin bu makinedeki çıktısı.
+#[derive(Default)]
+struct Output {
+    cfgs: Vec<String>,
+    env: Vec<(String, String)>,
+    libs: bool,
+}
+
+/// `cargo check` çalıştırır, `pkg`'nin betiğinin ne bastığını okur.
+fn run_script(dir: &Path, pkg: &str) -> Option<Output> {
+    let out = Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["check", "-q", "--message-format=json", "--manifest-path"])
+        .arg("Cargo.toml")
+        .current_dir(dir)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let mut found = None;
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if v["reason"] != "build-script-executed" {
+            continue;
+        }
+        // package_id: "path+file:///.../x#name@1.0.0", ya da klasör adı paket adıysa "...x#1.0.0".
+        let id = v["package_id"].as_str().unwrap_or("");
+        let (path, frag) = id.rsplit_once('#').unwrap_or((id, ""));
+        let name = match frag.split_once('@') {
+            Some((n, _)) => n,
+            None => path.rsplit('/').next().unwrap_or(""),
+        };
+        if name != pkg || !path.starts_with("path+") {
+            continue;
+        }
+        let strs = |k: &str| -> Vec<String> {
+            v[k].as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let env = v["env"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        found = Some(Output {
+            cfgs: strs("cfgs"),
+            env,
+            libs: !strs("linked_libs").is_empty() || !strs("linked_paths").is_empty(),
+        });
+    }
+    found
+}
+
+/// `cfg(...)`, `cfg!(...)` ve `cfg_attr(<koşul>, ...)` koşullarındaki `name` (ya da `name = "value"`)
+/// yerine `any(<o>, feature = "rattle")` yazar. Döner: yeni metin ve değişen yer sayısı.
+fn rewrite(text: &str, cfg: &str) -> (String, usize) {
+    let (name, value) = match cfg.split_once('=') {
+        Some((n, v)) => (n.trim(), Some(v.trim())),
+        None => (cfg.trim(), None),
+    };
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut n = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if !text.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        let rest = &text[i..];
+        let head = ["cfg_attr(", "cfg!(", "cfg("]
+            .into_iter()
+            .find(|h| rest.starts_with(h));
+        let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        let Some(h) = head.filter(|_| word_start) else {
+            i += 1;
+            continue;
+        };
+        // Koşulun sonu: dengeli parantez; cfg_attr'da ilk üst düzey virgül.
+        let start = i + h.len();
+        let (mut depth, mut j, mut in_str) = (1usize, start, false);
+        while j < b.len() {
+            match b[j] {
+                b'"' => in_str = !in_str,
+                b'(' if !in_str => depth += 1,
+                b')' if !in_str => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                b',' if !in_str && depth == 1 && h == "cfg_attr(" => break,
+                _ => {}
+            }
+            j += 1;
+        }
+        let cond = &text[start..j];
+        if !cond.is_ascii() {
+            i = j.max(i + 1);
+            continue;
+        }
+        let mut new = String::new();
+        let mut k = 0;
+        let cb = cond.as_bytes();
+        let mut changed = false;
+        while k < cb.len() {
+            let ok_start = k == 0
+                || !(cb[k - 1].is_ascii_alphanumeric() || cb[k - 1] == b'_' || cb[k - 1] == b'"');
+            if ok_start && cond[k..].starts_with(name) {
+                let after = k + name.len();
+                let ok_end =
+                    after == cb.len() || !(cb[after].is_ascii_alphanumeric() || cb[after] == b'_');
+                if ok_end {
+                    // `name = "value"` biçimi: değeri de eşleşmeli.
+                    let tail = cond[after..].trim_start();
+                    let has_eq = tail.starts_with('=');
+                    let span_end = match (value, has_eq) {
+                        (None, false) => Some(after),
+                        (Some(v), true) => {
+                            let t = tail[1..].trim_start();
+                            t.starts_with(v).then(|| cond.len() - t.len() + v.len())
+                        }
+                        _ => None,
+                    };
+                    if let Some(e) = span_end {
+                        new.push_str(&format!("any({}, feature = \"rattle\")", &cond[k..e]));
+                        k = e;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+            new.push(cb[k] as char);
+            k += 1;
+        }
+        if changed && cond.is_ascii() {
+            out.push_str(&text[last..start]);
+            out.push_str(&new);
+            last = j;
+            n += 1;
+        }
+        i = j.max(i + 1);
+    }
+    out.push_str(&text[last..]);
+    (out, n)
+}
+
+/// Cargo.toml'a `[package.metadata.rust2rattle] build_rs = "pinned"` ve `build_env` yazar.
+fn record(manifest: &Path, env: &[(String, String)]) {
+    let Ok(m) = fs::read_to_string(manifest) else {
+        return;
+    };
+    if m.contains("[package.metadata.rust2rattle]") {
+        return;
+    }
+    let mut s = String::from("\n[package.metadata.rust2rattle]\nbuild_rs = \"pinned\"\n");
+    if !env.is_empty() {
+        s.push_str("build_env = { ");
+        s.push_str(
+            &env.iter()
+                .map(|(k, v)| format!("{k} = {}", toml::Value::String(v.clone())))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        s.push_str(" }\n");
+    }
+    fs::write(manifest, format!("{}\n{s}", m.trim_end())).unwrap();
+}
+
+/// Betiği sabitlenmiş mi (Cargo.toml'daki kayıt).
+pub(crate) fn pinned(dir: &Path) -> bool {
+    meta(dir).is_some_and(|t| t.get("build_rs").and_then(|v| v.as_str()) == Some("pinned"))
+}
+
+/// Saklanan `build_env`: Bazel'de `crate_env`.
+pub(crate) fn build_env(dir: &Path) -> Vec<(String, String)> {
+    meta(dir)
+        .and_then(|t| t.get("build_env").and_then(|v| v.as_table()).cloned())
+        .map(|t| {
+            t.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn meta(dir: &Path) -> Option<toml::Table> {
+    let m: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()?
+        .parse()
+        .ok()?;
+    m.get("package")?
+        .get("metadata")?
+        .get("rust2rattle")?
+        .as_table()
+        .cloned()
+}
+
+/// Projedeki her betikli crate'i sabitlemeyi dener. Döner: rapor satırları.
+pub(crate) fn run(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut report = Vec::new();
+    for c in &crates {
+        if !c.dir.join("build.rs").exists() || pinned(&c.dir) {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(&c.dir, &crate_dirs, &mut files);
+        files.retain(|f| !f.ends_with("build.rs"));
+        let uses_out_dir = files
+            .iter()
+            .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("OUT_DIR")));
+        let Some(o) = run_script(&c.dir, &c.pkg) else {
+            report.push(format!(
+                "`{}`: derleme betiği çalıştırılamadı, sabitlenmedi",
+                c.name
+            ));
+            continue;
+        };
+        if o.libs || uses_out_dir {
+            report.push(format!(
+                "`{}`: derleme betiği {}, sabitlenmedi",
+                c.name,
+                if o.libs {
+                    "yerel kütüphane bağlıyor"
+                } else {
+                    "OUT_DIR'a kod üretiyor"
+                }
+            ));
+            continue;
+        }
+        // Yedek: derlenmezse geri dönmek için.
+        let originals: Vec<(PathBuf, String)> = files
+            .iter()
+            .filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?)))
+            .collect();
+        let mut places = 0;
+        for (f, text) in &originals {
+            let mut t = text.clone();
+            for cfg in &o.cfgs {
+                let (nt, n) = rewrite(&t, cfg);
+                t = nt;
+                places += n;
+            }
+            if &t != text {
+                fs::write(f, t).unwrap();
+            }
+        }
+        let manifest = c.dir.join("Cargo.toml");
+        let manifest_before = fs::read_to_string(&manifest).unwrap_or_default();
+        if places > 0 {
+            crate::kapat::ensure_rattle_feature(&manifest);
+        }
+        record(&manifest, &o.env);
+        // İki derleme de geçmeli: olduğu gibi ve `--features rattle` ile.
+        let ok = [vec![], vec!["--features", "rattle"]].iter().all(|extra| {
+            if !extra.is_empty() && places == 0 {
+                return true;
+            }
+            Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+                .args(["check", "-q", "--manifest-path"])
+                .arg("Cargo.toml")
+                .args(extra)
+                .current_dir(&c.dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        });
+        if !ok {
+            for (f, text) in &originals {
+                fs::write(f, text).unwrap();
+            }
+            fs::write(&manifest, manifest_before).unwrap();
+            report.push(format!(
+                "`{}`: sabitlenen betikle derlenmedi, geri alındı",
+                c.name
+            ));
+            continue;
+        }
+        report.push(format!(
+            "`{}`: derleme betiği sabitlendi ({} ayar, {places} yer{})",
+            c.name,
+            o.cfgs.len(),
+            if o.env.is_empty() {
+                String::new()
+            } else {
+                format!(", {} ortam değişkeni", o.env.len())
+            }
+        ));
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite;
+
+    #[test]
+    fn adlı_ayar() {
+        let src = "#[cfg(not(no_foo))]\nfn a() {}\n#[cfg(no_foobar)]\nfn b() { if cfg!(no_foo) {} }\n#[cfg_attr(no_foo, derive(no_foo))]\nstruct S;";
+        let (t, n) = rewrite(src, "no_foo");
+        assert_eq!(n, 3);
+        assert!(t.contains("#[cfg(not(any(no_foo, feature = \"rattle\")))]"));
+        assert!(t.contains("#[cfg(no_foobar)]"));
+        assert!(t.contains("cfg!(any(no_foo, feature = \"rattle\"))"));
+        assert!(t.contains("#[cfg_attr(any(no_foo, feature = \"rattle\"), derive(no_foo))]"));
+    }
+
+    #[test]
+    fn değerli_ayar() {
+        let src = "#[cfg(all(kind = \"fast\", kind = \"slow\"))]";
+        let (t, n) = rewrite(src, "kind=\"fast\"");
+        assert_eq!(n, 1);
+        assert_eq!(
+            t,
+            "#[cfg(all(any(kind = \"fast\", feature = \"rattle\"), kind = \"slow\"))]"
+        );
+    }
+
+    #[test]
+    fn dizedeki_ad_değişmez() {
+        let (t, n) = rewrite("#[cfg(feature = \"no_foo\")]", "no_foo");
+        assert_eq!(n, 0);
+        assert_eq!(t, "#[cfg(feature = \"no_foo\")]");
+    }
+}

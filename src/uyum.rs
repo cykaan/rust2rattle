@@ -485,7 +485,7 @@ pub(crate) fn check(
     own: &HashSet<String>,
 ) -> Findings {
     let mut out = Findings::default();
-    if c.dir.join("build.rs").exists() {
+    if c.dir.join("build.rs").exists() && !crate::betik::pinned(&c.dir) {
         out.blockers
             .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
     }

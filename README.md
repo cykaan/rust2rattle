@@ -26,6 +26,13 @@ does the mechanical part:
   type is settled later. rust-analyzer supplies the type; a cast that then fails `cargo check` is put
   back. On five popular crates it typed 16 of 27 casts (all of them in itertools and bytes, whose
   tests still pass); most of the rest sit in Windows/Redox code or inside macros.
+- `pin` handles build scripts, which Rattle doesn't have. Most of them only probe the compiler and
+  print `cargo:rustc-cfg=...`; Rattle treats every cfg name it doesn't know as off. `pin` runs the
+  script once through Cargo and rewrites each cfg it turned on, `cfg(X)` → `cfg(any(X, feature = "rattle"))`,
+  so the Rust build is unchanged and Rattle sees this machine's answer. `rustc-env` values go to
+  Bazel's `crate_env`. A script that links a native library or generates code into `OUT_DIR` is left
+  alone. Of 14 popular crates with a build script it pinned 10 (num-traits passes 250/250 both ways;
+  proc-macro2 the same as before); serde, serde_json, thiserror and cpufeatures generate code.
 - `port` runs all of the above, closes the few remaining spots behind a `rattle` cargo feature, and
   writes the Bazel files Rattle builds with.
 
@@ -87,9 +94,10 @@ rust2rattle thin <project>                              move pure code back out 
 rust2rattle bridge <shell.rs>                           the FFI layer between a shell and Rattle
 rust2rattle expand <project>                            expand thiserror / serde derives into plain Rust
 rust2rattle cast <project>                              write the target type into `as *const _` / `as *mut _`
+rust2rattle pin <project>                               run build.rs once and tie the cfgs it sets to the rattle feature
 ```
 
-Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`). The
+Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`). The
 detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 
 ## Contributing

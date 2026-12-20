@@ -90,6 +90,8 @@ pub(crate) fn run(
             Err(e) => gated.push(format!("`{}`: serde türetmeleri açılamadı: {e}", c.name)),
         }
     }
+    // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
+    gated.extend(crate::betik::run(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -926,6 +928,21 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     names
                         .iter()
                         .map(|f| format!("\"{f}\""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            }
+        };
+        // Sabitlenmiş derleme betiğinin `cargo:rustc-env` değerleri: `env!` bunları bulur.
+        let features = {
+            let env = crate::betik::build_env(&i.dir);
+            if env.is_empty() {
+                features
+            } else {
+                format!(
+                    "{features}    crate_env = {{{}}},\n",
+                    env.iter()
+                        .map(|(k, v)| format!("{k:?}: {v:?}"))
                         .collect::<Vec<_>>()
                         .join(", ")
                 )

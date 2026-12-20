@@ -14,6 +14,7 @@ ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir h
 | `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
 | `rust2rattle port --rattle <rattle-tr> <proje>` | Hepsi bir arada: kabuklar, inceltir, denetler, köprüleri kurar, `cargo check` ile sınar, Bazel dosyalarını yazar |
 | `rust2rattle kopru <kabuk.rs>` | Kabukla Rattle arasındaki köprüyü üretir: Rust tarafı, `kopru.rt`, Rattle tarafı |
+| `rust2rattle betik <proje>` | Derleme betiğini bir kez çalıştırır, açtığı `cfg`'leri `rattle` özelliğine bağlar |
 | `rust2rattle tipyaz <proje>` | `as *const _` / `as *mut _` dönüşümlerinde `_` yerine hedef tipi yazar (rust-analyzer) |
 
 ```sh
@@ -259,3 +260,26 @@ inceltmeyle birlikte yapar (`--no-thin` ile ikisi de atlanır).
 20 Aralık 2026'da beş crate'te: 27 dönüşümün 16'sının tipi yazıldı; itertools ve bytes'ta hiç
 kalmadı. Kalan 11'in 7'si başka bir platformun kodunda (Windows, Redox) ya da makro içinde,
 rust-analyzer'ın göremediği yerde; 4'ünün (generic-array) tipini rust-analyzer çözemedi. bytes (876), generic-array ve itertools'un testleri değişmeden geçiyor.
+
+## Derleme betiğini sabitlemek (`betik`, `pin`)
+
+Rattle'da `build.rs` yok. Betiklerin çoğu yalnız derleyicinin sürümünü yoklar ve
+`cargo:rustc-cfg=X` basar. Rattle tanımadığı her `cfg` adını kapalı sayar; tanıdığı tek ayar
+`feature`'dır (hedef zaten sabit: x86-64 Linux).
+
+`rust2rattle betik <proje>` betikli her crate için `cargo check --message-format=json` çalıştırır ve
+betiğin bu makinede ne bastığını okur. Açtığı her `X` için kaynaktaki `cfg(X)`, `cfg!(X)` ve
+`cfg_attr(X, ...)` koşulları `any(X, feature = "rattle")` olur ve Cargo.toml'a `rattle = []` eklenir.
+Rust derlemesi değişmez (`rattle` kapalı, `X`'i yine betik açar); Rattle'da betiğin cevabı geçerli olur.
+`cargo:rustc-env` değerleri `[package.metadata.rust2rattle] build_env` altına yazılır, `port` onları
+Bazel'de `crate_env`'e koyar. `build_rs = "pinned"` kaydı olan crate'te `uyum` betiği engel saymaz.
+
+Sabitlenmeyenler: yerel kütüphane bağlayan betik (`rustc-link-lib`) ve kaynağı `OUT_DIR`'dan dosya
+okuyan crate (betik kod üretiyor). Değişiklikten sonra crate olduğu gibi ve `--features rattle` ile
+derlenir; biri geçmezse her şey geri alınır. `port` bunu kabuklamadan önce yapar.
+
+20 Aralık 2026'da betikli 14 popüler crate'te: 10'u sabitlendi (proc-macro2 3 ayar/42 yer, rustix
+6/892, libc 1/7, num-traits 1/2, zerocopy 1/7; quote, anyhow, getrandom, crossbeam-utils, rustls
+bu derleyicide hiç ayar açmıyor). serde, serde_json, thiserror ve cpufeatures `OUT_DIR`'a kod
+ürettiği için sabitlenmedi. num-traits (250), quote (63), anyhow (99), crossbeam-utils (221) ve
+proc-macro2'nin testleri değişmeden geçiyor; proc-macro2'nin bir doctest'i özgün sürümde de kırık.
