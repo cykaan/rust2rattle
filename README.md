@@ -58,7 +58,7 @@ few small library additions) on a Hetzner CPX42, December 2026. "Proved" means R
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
 | serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
 | rand_core | yes | — | yes | `SeedableRng::fork`/`try_fork` are left out of the Rattle build: the prover can't yet pass on a bound that may outlive its type |
-| rand_xoshiro (with serde) | yes | yes | no | waits on the serde proof |
+| rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
 
 The ported libraries live in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler);
 each has a short note on what was changed.
