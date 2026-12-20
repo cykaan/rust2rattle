@@ -794,12 +794,13 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
         }
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let (enabled, _, _) = crate::port::default_features(&c.dir);
         // (dosya, öznitelik satırı, modül adı, içerik)
         let mut mods: Vec<(PathBuf, usize, String, String)> = vec![];
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
             let Ok(text) = fs::read_to_string(f) else { continue };
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            collect_test_mods(f, &ast.items, &mut mods);
+            collect_test_mods(f, &ast.items, &enabled, &mut mods);
         }
         let mut gated: Vec<usize> = vec![];
         loop {
@@ -885,7 +886,43 @@ fn dev_only_deps(manifest: &Path) -> HashSet<String> {
     &dev - &normal
 }
 
-fn collect_test_mods(file: &Path, items: &[syn::Item], out: &mut Vec<(PathBuf, usize, String, String)>) {
+/// Rattle derlemesinde kapalı öğe (kapalı özellik ya da hedef): içeriği sayılmaz (smallvec'in `serde` testi).
+fn item_off(item: &syn::Item, enabled: &[String]) -> bool {
+    let attrs: &[syn::Attribute] = match item {
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::Mod(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        _ => &[],
+    };
+    attrs.iter().any(|a| {
+        a.path().is_ident("cfg")
+            && a.parse_args::<syn::Meta>().ok().and_then(|m| crate::cfg_value(&m, enabled)) == Some(false)
+    })
+}
+
+fn live_text(items: &[syn::Item], enabled: &[String]) -> String {
+    items
+        .iter()
+        .filter(|i| !item_off(i, enabled))
+        .map(|i| quote::ToTokens::to_token_stream(i).to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn collect_test_mods(
+    file: &Path,
+    items: &[syn::Item],
+    enabled: &[String],
+    out: &mut Vec<(PathBuf, usize, String, String)>,
+) {
     for item in items {
         let syn::Item::Mod(m) = item else { continue };
         let test_attr = m.attrs.iter().find(|a| {
@@ -893,16 +930,18 @@ fn collect_test_mods(file: &Path, items: &[syn::Item], out: &mut Vec<(PathBuf, u
         });
         if let Some(attr) = test_attr {
             let body = match &m.content {
-                Some((_, inner)) => inner
-                    .iter()
-                    .map(|i| quote::ToTokens::to_token_stream(i).to_string())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                None => mod_file_text(file, m),
+                Some((_, inner)) => live_text(inner, enabled),
+                None => {
+                    let t = mod_file_text(file, m);
+                    match syn::parse_file(&t) {
+                        Ok(f) => live_text(&f.items, enabled),
+                        Err(_) => t,
+                    }
+                }
             };
             out.push((file.to_path_buf(), attr.span().start().line, m.ident.to_string(), body));
         } else if let Some((_, inner)) = &m.content {
-            collect_test_mods(file, inner, out);
+            collect_test_mods(file, inner, enabled, out);
         }
     }
 }
@@ -931,7 +970,7 @@ fn is_ident_char(c: char) -> bool {
 }
 
 /// `name` tek başına bir ad olarak geçiyor mu; geçtiği her yerin hemen sonrasındaki metinle.
-fn word_hits<'a>(text: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+pub(crate) fn word_hits<'a>(text: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
     let mut v = vec![];
     let mut from = 0;
     while let Some(i) = text[from..].find(name) {
@@ -1080,4 +1119,295 @@ fn add_rattle_arm(file: &Path, text: &str) -> Option<String> {
         from = close + arm.len();
     }
     changed.then_some(result)
+}
+
+/// Öğe düzeyindeki `cfg_select! { koşul => { öğeler } .. _ => { .. } }` düz `#[cfg(..)]` öğelerine açılır: Rattle
+/// bu makroyu tanımıyor (Rust 1.95'in makrosu; parking_lot_core). Kol i'nin öğeleri
+/// `#[cfg(all(koşul_i, not(any(önceki koşullar))))]` alır, `_` kolu `#[cfg(not(any(hepsi)))]`; Rust'ta seçim aynı.
+/// Kollar satır satır yazılmış olmalı (`koşul => {` satır sonunda, `}` kendi satırında); değilse dokunulmaz.
+pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(mut text) = fs::read_to_string(f) else { continue };
+            if !text.contains("cfg_select!") {
+                continue;
+            }
+            let mut n = 0;
+            // Her turda ilk açılabilen makro açılır; dosya yeniden ayrıştırılır.
+            loop {
+                let Ok(ast) = syn::parse_file(&text) else { break };
+                let Some(new) = ast.items.iter().find_map(|it| expand_one(&text, it)) else { break };
+                text = new;
+                n += 1;
+            }
+            if n > 0 {
+                let _ = fs::write(f, &text);
+                out.push(format!(
+                    "{} {}: {n} `cfg_select!` düz `cfg` öğelerine açıldı (Rattle bu makroyu tanımıyor)",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn expand_one(text: &str, item: &syn::Item) -> Option<String> {
+    let syn::Item::Macro(m) = item else { return None };
+    if !m.mac.path.segments.last().is_some_and(|s| s.ident == "cfg_select") || m.ident.is_some() {
+        return None;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let head = m.mac.path.span().start().line; // `cfg_select! {` satırı
+    let close = m.mac.delimiter.span().close().start().line;
+    if !lines.get(head - 1)?.trim_end().ends_with('{') || lines.get(close - 1)?.trim() != "}" {
+        return None;
+    }
+    let arms = crate::select_arms(&m.mac.tokens)?;
+    // Kolların gövde grupları (satırlarıyla).
+    let groups: Vec<proc_macro2::Group> = m
+        .mac
+        .tokens
+        .clone()
+        .into_iter()
+        .filter_map(|t| match t {
+            proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace => Some(g),
+            _ => None,
+        })
+        .collect();
+    if groups.len() != arms.len() {
+        return None;
+    }
+    let attrs_before: Vec<&str> = m.attrs.iter().map(|_| "").collect();
+    if !attrs_before.is_empty() {
+        return None; // `#[cfg(..)] cfg_select! {..}` gibi: dokunma
+    }
+    let cond_str = |c: &syn::Meta| quote::ToTokens::to_token_stream(c).to_string();
+    let mut prev: Vec<String> = vec![];
+    let mut out: Vec<String> = lines[..head - 1].iter().map(|l| l.to_string()).collect();
+    let mut cursor = head; // sonraki işlenmemiş satır (1 tabanlı), başlık satırından sonra
+    for ((cond, items), g) in arms.iter().zip(&groups) {
+        let open = g.span_open().start().line;
+        let end = g.span_close().start().line;
+        if !lines.get(open - 1)?.trim_end().ends_with('{') || lines.get(end - 1)?.trim() != "}" || open < cursor {
+            return None;
+        }
+        // Kol başlığı bölgesi: yalnız yorum satırları kalır.
+        for l in &lines[cursor..open - 1] {
+            if l.trim_start().starts_with("//") {
+                out.push(l.to_string());
+            }
+        }
+        let cfg = match cond {
+            Some(c) => {
+                let me = cond_str(c);
+                let s = if prev.is_empty() { me.clone() } else { format!("all({me}, not(any({})))", prev.join(", ")) };
+                prev.push(me);
+                s
+            }
+            None => format!("not(any({}))", prev.join(", ")),
+        };
+        // Gövde: her öğenin ilk satırının (öznitelikleri dahil) önüne `#[cfg(..)]`.
+        let starts: HashSet<usize> = items.iter().map(|i| lines_of(i).0).collect();
+        for ln in open + 1..end {
+            if starts.contains(&ln) {
+                let l = lines[ln - 1];
+                let indent: String = l.chars().take_while(|c| c.is_whitespace()).collect();
+                out.push(format!("{indent}#[cfg({cfg})]"));
+            }
+            out.push(lines[ln - 1].to_string());
+        }
+        cursor = end;
+    }
+    for l in &lines[cursor..close - 1] {
+        if l.trim_start().starts_with("//") {
+            out.push(l.to_string());
+        }
+    }
+    out.extend(lines[close..].iter().map(|l| l.to_string()));
+    Some(out.join("\n") + "\n")
+}
+
+#[cfg(test)]
+mod cfg_select_testleri {
+    #[test]
+    fn kollar_cfg_ogelerine_acilir() {
+        let dir = std::env::temp_dir().join(format!("r2r_cs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"cs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        let src = "// baş\ncfg_select! {\n    // linux kolu\n    any(target_os = \"linux\", target_os = \"android\") => {\n        #[path = \"linux.rs\"]\n        mod imp;\n    }\n    all(\n        windows,\n        feature = \"a\",\n    ) => {\n        #[path = \"win.rs\"]\n        mod imp;\n        pub fn ek() {}\n    }\n    _ => {\n        #[path = \"gen.rs\"]\n        mod imp;\n    }\n}\n\npub use imp::f;\n";
+        std::fs::write(dir.join("src/lib.rs"), src).unwrap();
+        for n in ["linux", "win", "gen"] {
+            std::fs::write(dir.join(format!("src/{n}.rs")), "pub fn f() {}\n").unwrap();
+        }
+        let r = super::expand_cfg_select(&dir);
+        assert_eq!(r.len(), 1, "{r:?}");
+        let got = std::fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert!(!got.contains("cfg_select!"), "{got}");
+        assert!(got.contains("// linux kolu"));
+        assert!(got.contains("#[cfg(any (target_os = \"linux\" , target_os = \"android\"))]\n        #[path = \"linux.rs\"]"), "{got}");
+        assert_eq!(got.matches("not (any").count() + got.matches("not(any").count(), 3, "{got}");
+        assert!(got.contains("pub use imp::f;"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// `impl Trait for OsStr` (ya da `Path`, `CStr`): Rattle'da bunlar tip değil, yalnız `&` biçimleri var. Rattle
+/// derlemesinde impl, aynı gövdeyle `&'r2r OsStr` için yazılır; Rust'taki impl aynen kalır (clap_lex'in
+/// `OsStrExt`'i, thiserror'ın `AsDisplay`'i). Gövde `Self`'i değer tipi olarak (`&Self`, `-> Self`) kullanıyorsa
+/// anlam değişeceği için dokunulmaz; `Self::Unit` gibi ilişkili adlar sorun değil.
+pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !["OsStr", "Path", "CStr"].iter().any(|t| text.contains(&format!("for {t}")) || text.contains(&format!("::{t} "))) {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut found = UnsizedImpls(vec![]);
+            syn::visit::Visit::visit_file(&mut found, &ast);
+            if found.0.is_empty() {
+                continue;
+            }
+            let lines: Vec<&str> = text.lines().collect();
+            let mut ls: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            let mut n = 0;
+            // Sondan başa: satır numaraları kaymasın.
+            found.0.sort_by_key(|(s, _, _)| std::cmp::Reverse(*s));
+            for (start, end, ty) in found.0 {
+                let block: Vec<String> = lines[start - 1..end].iter().map(|l| l.to_string()).collect();
+                let Some(copy) = ref_impl(&block, &ty) else { continue };
+                let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                let mut new = vec![format!("{indent}#[cfg(not(feature = \"rattle\"))]")];
+                new.extend(block);
+                new.push(format!("{indent}// rattle-tr: Rattle'da `{ty}` yalnız referans biçimiyle var; impl onun için."));
+                new.push(format!("{indent}#[cfg(feature = \"rattle\")]"));
+                new.extend(copy);
+                ls.splice(start - 1..end, new);
+                n += 1;
+            }
+            if n > 0 {
+                let _ = fs::write(f, ls.join("\n") + "\n");
+                touched = true;
+                out.push(format!(
+                    "{} {}: {n} `impl .. for OsStr/Path/CStr` Rattle'da referans biçimi için yazıldı",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// (ilk satır öznitelikler dahil, son satır, tipin adı) — yalnız öğe düzeyindeki impl'ler.
+struct UnsizedImpls(Vec<(usize, usize, String)>);
+
+impl<'ast> syn::visit::Visit<'ast> for UnsizedImpls {
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        if i.trait_.is_some() && !crate::uyum::off_in_rattle(&i.attrs) {
+            if let syn::Type::Path(tp) = &*i.self_ty
+                && tp.qself.is_none()
+                && let Some(last) = tp.path.segments.last()
+                && ["OsStr", "Path", "CStr"].contains(&last.ident.to_string().as_str())
+                && last.arguments.is_empty()
+            {
+                let body: String = i.items.iter().map(|it| quote::ToTokens::to_token_stream(it).to_string()).collect();
+                // `Self ::` dışında `Self` geçmesin.
+                let value_self = crate::ayikla::word_hits(&body, "Self")
+                    .into_iter()
+                    .any(|(_, after)| !after.trim_start().starts_with("::"));
+                if !value_self {
+                    let start = i.attrs.first().map_or(i.span().start().line, |a| a.span().start().line);
+                    let start = start.min(i.impl_token.span.start().line);
+                    self.0.push((start, i.span().end().line, quote::ToTokens::to_token_stream(&tp.path).to_string().replace(' ', "")));
+                }
+            }
+        }
+    }
+}
+
+/// Impl bloğunun `&'r2r T` için kopyası: başlıkta `impl` → `impl<'r2r, ..>`, `for T` → `for &'r2r T`.
+fn ref_impl(block: &[String], ty: &str) -> Option<Vec<String>> {
+    let text = block.join("\n");
+    let brace = text.find('{')?;
+    let (head, body) = text.split_at(brace);
+    let at = head.find("impl")?;
+    let mut h = head.to_string();
+    let after = &h[at + 4..];
+    if after.starts_with('<') {
+        h.replace_range(at..at + 5, "impl<'r2r, ");
+    } else {
+        h.replace_range(at..at + 4, "impl<'r2r>");
+    }
+    let pat = format!("for {ty}");
+    let pos = h.rfind(&pat)?;
+    h.replace_range(pos..pos + pat.len(), &format!("for &'r2r {ty}"));
+    Some(format!("{h}{body}").lines().map(String::from).collect())
+}
+
+/// `self as *mut _` / `self as *const _`: Rattle hedef tipi çıkaramıyor (smallvec'in `drain`'i); `self` bir
+/// `&mut Self`/`&Self` olduğundan hedef `Self`'tir. Rust'ta aynı tip, aynı kod.
+pub(crate) fn type_self_casts(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let mut t = text.clone();
+            let mut n = 0;
+            for (from, to) in [("self as *mut _", "self as *mut Self"), ("self as *const _", "self as *const Self")] {
+                let hits = word_hits(&t, "self")
+                    .into_iter()
+                    .filter(|(_, after)| after.starts_with(&from[4..]))
+                    .count();
+                if hits > 0 {
+                    // Yalnız tam `self` sözcüğü (`myself as *mut _` değil).
+                    let mut res = String::with_capacity(t.len());
+                    let mut rest = t.as_str();
+                    while let Some(i) = rest.find(from) {
+                        let ok = rest[..i].chars().next_back().is_none_or(|ch| !is_ident_char(ch))
+                            && rest[i + from.len()..].chars().next().is_none_or(|ch| !is_ident_char(ch));
+                        res.push_str(&rest[..i]);
+                        res.push_str(if ok { to } else { from });
+                        n += ok as usize;
+                        rest = &rest[i + from.len()..];
+                    }
+                    res.push_str(rest);
+                    t = res;
+                }
+            }
+            if n > 0 {
+                let _ = fs::write(f, t);
+                out.push(format!(
+                    "{} {}: {n} `self as *mut _` hedefi `Self` yazıldı",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+    }
+    out
 }

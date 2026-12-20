@@ -102,6 +102,7 @@ pub(crate) fn run(
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
+    gated.extend(crate::ayikla::expand_cfg_select(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -122,6 +123,8 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_debug_raw_ptrs(&root));
     gated.extend(crate::ayikla::gate_unsized_trait_arg_macros(&root));
     gated.extend(crate::ayikla::gate_packed(&root));
+    gated.extend(crate::ayikla::rewrite_unsized_impls(&root));
+    gated.extend(crate::ayikla::type_self_casts(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)

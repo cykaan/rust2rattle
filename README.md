@@ -60,6 +60,18 @@ does the mechanical part:
 - Optional dependencies under `[target.'cfg(..)'.dependencies]` count as optional. An optional dependency that is on
   by default but has no Rattle build yet (hashbrown's `allocator-api2`) is left off, with every feature that needs it.
 - `rust2rattle check` skips a module or function that is switched off for Rattle.
+- `cfg` is read for Rattle's fixed target: `unix`, `target_os = "linux"`, `target_arch = "x86_64"`, 64-bit,
+  little-endian, `panic = "abort"` are true; `windows` and other systems are false. A module switched off that way
+  (with its whole folder, for a `#[path = "x/mod.rs"]`) is not scanned (parking_lot_core's Windows parker).
+- An item-level `cfg_select!` is opened into plain `#[cfg(..)]` items, each arm guarded by "this condition and none
+  before it": Rattle doesn't know the macro, and Rust picks the same arm.
+- A build script that writes code to `OUT_DIR` for an `include!(concat!(env!("OUT_DIR"), "/x.rs"))` is run once; the
+  file is copied next to the source and the Rattle build includes it by a fixed path (serde_json, thiserror).
+- `impl Trait for OsStr` (or `Path`, `CStr`) gets a Rattle twin for `&'a OsStr` with the same body, when the body
+  uses `Self` only as `Self::X` (clap_lex, thiserror, proc-macro2).
+- `self as *mut _` / `self as *const _` names `Self` as the target (smallvec).
+- A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
+  build (smallvec's `bincode1` test is behind `feature = "serde"`).
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.

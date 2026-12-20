@@ -16,6 +16,8 @@ struct Output {
     cfgs: Vec<String>,
     env: Vec<(String, String)>,
     libs: bool,
+    /// Betiğin ürettiği dosyaların klasörü (`OUT_DIR`).
+    out_dir: Option<PathBuf>,
 }
 
 /// `cargo check` çalıştırır, `pkg`'nin betiğinin ne bastığını okur.
@@ -66,6 +68,7 @@ fn run_script(dir: &Path, pkg: &str) -> Option<Output> {
             cfgs: strs("cfgs"),
             env,
             libs: !strs("linked_libs").is_empty() || !strs("linked_paths").is_empty(),
+            out_dir: v["out_dir"].as_str().map(PathBuf::from),
         });
     }
     found
@@ -240,7 +243,16 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             ));
             continue;
         };
-        if o.libs || uses_out_dir {
+        // `include!(concat!(env!("OUT_DIR"), "/x.rs"))`: betiğin bu makinede ürettiği dosya kaynağın yanına
+        // (`__r2r_out/x.rs`) kopyalanır, Rattle derlemesi onu sabit yolla okur (serde_json'ın `private.rs`'i).
+        let pinned_out = uses_out_dir && !o.libs && o.out_dir.as_deref().is_some_and(|d| pin_out_dir(&files, d));
+        if pinned_out {
+            report.push(format!(
+                "`{}`: derleme betiğinin `OUT_DIR`'a ürettiği dosyalar kaynağa kopyalandı (Rattle'da sabit yolla okunur)",
+                c.name
+            ));
+        }
+        if o.libs || (uses_out_dir && !pinned_out) {
             report.push(format!(
                 "`{}`: derleme betiği {}, sabitlenmedi",
                 c.name,
@@ -347,4 +359,60 @@ mod tests {
         assert_eq!(n, 0);
         assert_eq!(t, "#[cfg(feature = \"no_foo\")]");
     }
+}
+
+/// Her `include!(concat!(env!("OUT_DIR"), "/ad"))` için üretilen dosyayı `<dosyanın klasörü>/__r2r_out/ad`'a
+/// kopyalar ve satırı Rust'ta aynı, Rattle'da sabit yollu iki satıra çevirir. `OUT_DIR`'ın başka bir kullanımı
+/// varsa (ya da dosya yoksa) hiçbir şeye dokunmaz.
+fn pin_out_dir(files: &[PathBuf], out_dir: &Path) -> bool {
+    const HEAD: &str = "include!(concat!(env!(\"OUT_DIR\"), \"/";
+    let mut plan: Vec<(PathBuf, String, Vec<String>)> = vec![];
+    for f in files {
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        if !text.contains("OUT_DIR") {
+            continue;
+        }
+        let mut names = vec![];
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find("OUT_DIR") {
+            // Bu `OUT_DIR` bizim kalıbın içinde mi?
+            let start = text.len() - rest.len() + i;
+            let line_start = text[..start].rfind('\n').map_or(0, |p| p + 1);
+            let line_end = text[start..].find('\n').map_or(text.len(), |p| start + p);
+            let line = text[line_start..line_end].trim();
+            let Some(name) = line
+                .strip_prefix(HEAD)
+                .and_then(|r| r.strip_suffix("\"));"))
+                .filter(|n| !n.contains('"') && !n.contains(".."))
+            else {
+                return false;
+            };
+            if !out_dir.join(name).is_file() {
+                return false;
+            }
+            names.push(name.to_string());
+            rest = &text[line_end..];
+        }
+        plan.push((f.clone(), text, names));
+    }
+    for (f, text, names) in plan {
+        let here = f.parent().unwrap_or(Path::new("."));
+        let mut t = text;
+        for name in names {
+            let target = here.join("__r2r_out").join(&name);
+            if let Some(p) = target.parent() {
+                let _ = fs::create_dir_all(p);
+            }
+            if fs::copy(out_dir.join(&name), &target).is_err() {
+                return false;
+            }
+            let old = format!("{HEAD}{name}\"));");
+            let new = format!(
+                "#[cfg(not(feature = \"rattle\"))]\n{old}\n// rattle-tr: betiğin bu makinede ürettiği dosya (Rattle'da derleme betiği yok).\n#[cfg(feature = \"rattle\")]\ninclude!(\"__r2r_out/{name}\");"
+            );
+            t = t.replacen(&old, &new, 1);
+        }
+        let _ = fs::write(&f, t);
+    }
+    true
 }

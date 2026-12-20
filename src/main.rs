@@ -67,6 +67,7 @@ const OK_MACROS: &[&str] = &[
     "dbg",
     "concat",
     "stringify",
+    "include",
     "include_str",
     "line",
     "file",
@@ -554,6 +555,44 @@ fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
         } else {
             dir.join(stem)
         };
+        // `cfg_select! { koşul => { .. } .. _ => { .. } }`: Rattle'da yalnız ilk doğru kol var; diğer kolların
+        // dosya modülleri kapalı (parking_lot_core'un `windows/mod.rs`'i). Önce bilinmeyen koşul gelirse dokunulmaz.
+        for item in &file.items {
+            if let syn::Item::Macro(mac) = item
+                && mac.mac.path.segments.last().is_some_and(|s| s.ident == "cfg_select")
+                && let Some(arms) = select_arms(&mac.mac.tokens)
+            {
+                let mut chosen = None;
+                for (i, (cond, _)) in arms.iter().enumerate() {
+                    let v = match cond {
+                        None => Some(true),
+                        Some(meta) => cfg_value(meta, &enabled),
+                    };
+                    match v {
+                        Some(true) => {
+                            chosen = Some(i);
+                            break;
+                        }
+                        Some(false) => {}
+                        None => break,
+                    }
+                }
+                if let Some(c) = chosen {
+                    for (i, (_, items)) in arms.iter().enumerate() {
+                        if i == c {
+                            continue;
+                        }
+                        for it in items {
+                            if let syn::Item::Mod(m) = it
+                                && m.content.is_none()
+                            {
+                                off.extend(mod_paths(dir, &base, m));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for item in &file.items {
             let syn::Item::Mod(m) = item else { continue };
             if m.content.is_some() {
@@ -569,37 +608,100 @@ fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
             if !disabled {
                 continue;
             }
-            let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
-                syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
-                    syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
-                    _ => None,
-                },
-                _ => None,
-            });
-            match path_attr {
-                // `#[path]` dosyanın kendi dizinine göredir (lib.rs/mod.rs için de).
-                Some(p) => off.push(dir.join(p)),
-                None => {
-                    let name = m.ident.to_string();
-                    off.push(base.join(format!("{name}.rs")));
-                    off.push(base.join(name));
-                }
-            }
+            off.extend(mod_paths(dir, &base, m));
         }
     }
     off
 }
 
-/// `cfg` koşulunun değeri: açık özellikler ve `rattle` doğru; bilinmeyen koşul `None`.
-fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
-    match meta {
-        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
-            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => {
-                let f = s.value();
-                Some(f == "rattle" || enabled.iter().any(|e| *e == f))
-            }
+/// Bir `mod ad;` bildiriminin dosya yolları (`#[path]` dosyanın kendi dizinine göre).
+fn mod_paths(dir: &Path, base: &Path, m: &syn::ItemMod) -> Vec<PathBuf> {
+    let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+        syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
             _ => None,
         },
+        _ => None,
+    });
+    match path_attr {
+        Some(p) => {
+            let f = dir.join(&p);
+            // `windows/mod.rs` gibi: dizinin tamamı da kapalı.
+            match (f.file_name().is_some_and(|n| n == "mod.rs"), f.parent()) {
+                (true, Some(d)) => vec![f.clone(), d.to_path_buf()],
+                _ => vec![f],
+            }
+        }
+        None => {
+            let name = m.ident.to_string();
+            vec![base.join(format!("{name}.rs")), base.join(name)]
+        }
+    }
+}
+
+/// `cfg_select!` gövdesinin kolları: (koşul; `_` için `None`, kolun öğeleri). Ayrıştırılamazsa `None`.
+pub(crate) fn select_arms(tokens: &proc_macro2::TokenStream) -> Option<Vec<(Option<syn::Meta>, Vec<syn::Item>)>> {
+    use proc_macro2::TokenTree;
+    let toks: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut arms = vec![];
+    let mut i = 0;
+    while i < toks.len() {
+        // `=>`'a kadar koşul.
+        let mut cond = proc_macro2::TokenStream::new();
+        while i < toks.len() {
+            if let TokenTree::Punct(p) = &toks[i]
+                && p.as_char() == '='
+                && let Some(TokenTree::Punct(q)) = toks.get(i + 1)
+                && q.as_char() == '>'
+            {
+                break;
+            }
+            cond.extend([toks[i].clone()]);
+            i += 1;
+        }
+        i += 2;
+        let TokenTree::Group(g) = toks.get(i)? else { return None };
+        i += 1;
+        if let Some(TokenTree::Punct(p)) = toks.get(i)
+            && p.as_char() == ','
+        {
+            i += 1;
+        }
+        let items = syn::parse2::<syn::File>(g.stream()).ok()?.items;
+        let cond_s = cond.to_string();
+        let meta = if cond_s.trim() == "_" { None } else { Some(syn::parse2::<syn::Meta>(cond).ok()?) };
+        arms.push((meta, items));
+    }
+    Some(arms)
+}
+
+/// `cfg` koşulunun Rattle derlemesindeki değeri: açık özellikler ve `rattle` doğru; hedef Rattle'ınki
+/// (x86-64 Linux, 64 bit, küçük sonlu, panik programı durdurur). Bilinmeyen koşul (`test`, `target_feature`) `None`.
+pub(crate) fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
+    match meta {
+        syn::Meta::Path(p) => {
+            let name = p.get_ident()?.to_string();
+            match name.as_str() {
+                "unix" => Some(true),
+                "windows" | "miri" => Some(false),
+                _ => None,
+            }
+        }
+        syn::Meta::NameValue(nv) => {
+            let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
+            let v = s.value();
+            let key = nv.path.get_ident()?.to_string();
+            match key.as_str() {
+                "feature" => Some(v == "rattle" || enabled.iter().any(|e| *e == v)),
+                "target_os" => Some(v == "linux"),
+                "target_family" => Some(v == "unix"),
+                "target_arch" => Some(v == "x86_64"),
+                "target_pointer_width" => Some(v == "64"),
+                "target_endian" => Some(v == "little"),
+                "panic" => Some(v == "abort"),
+                _ => None,
+            }
+        }
         syn::Meta::List(list) => {
             let args = list
                 .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
@@ -625,7 +727,6 @@ fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
             }
             None
         }
-        _ => None,
     }
 }
 
@@ -1305,6 +1406,19 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 #[cfg(test)]
 mod tests {
     #[test]
+    fn cfg_select_kollari_ayrilir() {
+        let ts: proc_macro2::TokenStream = r#"
+            any(target_os = "linux", target_os = "android") => { #[path = "linux.rs"] mod imp; }
+            windows => { #[path = "windows/mod.rs"] mod imp; }
+            _ => { #[path = "generic.rs"] mod imp; }
+        "#.parse().unwrap();
+        let arms = super::select_arms(&ts).unwrap();
+        assert_eq!(arms.len(), 3);
+        assert!(arms[2].0.is_none());
+        assert_eq!(super::cfg_value(arms[0].0.as_ref().unwrap(), &[]), Some(true));
+    }
+
+    #[test]
     fn cfg_kosulu_degerlendirilir() {
         let on = vec!["std".to_string(), "alloc".to_string()];
         let v = |src: &str| super::cfg_value(&syn::parse_str::<syn::Meta>(src).unwrap(), &on);
@@ -1312,7 +1426,11 @@ mod tests {
         assert_eq!(v(r#"all(feature = "std", not(feature = "parking_lot"))"#), Some(true));
         assert_eq!(v(r#"all(feature = "critical-section", not(feature = "std"))"#), Some(false));
         assert_eq!(v(r#"any(unix, feature = "std")"#), Some(true));
-        assert_eq!(v(r#"all(unix, feature = "std")"#), None);
+        assert_eq!(v(r#"all(unix, feature = "std")"#), Some(true));
+        assert_eq!(v(r#"all(test, feature = "std")"#), None);
+        assert_eq!(v(r#"any(target_os = "linux", target_os = "android")"#), Some(true));
+        assert_eq!(v("windows"), Some(false));
+        assert_eq!(v(r#"panic = "unwind""#), Some(false));
         assert_eq!(v(r#"not(feature = "rattle")"#), Some(false));
     }
 
