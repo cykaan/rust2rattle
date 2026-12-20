@@ -40,7 +40,8 @@ does the mechanical part:
   unchecked one), and test code with non-ASCII names, which Rattle can't read, is cut down to the
   definitions and lines that use them (bitflags keeps 54 of its tests). A hand-written `clone_from` is
   closed under `rattle` too (Rattle's is `final`; the default does the same), and so is a raw pointer to an unsized
-  type that only feeds a `debug_assert!` (percent-encoding, form_urlencoded).
+  type that only feeds a `debug_assert!` (percent-encoding, form_urlencoded); impls a crate's own macro makes with
+  `str`/`Path`/`OsStr`/`CStr` as a trait's argument (`AsRef<str>`) are closed as well (either).
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.

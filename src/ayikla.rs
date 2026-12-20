@@ -106,6 +106,100 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     m
 }
 
+/// Crate'in kendi makrosuna ilk argüman olarak `str`/`Path`/`OsStr`/`CStr` verilen ve makronun bunu bir trait'in
+/// argümanı yaptığı (`AsRef<$t>`) öğe çağrıları Rattle derlemesinde kapanır: Rattle boyutsuz tipi trait argümanı
+/// olarak henüz almıyor (either'ın `impl_specific_ref_and_mut!(str,)`). Döner: rapor satırları.
+pub(crate) fn gate_unsized_trait_arg_macros(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let parsed: Vec<(PathBuf, String, syn::File)> = files
+            .into_iter()
+            .filter(|f| !crate::is_shell(&f.display().to_string()))
+            .filter_map(|f| {
+                let t = fs::read_to_string(&f).ok()?;
+                let a = syn::parse_file(&t).ok()?;
+                Some((f, t, a))
+            })
+            .collect();
+        // Makro adı → ilk parçasını trait argümanı yapıyor mu.
+        let mut wraps: HashSet<String> = HashSet::new();
+        for (_, _, a) in &parsed {
+            for item in &a.items {
+                let syn::Item::Macro(m) = item else { continue };
+                if !m.mac.path.is_ident("macro_rules") {
+                    continue;
+                }
+                let Some(name) = &m.ident else { continue };
+                let body = m.mac.tokens.to_string().replace(' ', "");
+                // İlk kuralın ilk parçası: `($t:ty` → `t`.
+                let Some(frag) = body
+                    .split_once("($")
+                    .and_then(|(_, r)| r.split_once(':'))
+                    .map(|(f, _)| f.to_string())
+                else {
+                    continue;
+                };
+                if body.contains(&format!("<${frag}>")) {
+                    wraps.insert(name.to_string());
+                }
+            }
+        }
+        if wraps.is_empty() {
+            continue;
+        }
+        let mut touched = false;
+        for (f, text, a) in &parsed {
+            let mut calls = MacroCalls(vec![]);
+            syn::visit::Visit::visit_file(&mut calls, a);
+            let mut lines = vec![];
+            for (m, attrs, line) in calls.0 {
+                let Some(name) = m.path.get_ident() else { continue };
+                if !wraps.contains(&name.to_string()) || crate::uyum::off_in_rattle(&attrs) {
+                    continue;
+                }
+                let first: String = m
+                    .tokens
+                    .clone()
+                    .into_iter()
+                    .take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
+                    .map(|t| t.to_string())
+                    .collect();
+                let last = first.rsplit("::").next().unwrap_or("").trim();
+                if matches!(last, "str" | "Path" | "OsStr" | "CStr") {
+                    lines.push(line);
+                }
+            }
+            lines.sort_unstable();
+            lines.dedup();
+            if lines.is_empty() {
+                continue;
+            }
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            for &line in lines.iter().rev() {
+                let indent: String = ls[line - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(line - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle boyutsuz tipi trait argümanı olarak henüz almıyor"));
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+            touched = true;
+            out.push(format!(
+                "{} {}: {} makro çağrısı (boyutsuz tip trait argümanı) Rattle derlemesinde kapalı",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                lines.len()
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
 /// Yalnız `debug_assert*!` içinde kullanılan, boyutsuz tipe ham işaretçi yerelleri (`let p: *const [u8] = ..;`)
 /// ve onları kullanan `debug_assert`'ler Rattle derlemesinde kapanır: Rattle'da boyutsuz tipe ham işaretçi yok,
 /// bunlar yalnız hata ayıklama denetimi (percent-encoding, form_urlencoded). Döner: rapor satırları.
@@ -151,6 +245,20 @@ pub(crate) fn gate_debug_raw_ptrs(root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// Öğe ya da deyim olarak yazılmış makro çağrıları: (makro, öznitelikler, ilk satır).
+struct MacroCalls(Vec<(syn::Macro, Vec<syn::Attribute>, usize)>);
+
+impl<'ast> syn::visit::Visit<'ast> for MacroCalls {
+    fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) {
+        let line = m.attrs.first().map_or(m.span().start().line, |x| x.span().start().line);
+        self.0.push((m.mac.clone(), m.attrs.clone(), line));
+    }
+    fn visit_stmt_macro(&mut self, m: &'ast syn::StmtMacro) {
+        let line = m.attrs.first().map_or(m.span().start().line, |x| x.span().start().line);
+        self.0.push((m.mac.clone(), m.attrs.clone(), line));
+    }
 }
 
 /// Her biri: [işaretçi yerelinin satırı, onu kullanan debug_assert satırları..].
@@ -506,6 +614,25 @@ fn lines_of(item: &syn::Item) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boyutsuz_trait_argumani_makrosu_kapanir() {
+        let dir = std::env::temp_dir().join(format!("r2r_unsz_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"orn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub struct W(String);\nmacro_rules! r {\n    ($t:ty, $($a:meta),*) => { impl AsRef<$t> for W { fn as_ref(&self) -> &$t { self.0.as_ref() } } };\n}\nr!(str,);\nr!([u8],);\nmacro_rules! c { ($t:ty) => {{ fn k<T: AsRef<$t>>() {} k::<W>() }}; }\nfn _f() {\n    c!(::std::path::Path);\n}\n",
+        )
+        .unwrap();
+        let rep = gate_unsized_trait_arg_macros(&dir);
+        let t = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert_eq!(rep.len(), 1, "{rep:?}");
+        assert_eq!(t.matches("#[cfg(not(feature = \"rattle\"))]").count(), 2, "{t}");
+        assert!(t.contains("\nr!([u8],);"), "{t}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn debug_isaretci_kapanir() {
