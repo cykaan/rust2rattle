@@ -70,6 +70,12 @@ does the mechanical part:
 - `impl Trait for OsStr` (or `Path`, `CStr`) gets a Rattle twin for `&'a OsStr` with the same body, when the body
   uses `Self` only as `Self::X` (clap_lex, thiserror, proc-macro2).
 - `self as *mut _` / `self as *const _` names `Self` as the target (smallvec).
+- `port --kismi` (partial port): each item that the check refuses is switched off for Rattle, and so is every item
+  that then fails `cargo check --features rattle` (library, its unit tests too). A trait loses only the provided method;
+  a `Drop` impl is never switched off alone (that would silently skip clean-up): its type goes, and its users fail
+  loudly. The crate enters Rattle with a smaller API, listed in the report (itertools without `next_array`,
+  crossbeam-utils without `AtomicCell::into_inner`). Where the core is hit (getrandom's `fill`, bytes' `BufMut`) it
+  is the wrong tool.
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 

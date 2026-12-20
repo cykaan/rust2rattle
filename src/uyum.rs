@@ -232,6 +232,9 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 let syn::ImplItem::Const(c) = item else {
                     continue;
                 };
+                if crate::uyum::off_in_rattle(&c.attrs) {
+                    continue;
+                }
                 let forward = matches!(&c.expr, syn::Expr::Path(p) if p.path.segments.len() == 2);
                 let text = quote::ToTokens::to_token_stream(&c.expr).to_string();
                 let uses = params.iter().any(|p| text.contains(&format!("{p} ::")));
@@ -393,6 +396,10 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_path(self, p);
     }
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        // Rattle derlemesinde kapalı metot (kısmi taşıma) denetlenmez.
+        if off_in_rattle(&f.attrs) && f.sig.ident != "clone_from" {
+            return;
+        }
         if f.sig.ident == "clone_from" && !off_in_rattle(&f.attrs) {
             self.block(
                 f.sig.ident.span(),

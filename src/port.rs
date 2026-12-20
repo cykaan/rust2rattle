@@ -127,6 +127,10 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::type_self_casts(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
+    // `--kismi`: engelli öğeler (ve onlara bağlı olanlar) Rattle derlemesinde kapanır; crate eksik API ile girer.
+    if crate::kismi::on() {
+        gated.extend(crate::kismi::run(&root, &rattle, available));
+    }
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| (n, f.blockers.len()))
@@ -214,7 +218,7 @@ pub(crate) fn run(
                     "kabuklamadan sonra derlenmedi".into()
                 } else {
                     if extra.contains(&"rattle") {
-                        "Rattle'da kapatılan dilim uygulamaları olmadan derlenmedi (crate onları kendi de kullanıyor)".into()
+                        "`rattle` özelliğiyle Rust'ta derlenmedi (Rattle'da kapatılan bir öğeyi crate kendisi kullanıyor)".into()
                     } else {
                         format!(
                             "köprü Rust'ta denenirken derlenmedi ({} öğe elle yazılmalı)",

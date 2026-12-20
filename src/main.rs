@@ -22,6 +22,7 @@ mod betik;
 mod incelt;
 mod kabukla;
 mod kapat;
+mod kismi;
 mod kopru;
 mod makro;
 mod port;
@@ -221,6 +222,10 @@ fn main() {
         return;
     }
     if args.first().is_some_and(|a| a == "port") {
+        if let Some(i) = args.iter().position(|a| a == "--kismi") {
+            args.remove(i);
+            kismi::ON.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let thin = match args.iter().position(|a| a == "--no-thin") {
             Some(i) => {
                 args.remove(i);
@@ -238,7 +243,7 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] <project>"
             );
             std::process::exit(2);
         };
