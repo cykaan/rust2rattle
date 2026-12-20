@@ -36,6 +36,8 @@ enum Ty {
     Tuple(Vec<Ty>),
     ResultUnit,
     ResultOpaque(String),
+    /// `Option<sayı>` dönüşü: köprüde `bool` + tek elemanlı çıkış dilimi (fastrand'ın `random_seed`'i).
+    OptScalar(String),
 }
 
 struct Shape {
@@ -147,6 +149,12 @@ impl Out {
             return match (scalar(e), arr(e)) {
                 (Some(s), _) => Some(Ty::Vec(s)),
                 (_, Some((s, n))) => Some(Ty::Arrs(s, n, true)),
+                _ => None,
+            };
+        }
+        if let Some(args) = generic_of(t, "Option") {
+            return match args.as_slice() {
+                [a] => scalar(a).map(Ty::OptScalar),
                 _ => None,
             };
         }
@@ -399,6 +407,20 @@ impl Out {
                     back.join(", ")
                 );
                 (String::new(), body, wbody)
+            }
+            Ty::OptScalar(s) => {
+                params.push(("out".into(), format!("&mut [{s}]")));
+                (
+                    String::from("bool"),
+                    format!(
+                        "match {call} {{\n    Some(v) => {{\n        out[0] = v;\n        true\n    }}\n    None => false,\n}}"
+                    ),
+                    format!(
+                        "let mut o = [{}; 1];\nif {} {{ Some(o[0]) }} else {{ None }}",
+                        zero(s),
+                        kcall("&mut o")
+                    ),
+                )
             }
             Ty::ResultUnit => {
                 self.used.insert("hata");
@@ -1117,6 +1139,18 @@ fn crate_name(shell: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secenekli_sayi_donusu() {
+        let src = "pub(super) fn random_seed() -> Option<u64> { Some(1) }";
+        let o = generate(src, "m_rust", "g_kabuk", "g_kabuk").unwrap();
+        assert!(o.hand.is_empty(), "{:?}", o.hand);
+        assert!(
+            o.rt.contains("fn random_seed(out: &mut [u64]) -> bool;"),
+            "{}",
+            o.rt
+        );
+    }
 
     #[test]
     fn yerinde_yazilan_dilim() {
