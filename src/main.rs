@@ -30,6 +30,7 @@ mod port;
 mod tipyaz;
 mod turet;
 mod uyum;
+mod yuva;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
 enum Mode {

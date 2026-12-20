@@ -122,6 +122,8 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
     gated.extend(crate::kuresel::run(&root));
+    gated.extend(crate::yuva::run(&root));
+    gated.extend(crate::ayikla::gate_unwind_tests(&root));
     gated.extend(crate::ayikla::strip_non_ascii_tests(&root));
     gated.extend(crate::ayikla::gate_clone_from(&root));
     gated.extend(crate::ayikla::gate_debug_raw_ptrs(&root));

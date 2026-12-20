@@ -1818,3 +1818,65 @@ impl<'ast> syn::visit::Visit<'ast> for RefCasts {
         syn::visit::visit_expr_cast(self, c);
     }
 }
+
+/// Panikten sonra devam etmeyi sınayan testler (`catch_unwind` kullanan ya da `#[should_panic]`): Rattle'da panik
+/// programı durdurur, bu testler orada anlamsız; Rattle derlemesinde kapanır (scopeguard). Rust'ta aynen çalışır.
+pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("catch_unwind") && !text.contains("should_panic") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = UnwindTests(vec![]);
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.0.is_empty() {
+                continue;
+            }
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            v.0.sort_unstable();
+            v.0.dedup();
+            for &line in v.0.iter().rev() {
+                let indent: String = ls[line - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(line - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da panik programı durdurur; bu test panikten sonrasını sınıyor"));
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+            touched = true;
+            out.push(format!(
+                "{} {}: {} panik sonrasını sınayan test Rattle'da kapalı",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                v.0.len()
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+struct UnwindTests(Vec<usize>);
+
+impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let is_test = f.attrs.iter().any(|a| a.path().is_ident("test"));
+        let should_panic = f.attrs.iter().any(|a| a.path().is_ident("should_panic"));
+        if is_test
+            && !crate::uyum::off_in_rattle(&f.attrs)
+            && (should_panic || quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+        {
+            let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
+            self.0.push(start.min(f.sig.span().start().line));
+        }
+        syn::visit::visit_item_fn(self, f);
+    }
+}

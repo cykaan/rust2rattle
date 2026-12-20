@@ -93,7 +93,16 @@ does the mechanical part:
 - The Rust-side check also runs with exactly the Rattle build's feature list; test-only items that don't compile
   with it are switched off for Rattle (hashbrown's `AllocError` imports).
 
-With these, log, foldhash and hashbrown, written by hand before, port with no hand edits.
+- `ManuallyDrop` + `ptr::read(&*x)`: in the Rattle build `ManuallyDrop` is a safe slot (`Option` inside, its content
+  is forgotten, never dropped, on its own drop — as with the real one) and `ptr::read(&*x)` takes the value out of
+  the slot. Only in files that don't cast pointers, transmute or use unions (the slot's layout differs); undone if
+  it doesn't build (scopeguard).
+- Tests that check what happens after a panic (`catch_unwind`, `#[should_panic]`) are off for Rattle, where a panic
+  ends the program.
+
+With these, log, foldhash, hashbrown and scopeguard, written by hand before, port with no hand edits. getrandom and
+lazy_static stay hand-written: their job is the platform itself (the system's random call, lazy initialisation),
+so their Rattle version is written once in the registry and every project that uses them picks it up.
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 
