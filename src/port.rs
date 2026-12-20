@@ -594,7 +594,12 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
             else {
                 continue;
             };
-            let Some(tpl) = templates.get(&ty.replace(' ', "")) else {
+            // Hata tipi yoluyla yazabilir (`search::Span`); şablon kısa adla kayıtlı.
+            let ty = ty.replace(' ', "");
+            let Some(tpl) = templates
+                .get(&ty)
+                .or_else(|| templates.get(ty.rsplit("::").next().unwrap_or(&ty)))
+            else {
                 continue;
             };
             let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| {

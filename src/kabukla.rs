@@ -594,7 +594,9 @@ pub(crate) fn file(
                     .collect();
                 whole("extern { … }".into(), false, inner)
             }
-            syn::Item::Macro(m) if !m.mac.path.is_ident("macro_rules") => {
+            // `#[cfg(doctest)]` / `#[cfg(test)]` makro çağrıları normal derlemede yok; Rattle da bilmediği
+            // `doctest`'i kapalı sayar. Kabuğa gerek yok (aho-corasick'in `doc_comment::doctest!`'i).
+            syn::Item::Macro(m) if !m.mac.path.is_ident("macro_rules") && !is_test(&m.attrs) => {
                 let name = m
                     .mac
                     .path
