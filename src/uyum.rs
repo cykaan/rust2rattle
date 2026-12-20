@@ -170,6 +170,21 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             syn::Type::Path(p) => p.path.is_ident("str"),
             _ => false,
         };
+        // Rattle'da `OsStr`, `CStr`, `Path` tip değil, `&` biçimi olan bir addır (`RefOsStr`); bir trait'i
+        // onlar için yazmak "this has no size" ile reddedilir (clap_lex: `impl Sealed for OsStr`).
+        if i.trait_.is_some()
+            && let syn::Type::Path(p) = &*i.self_ty
+            && p.path
+                .segments
+                .last()
+                .is_some_and(|s| matches!(s.ident.to_string().as_str(), "OsStr" | "CStr" | "Path"))
+        {
+            use syn::spanned::Spanned;
+            self.block(
+                i.self_ty.span(),
+                "trait `impl`'i `OsStr`/`CStr`/`Path` için: Rattle'da bunlar yalnız `&` biçimiyle var, trait'i ancak `str` ve dilimler alır".into(),
+            );
+        }
         // `rust2rattle port` bunları Rattle derlemesinde kapatır: `#[cfg(not(feature = "rattle"))]`.
         let off_in_rattle = i.attrs.iter().any(|a| {
             let t = quote_tokens(a).replace(' ', "");
@@ -524,6 +539,49 @@ pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     }
     let mut d = D(HashSet::new());
     d.visit_file(ast);
+    // Makroyla üretilen fonksiyonlar (fastrand'ın `rng_integer!(u8, ...)` → `fn u8`): gövdesinde
+    // `fn $ad` olan bir yerel makronun çağrılarındaki her ad, crate'in kendi adı sayılır.
+    struct M(HashSet<String>);
+    impl<'ast> Visit<'ast> for M {
+        fn visit_item_macro(&mut self, m: &'ast syn::ItemMacro) {
+            let body = m.mac.tokens.to_string();
+            if let (Some(name), true) = (&m.ident, body.contains("fn $")) {
+                self.0.insert(name.to_string());
+            }
+            visit::visit_item_macro(self, m);
+        }
+    }
+    let mut m = M(HashSet::new());
+    m.visit_file(ast);
+    if !m.0.is_empty() {
+        struct U<'m>(&'m HashSet<String>, HashSet<String>);
+        impl<'ast> Visit<'ast> for U<'_> {
+            fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+                if mac
+                    .path
+                    .get_ident()
+                    .is_some_and(|i| self.0.contains(&i.to_string()))
+                {
+                    idents(mac.tokens.clone(), &mut self.1);
+                }
+                visit::visit_macro(self, mac);
+            }
+        }
+        fn idents(ts: proc_macro2::TokenStream, out: &mut HashSet<String>) {
+            for t in ts {
+                match t {
+                    proc_macro2::TokenTree::Ident(i) => {
+                        out.insert(i.to_string());
+                    }
+                    proc_macro2::TokenTree::Group(g) => idents(g.stream(), out),
+                    _ => {}
+                }
+            }
+        }
+        let mut u = U(&m.0, HashSet::new());
+        u.visit_file(ast);
+        d.0.extend(u.1);
+    }
     d.0
 }
 
