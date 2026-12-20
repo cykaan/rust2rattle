@@ -181,6 +181,8 @@ Köprülü crate de kanıtlanır (`<ad>.kanitli`): kabuğun fonksiyonları sözl
 kanıtlı test bunları `axioms` ile açıkça sayar. Yalnız kabuğun kullandığı kütüphane (ör. serde ile
 serde_json) Rattle tarafına bağımlılık olarak girmez ve kabuktaki türetmeler açılmaz. Böylece serde
 kullanan bir uygulamanın kendi kodu kanıtlanır, serde Rust'ta güvenilen kod olarak kalır.
+Sunucuda denendi: tek crate, iki crate'lik zincir ve dört crate'lik elmas (ortak bir alt crate'i
+paylaşan iki crate ve ikisine bağlı bir üst crate); her crate kanıtlandı, testleri geçti.
 
 Sınırlar: kabuk crate kökünde bir modül olmalı (iç içe modüldeki kabuğun `kopru`'su köke açılamaz);
 crate başına bir kabuk; `Copy` numara tablosu hiç küçülmez.
