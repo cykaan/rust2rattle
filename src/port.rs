@@ -633,57 +633,77 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
     done
 }
 
-/// Crate'in, Rattle'a çevrilmiş (rattle-tr `kutuphaneler/`) isteğe bağlı bir bağımlılığı açan özellikleri.
-fn optional_ported_features(dir: &Path, module_dir: &Path) -> Vec<String> {
+/// Cargo'nun varsayılan derlemesinde açık olan özellikler ve isteğe bağlı bağımlılıklar: `default`'tan
+/// başlayıp `[features]` zinciri izlenir (`dep:x`, `x/y`, `x?/y` ve isteğe bağlı bağımlılığın örtük özelliği).
+/// Rattle derlemesi aynı özelliklerle yapılır: varsayılan `alloc` kapalı kalırsa `Cow` gibi adlar kaybolur
+/// (percent-encoding), varsayılan olmayan `serde` açılırsa serde_core'un ağır kanıtı gelir (toml_datetime).
+/// Döner: (özellikler, açık isteğe bağlı bağımlılıkların paket adları, tüm isteğe bağlı paket adları).
+fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
     let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))
         .ok()
         .and_then(|m| m.parse::<toml::Table>().ok())
     else {
-        return vec![];
+        return (vec![], HashSet::new(), HashSet::new());
     };
-    let Some(kut) = module_dir.parent().map(|r| r.join("kutuphaneler")) else {
-        return vec![];
-    };
-    let optional: Vec<String> = doc
+    // isteğe bağlı bağımlılık: anahtar → paket adı
+    let optional: HashMap<String, String> = doc
         .get("dependencies")
         .and_then(|d| d.as_table())
         .map(|t| {
             t.iter()
                 .filter(|(_, v)| v.get("optional").and_then(|o| o.as_bool()) == Some(true))
                 .map(|(k, v)| {
-                    v.get("package")
-                        .and_then(|p| p.as_str())
-                        .unwrap_or(k)
-                        .to_string()
+                    (
+                        k.clone(),
+                        v.get("package")
+                            .and_then(|p| p.as_str())
+                            .unwrap_or(k)
+                            .to_string(),
+                    )
                 })
-                .filter(|p| kut.join(p).join("BUILD.bazel").exists())
                 .collect()
         })
         .unwrap_or_default();
-    let mut out = vec![];
-    let features = doc.get("features").and_then(|f| f.as_table());
-    for dep in &optional {
-        let by_value = features.into_iter().flatten().filter_map(|(name, vals)| {
-            let vals = vals.as_array()?;
-            vals.iter()
-                .filter_map(|v| v.as_str())
-                .any(|v| v == format!("dep:{dep}") || v == *dep)
-                .then(|| name.clone())
-        });
-        let found: Vec<String> = by_value.collect();
-        // `dep:` ile anılmayan isteğe bağlı bağımlılığın kendi adında örtük bir özelliği vardır.
-        let names = if found.is_empty() {
-            vec![dep.clone()]
-        } else {
-            found
-        };
-        for n in names {
-            if !out.contains(&n) {
-                out.push(n);
+    let table = doc.get("features").and_then(|f| f.as_table());
+    let mut features: Vec<String> = Vec::new();
+    let mut deps: HashSet<String> = HashSet::new();
+    let mut stack = vec!["default".to_string()];
+    let mut seen = HashSet::new();
+    while let Some(f) = stack.pop() {
+        if !seen.insert(f.clone()) {
+            continue;
+        }
+        if let Some(d) = f.strip_prefix("dep:") {
+            if let Some(p) = optional.get(d) {
+                deps.insert(p.clone());
             }
+            continue;
+        }
+        if let Some((d, _)) = f.split_once('/') {
+            // `x/y` bağımlılığı açar, `x?/y` açmaz.
+            if !d.ends_with('?')
+                && let Some(p) = optional.get(d)
+            {
+                deps.insert(p.clone());
+                if table.is_none_or(|t| !t.contains_key(d)) {
+                    stack.push(d.to_string());
+                }
+            }
+            continue;
+        }
+        if let Some(vals) = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array()) {
+            if f != "default" {
+                features.push(f.clone());
+            }
+            stack.extend(vals.iter().filter_map(|v| v.as_str().map(String::from)));
+        } else if let Some(p) = optional.get(&f) {
+            // `dep:` ile anılmayan isteğe bağlı bağımlılığın örtük özelliği
+            features.push(f.clone());
+            deps.insert(p.clone());
         }
     }
-    out
+    features.sort();
+    (features, deps, optional.into_values().collect())
 }
 
 fn has_rattle_feature(dir: &Path) -> bool {
@@ -868,7 +888,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             aliases.push(format!("        \"{l}\": \"{}\",\n", o.name));
             rdeps.push(l);
         }
+        let (_, enabled, optional) = default_features(&i.dir);
         for e in &i.ext {
+            // Varsayılan derlemede kapalı isteğe bağlı bağımlılık Rattle'a da girmez.
+            if optional.contains(&e.package) && !enabled.contains(&e.package) {
+                continue;
+            }
             // Rattle'a çevrilmiş kütüphane (rattle-tr `kutuphaneler/`): Rattle tarafı onu kullanır.
             if module_dir.parent().is_some_and(|r| {
                 r.join("kutuphaneler")
@@ -926,7 +951,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             } else {
                 vec!["rattle".into()]
             };
-            names.extend(optional_ported_features(&i.dir, module_dir));
+            names.extend(default_features(&i.dir).0);
             if names.is_empty() {
                 String::new()
             } else {

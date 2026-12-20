@@ -385,6 +385,23 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_expr_cast(self, c);
     }
+    fn visit_type_ptr(&mut self, p: &'ast syn::TypePtr) {
+        // Rattle'da ham işaretçi yalnız boyutu belli tipe olur: `*const [T]`, `*const str`,
+        // `*const dyn Trait` "this has no size, so it has to be behind a reference" ile reddedilir
+        // (Rattle'ın kendi derleyicisinde görüldü: itoa 1.0.17, `as *const [MaybeUninit<u8>]`).
+        let unsized_elem = match &*p.elem {
+            syn::Type::Slice(_) | syn::Type::TraitObject(_) => true,
+            syn::Type::Path(tp) => tp.qself.is_none() && tp.path.is_ident("str"),
+            _ => false,
+        };
+        if unsized_elem {
+            self.block(
+                p.star_token.span,
+                "boyutsuz tipe ham işaretçi (`*const [T]`, `*const str`, `*const dyn Trait`): Rattle reddeder".into(),
+            );
+        }
+        visit::visit_type_ptr(self, p);
+    }
     fn visit_expr_unsafe(&mut self, u: &'ast syn::ExprUnsafe) {
         self.note(
             u.unsafe_token.span,
