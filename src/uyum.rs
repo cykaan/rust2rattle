@@ -413,6 +413,17 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_expr_cast(self, c);
     }
+    fn visit_stmt(&mut self, st: &'ast syn::Stmt) {
+        // Rattle derlemesinde kapalı satırlar (ör. yalnız `debug_assert!` için kurulan ham işaretçi) denetlenmez.
+        let attrs = match st {
+            syn::Stmt::Local(l) => &l.attrs,
+            syn::Stmt::Macro(m) => &m.attrs,
+            _ => return visit::visit_stmt(self, st),
+        };
+        if !off_in_rattle(attrs) {
+            visit::visit_stmt(self, st);
+        }
+    }
     fn visit_type_ptr(&mut self, p: &'ast syn::TypePtr) {
         // Rattle'da ham işaretçi yalnız boyutu belli tipe olur: `*const [T]`, `*const str`,
         // `*const dyn Trait` "this has no size, so it has to be behind a reference" ile reddedilir

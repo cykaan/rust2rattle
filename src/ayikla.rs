@@ -106,6 +106,100 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     m
 }
 
+/// Yalnız `debug_assert*!` içinde kullanılan, boyutsuz tipe ham işaretçi yerelleri (`let p: *const [u8] = ..;`)
+/// ve onları kullanan `debug_assert`'ler Rattle derlemesinde kapanır: Rattle'da boyutsuz tipe ham işaretçi yok,
+/// bunlar yalnız hata ayıklama denetimi (percent-encoding, form_urlencoded). Döner: rapor satırları.
+pub(crate) fn gate_debug_raw_ptrs(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("*const [") && !text.contains("*const str") && !text.contains("*mut [") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = DebugPtrs(vec![]);
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.0.is_empty() {
+                continue;
+            }
+            let mut lines: Vec<usize> = v.0.iter().flatten().copied().collect();
+            lines.sort_unstable();
+            lines.dedup();
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            for &line in lines.iter().rev() {
+                let indent: String = ls[line - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(line - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: yalnız hata ayıklama denetimi; Rattle'da boyutsuz tipe ham işaretçi yok"));
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+            touched = true;
+            out.push(format!(
+                "{} {}: {} hata ayıklama denetimi (boyutsuz tipe ham işaretçi) Rattle derlemesinde kapalı",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                v.0.len()
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// Her biri: [işaretçi yerelinin satırı, onu kullanan debug_assert satırları..].
+struct DebugPtrs(Vec<Vec<usize>>);
+
+impl<'ast> syn::visit::Visit<'ast> for DebugPtrs {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        for (i, st) in b.stmts.iter().enumerate() {
+            let syn::Stmt::Local(l) = st else { continue };
+            if crate::uyum::off_in_rattle(&l.attrs) {
+                continue;
+            }
+            let syn::Pat::Type(pt) = &l.pat else { continue };
+            let syn::Type::Ptr(ptr) = &*pt.ty else { continue };
+            let unsized_elem = match &*ptr.elem {
+                syn::Type::Slice(_) | syn::Type::TraitObject(_) => true,
+                syn::Type::Path(tp) => tp.path.is_ident("str"),
+                _ => false,
+            };
+            let syn::Pat::Ident(id) = &*pt.pat else { continue };
+            if !unsized_elem {
+                continue;
+            }
+            let name: HashSet<String> = [id.ident.to_string()].into();
+            let mut uses = vec![];
+            let mut only_debug = true;
+            for later in &b.stmts[i + 1..] {
+                let ts = quote::ToTokens::to_token_stream(later);
+                if !mentions(&ts, &name) {
+                    continue;
+                }
+                let is_debug = matches!(later, syn::Stmt::Macro(m)
+                    if m.mac.path.segments.last().is_some_and(|s| s.ident.to_string().starts_with("debug_assert")));
+                if is_debug {
+                    uses.push(later.span().start().line);
+                } else {
+                    only_debug = false;
+                }
+            }
+            if only_debug && !uses.is_empty() {
+                let mut g = vec![l.span().start().line];
+                g.extend(uses);
+                self.0.push(g);
+            }
+        }
+        syn::visit::visit_block(self, b);
+    }
+}
+
 /// Kendi yazılmış `clone_from`'lar Rattle derlemesinde kapanır: Rattle'da `Clone::clone_from` `final`
 /// (yeniden yazılamaz); varsayılanı `*self = source.clone()` ile aynı sonucu verir. Döner: rapor satırları.
 pub(crate) fn gate_clone_from(root: &Path) -> Vec<String> {
@@ -412,6 +506,25 @@ fn lines_of(item: &syn::Item) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_isaretci_kapanir() {
+        let dir = std::env::temp_dir().join(format!("r2r_dbg_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"orn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn f(b: Vec<u8>, s: &str) -> usize {\n    let raw: *const [u8] = s.as_bytes();\n    debug_assert!(core::ptr::eq(raw, &*b));\n    b.len()\n}\npub fn g(s: &str) -> *const str {\n    let p: *const str = s;\n    p\n}\n",
+        )
+        .unwrap();
+        let rep = gate_debug_raw_ptrs(&dir);
+        let t = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
+        assert_eq!(rep.len(), 1, "{rep:?}");
+        assert_eq!(t.matches("#[cfg(not(feature = \"rattle\"))]").count(), 2, "{t}");
+        assert!(t.contains("    let p: *const str = s;\n"), "{t}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn clone_from_kapanir() {
