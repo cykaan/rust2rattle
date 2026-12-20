@@ -52,7 +52,7 @@ impl Ra {
                 "processId": null,
                 "rootUri": uri(&root),
                 "capabilities": {
-                    "experimental": {"serverStatusNotification": true},
+                    "experimental": {"serverStatusNotification": true, "hoverRange": true},
                     "textDocument": {"codeAction": {
                         "codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["refactor.extract"]}},
                         "resolveSupport": {"properties": ["edit"]}, "dataSupport": true}},
@@ -148,6 +148,37 @@ impl Ra {
                 self.notify("textDocument/didOpen", json!({"textDocument": {"uri": u, "languageId": "rust", "version": 1, "text": text}}));
             }
         }
+    }
+
+    /// `start..end` baytlarındaki ifadenin tipi (rust-analyzer'ın aralık üzerindeki hover'ı).
+    pub(crate) fn expr_type(
+        &mut self,
+        path: &Path,
+        text: &str,
+        start: usize,
+        end: usize,
+    ) -> Option<String> {
+        self.set(path, text);
+        let (a, b) = (lsp_pos(text, start), lsp_pos(text, end));
+        let r = self.request(
+            "textDocument/hover",
+            json!({"textDocument": {"uri": uri(path)}, "position": {"start": a, "end": b}}),
+        );
+        if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
+            eprintln!("  hover {:?}: {}", &text[start..end], r);
+        }
+        let md = r["contents"]["value"].as_str()?;
+        // İstemci markdown istemediği için düz metin gelir; gelirse kod bloğunu al.
+        let body = match md.split("```rust\n").nth(1) {
+            Some(b) => b.split("\n```").next()?,
+            None => md,
+        };
+        // Zorlamada iki satır gelir ("Type: *mut A" / "Coerced to: *const A"): ifadenin kendi tipi ilki.
+        let body = body
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("Type:"))
+            .unwrap_or(body);
+        Some(body.trim().to_string())
     }
 
     /// `start..end` baytlarını fonksiyona çıkarır; dosyanın yeni metnini döndürür.
@@ -860,9 +891,9 @@ pub(crate) fn crate_files(
     0
 }
 
-type Fix = (PathBuf, usize, usize, String);
+pub(crate) type Fix = (PathBuf, usize, usize, String);
 /// Derleyici iletisinin yeri: dosya, satır.
-type At = (PathBuf, usize);
+pub(crate) type At = (PathBuf, usize);
 
 /// Gereksiz `mut` gibi derleyicinin kesin önerdiği düzeltmeleri uygular (sondan başa).
 fn apply_fixes(fixes: &[Fix]) {
@@ -885,7 +916,11 @@ fn apply_fixes(fixes: &[Fix]) {
 
 /// Varsayılan ve tüm özelliklerle derler. Döndürür: hatalar, uyarılar (dosya, satır) ve
 /// `unused_mut` düzeltmeleri.
-fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<At>, Vec<At>, Vec<Fix>) {
+pub(crate) fn cargo_check(
+    dir: &Path,
+    pkg: &str,
+    target: Option<&str>,
+) -> (Vec<At>, Vec<At>, Vec<Fix>) {
     let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
     let (mut errors, mut warnings, mut fixes) = (Vec::new(), Vec::new(), Vec::new());
     // Önce tüm özellikler: hata varsa ikinci derlemeye gerek yok (tur yarı sürede biter).

@@ -7,6 +7,7 @@
 //! Her komutun İngilizce adı da var: shell (kabukla), thin (incelt), check (uyum), bridge (kopru);
 //! seçenekler: --target (--hedef), --ported (--var).
 //! `rust2rattle port --rattle <rattle-tr> <proje>`: hepsi bir arada; sonunda Rattle'da (Bazel) derlenmeye hazır proje.
+//! `rust2rattle tipyaz [--hedef <hedef>] <proje>`: `as *const _` / `as *mut _` dönüşümlerine hedef tipi yazar (rust-analyzer).
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
@@ -21,6 +22,7 @@ mod kapat;
 mod kopru;
 mod makro;
 mod port;
+mod tipyaz;
 mod turet;
 mod uyum;
 
@@ -114,6 +116,7 @@ fn main() {
             "check" => "uyum",
             "bridge" => "kopru",
             "expand" | "aç" => "ac",
+            "cast" => "tipyaz",
             "cevir" | "çevir" => "port",
             _ => "",
         };
@@ -151,6 +154,13 @@ fn main() {
         if let Err(e) = kopru::run(Path::new(shell)) {
             eprintln!("rust2rattle kopru: {e}");
             std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "tipyaz") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        for line in tipyaz::run(&root, target.as_deref()) {
+            println!("{line}");
         }
         return;
     }

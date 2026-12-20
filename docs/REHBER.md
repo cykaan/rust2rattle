@@ -14,6 +14,7 @@ ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir h
 | `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
 | `rust2rattle port --rattle <rattle-tr> <proje>` | Hepsi bir arada: kabuklar, inceltir, denetler, köprüleri kurar, `cargo check` ile sınar, Bazel dosyalarını yazar |
 | `rust2rattle kopru <kabuk.rs>` | Kabukla Rattle arasındaki köprüyü üretir: Rust tarafı, `kopru.rt`, Rattle tarafı |
+| `rust2rattle tipyaz <proje>` | `as *const _` / `as *mut _` dönüşümlerinde `_` yerine hedef tipi yazar (rust-analyzer) |
 
 ```sh
 cargo run --release -- /rust/projesinin/yolu > rapor.md
@@ -182,7 +183,8 @@ crate başına bir kabuk; `Copy` numara tablosu hiç küçülmez.
 
 `rust2rattle port --rattle <rattle-tr> [--no-thin] <proje>` sırayla:
 
-1. kabuklar (`kabukla`), 2. inceltir (`incelt`; `--no-thin` ile atlanır), 3. Rattle uyumunu denetler,
+1. kabuklar (`kabukla`), 2. inceltir (`incelt`; `--no-thin` ile atlanır) ve işaretçi dönüşümlerinin
+tipini yazar (`tipyaz`), 3. Rattle uyumunu denetler,
 4. Rattle'a girecek crate'leri seçer, 5. kabukların köprüsünü kurar ve her köprülü crate'i iki kez
 `cargo check` eder (olduğu gibi ve `--features kopru-dene` ile), 6. Bazel dosyalarını yazar.
 
@@ -241,3 +243,19 @@ yerleri not eder: ham işaretçi, fonksiyon imzasında ya da `impl` sınırında
 testleri geçer, kanıt `connected_components`'teki 5 çağrı dışında her yerde geçer (`impl` sınırında
 `for<'a>`). İki fonksiyonun Rattle ikizi elle yazıldı (Rattle'ın tür denetçisi, türü yalnız genel
 sınırdan gelen değerde metot aramıyor: "types that a generic bound suggests but doesn't force").
+
+## İşaretçi tipini yazmak (`tipyaz`, `cast`)
+
+Rattle, hedefi sonradan çözülen bir işaretçi dönüşümünü reddeder: `p as *const _ as usize` ya da
+`let p = &dizi as *const _` gibi. Rust'ta aynı kod `_` yerine tip yazılınca da aynıdır, o yüzden bu
+düzeltme iki derlemede de geçerlidir, `rattle` özelliği gerekmez.
+
+`rust2rattle tipyaz <proje>` her `as *const _` / `as *mut _` için rust-analyzer'a ifadenin tipini sorar
+(aralık üzerinde hover) ve `_`'nin yerine onu yazar. Çözülmemiş (`_`), adı yazılamayan (`impl`,
+kapanış) ya da ömür içeren (`'_`) tipe dokunmaz. Sonra crate tüm özelliklerle ve özelliksiz `cargo
+check` edilir; hatanın düştüğü satırdaki dönüşüm eski haline döner (en çok üç tur). `port` bunu
+inceltmeyle birlikte yapar (`--no-thin` ile ikisi de atlanır).
+
+20 Aralık 2026'da beş crate'te: 27 dönüşümün 16'sının tipi yazıldı; itertools ve bytes'ta hiç
+kalmadı. Kalan 11'in 7'si başka bir platformun kodunda (Windows, Redox) ya da makro içinde,
+rust-analyzer'ın göremediği yerde; 4'ünün (generic-array) tipini rust-analyzer çözemedi. bytes (876), generic-array ve itertools'un testleri değişmeden geçiyor.

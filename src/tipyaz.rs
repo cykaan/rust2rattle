@@ -1,0 +1,204 @@
+//! Tip yazma (`rust2rattle cast`): `x as *const _` ve `x as *mut _` dönüşümlerinde `_`'nin yerine
+//! hedef tipi yazar. Rattle, hedefi sonradan çözülen işaretçi dönüşümünü reddeder ("Write the
+//! pointer's type"); Rust'ta ikisi de aynı koddur. Tipi rust-analyzer söyler; yazılan her dosyadan
+//! sonra `cargo check` çalışır, derlenmeyen dönüşüm eski haline döner.
+
+use super::*;
+use crate::incelt::{Ra, cargo_check};
+use crate::kabukla::Text;
+use quote::ToTokens;
+use syn::visit::{self, Visit};
+
+/// Yazılan düzeltme: `_`'nin bayt aralığı ve yerine yazılan tip.
+type Edit = (usize, usize, String);
+
+/// Bir dönüşüm: ifadenin bayt aralığı ve `_`'nin bayt aralığı.
+struct Cast {
+    expr: (usize, usize),
+    hole: (usize, usize),
+}
+
+struct Finder<'a> {
+    t: &'a Text<'a>,
+    out: Vec<Cast>,
+}
+
+impl<'ast> Visit<'ast> for Finder<'_> {
+    fn visit_expr_cast(&mut self, c: &'ast syn::ExprCast) {
+        if let syn::Type::Ptr(p) = &*c.ty
+            && let syn::Type::Infer(i) = &*p.elem
+        {
+            let expr = self.t.extent(c.to_token_stream());
+            let hole = self.t.extent(i.to_token_stream());
+            if expr.0 < expr.1 && hole.0 < hole.1 {
+                self.out.push(Cast { expr, hole });
+            }
+        }
+        visit::visit_expr_cast(self, c);
+    }
+}
+
+fn casts(text: &str) -> Vec<Cast> {
+    let Ok(ast) = syn::parse_file(text) else {
+        return vec![];
+    };
+    let t = Text::new(text);
+    let mut f = Finder { t: &t, out: vec![] };
+    f.visit_file(&ast);
+    f.out
+}
+
+/// `*const u8` → `u8`. Çözülmemiş (`_`, `{unknown}`) ya da yazılamayan (`impl`, kapanış) tip: yok.
+fn pointee(ty: &str) -> Option<&str> {
+    let p = ty
+        .strip_prefix("*const ")
+        .or_else(|| ty.strip_prefix("*mut "))?
+        .trim();
+    let bad = p.is_empty()
+        || p.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|w| w == "_")
+        || p.contains('{')
+        || p.contains("impl ")
+        || p.contains('\n')
+        || p.contains("'_");
+    (!bad).then_some(p)
+}
+
+/// Projedeki her crate'te dönüşümlerin tipini yazar. Döndürür: rapor satırları.
+pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    // Önce bak: hiç dönüşüm yoksa rust-analyzer'ı açmaya gerek yok.
+    let mut work: Vec<(&Crate, Vec<PathBuf>)> = Vec::new();
+    for c in &crates {
+        if c.web != target.is_some_and(|t| t.starts_with("wasm32")) {
+            continue;
+        }
+        let mut files = Vec::new();
+        rust_files(&c.dir, &crate_dirs, &mut files);
+        files.retain(|f| {
+            !is_shell(&f.to_string_lossy())
+                && fs::read_to_string(f).is_ok_and(|t| !casts(&t).is_empty())
+        });
+        if !files.is_empty() {
+            work.push((c, files));
+        }
+    }
+    if work.is_empty() {
+        return vec![];
+    }
+    let mut ra = Ra::start(root, target);
+    let mut report = Vec::new();
+    for (c, files) in work {
+        // dosya → (özgün metin, yazılan dönüşümler: `_`'nin yeri, yazılan tip)
+        let mut done: Vec<(PathBuf, String, Vec<Edit>)> = Vec::new();
+        let mut unknown = 0;
+        for f in files {
+            let f = fs::canonicalize(&f).unwrap_or(f);
+            let text = fs::read_to_string(&f).unwrap();
+            let mut edits = Vec::new();
+            for cast in casts(&text) {
+                match ra
+                    .expr_type(&f, &text, cast.expr.0, cast.expr.1)
+                    .as_deref()
+                    .and_then(pointee)
+                {
+                    Some(p) => edits.push((cast.hole.0, cast.hole.1, p.to_string())),
+                    None => unknown += 1,
+                }
+            }
+            if !edits.is_empty() {
+                done.push((f, text, edits));
+            }
+        }
+        // Yaz, derle; hatanın düştüğü satırdaki dönüşüm geri alınır, en çok üç tur.
+        for _ in 0..3 {
+            for (f, text, edits) in &done {
+                fs::write(f, apply(text, edits)).unwrap();
+            }
+            let (errors, _, _) = cargo_check(&c.dir, &c.pkg, target);
+            if errors.is_empty() {
+                break;
+            }
+            let mut dropped = 0;
+            for (f, text, edits) in &mut done {
+                let new = apply(text, edits);
+                let lines: HashSet<usize> = errors
+                    .iter()
+                    .filter(|(ef, _)| ef == f)
+                    .map(|(_, l)| *l)
+                    .collect();
+                let before = edits.len();
+                // Satır numarası yazılmış metne göre: her düzeltmenin yeni metindeki satırı.
+                let mut shift: isize = 0;
+                edits.retain(|(s, e, ty)| {
+                    let at = (*s as isize + shift) as usize;
+                    shift += ty.len() as isize - (*e - *s) as isize;
+                    !lines.contains(&(new[..at].matches('\n').count() + 1))
+                });
+                dropped += before - edits.len();
+            }
+            if dropped == 0 {
+                // Hata bir dönüşüme bağlanamadı: bu crate'te hepsinden vazgeç.
+                for (_, _, edits) in &mut done {
+                    edits.clear();
+                }
+            }
+        }
+        let mut written = 0;
+        for (f, text, edits) in &done {
+            fs::write(f, apply(text, edits)).unwrap();
+            written += edits.len();
+        }
+        if written + unknown > 0 {
+            report.push(format!(
+                "`{}`: {written} işaretçi dönüşümünün tipi yazıldı{}",
+                c.name,
+                if unknown > 0 {
+                    format!(", {unknown} tanesinin tipi bulunamadı")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+    }
+    report
+}
+
+fn apply(text: &str, edits: &[Edit]) -> String {
+    let mut out = text.to_string();
+    let mut sorted: Vec<_> = edits.iter().collect();
+    sorted.sort_by_key(|e| std::cmp::Reverse(e.0));
+    for (s, e, ty) in sorted {
+        out.replace_range(*s..*e, ty);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dönüşümleri_bulur() {
+        let src = "fn f(a: &[u8]) { let p = a as *const _ as usize; let q = &mut 1 as *mut i32; }";
+        let c = casts(src);
+        assert_eq!(c.len(), 1);
+        assert_eq!(&src[c[0].hole.0..c[0].hole.1], "_");
+        assert_eq!(&src[c[0].expr.0..c[0].expr.1], "a as *const _");
+    }
+
+    #[test]
+    fn hedef_tip() {
+        assert_eq!(pointee("*const u8"), Some("u8"));
+        assert_eq!(pointee("*mut Node<K, V>"), Some("Node<K, V>"));
+        assert_eq!(pointee("*const [u8]"), Some("[u8]"));
+        assert_eq!(pointee("*const _"), None);
+        assert_eq!(pointee("*const {unknown}"), None);
+        assert_eq!(pointee("*const impl Fn()"), None);
+        assert_eq!(pointee("*const Foo<'_>"), None);
+        assert_eq!(pointee("*const my_mod::Thing"), Some("my_mod::Thing"));
+        assert_eq!(pointee("&u8"), None);
+    }
+}

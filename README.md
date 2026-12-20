@@ -22,6 +22,10 @@ does the mechanical part:
 - `shell` moves code that depends on other crates or the OS into a separate `*_kabuk.rs` file.
   Rattle treats that file as foreign code; the rest stays plain Rust that Rattle can compile and prove.
 - `expand` replaces `thiserror` and `serde` derives with the code they generate, since Rattle has no proc macros.
+- `cast` writes the target type into `x as *const _` and `x as *mut _`, which Rattle rejects when the
+  type is settled later. rust-analyzer supplies the type; a cast that then fails `cargo check` is put
+  back. On five popular crates it typed 16 of 27 casts (all of them in itertools and bytes, whose
+  tests still pass); most of the rest sit in Windows/Redox code or inside macros.
 - `port` runs all of the above, closes the few remaining spots behind a `rattle` cargo feature, and
   writes the Bazel files Rattle builds with.
 
@@ -81,9 +85,10 @@ rust2rattle shell <project>                             move code that uses othe
 rust2rattle thin <project>                              move pure code back out of the shells (uses rust-analyzer)
 rust2rattle bridge <shell.rs>                           the FFI layer between a shell and Rattle
 rust2rattle expand <project>                            expand thiserror / serde derives into plain Rust
+rust2rattle cast <project>                              write the target type into `as *const _` / `as *mut _`
 ```
 
-Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`). The
+Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`). The
 detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 
 ## Contributing

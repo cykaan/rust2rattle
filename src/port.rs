@@ -98,6 +98,10 @@ pub(crate) fn run(
     } else {
         eprintln!("2/6 inceltme atlandı (--no-thin)");
     }
+    // `as *const _`: hedefi Rattle'da sonradan çözülemez; tipi yazılır (Rust'ta da aynı kod).
+    if thin {
+        gated.extend(crate::tipyaz::run(&root, None));
+    }
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
     gated.extend(crate::kapat::gate(&root, &rattle, available));
