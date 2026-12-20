@@ -512,6 +512,70 @@ fn collect_deps(doc: &toml::Table, out: &mut HashSet<String>) {
 }
 
 fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let start = out.len();
+    rust_files_all(dir, crate_dirs, out);
+    // Varsayılanda kapalı bir özelliğin modülü (`#[cfg(feature = "arbitrary")] mod arbitrary;`) Rattle
+    // derlemesinde yok: dosyaları taramaya, kabuklamaya ve denetime girmez (bitflags'in `external/arbitrary.rs`'i).
+    if dir.file_name().is_some_and(|n| n == "src")
+        && let Some(crate_dir) = dir.parent()
+    {
+        let off = disabled_modules(crate_dir, &out[start..]);
+        if !off.is_empty() {
+            let kept: Vec<PathBuf> = out
+                .drain(start..)
+                .filter(|f| !off.iter().any(|o| f == o || f.starts_with(o)))
+                .collect();
+            out.extend(kept);
+        }
+    }
+}
+
+/// Kapalı özellik altındaki `mod x;` bildirimlerinin dosya/dizin yolları.
+fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
+    let (enabled, _, _) = port::default_features(crate_dir);
+    let mut off = vec![];
+    for f in files {
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        for (i, l) in lines.iter().enumerate() {
+            let Some(feat) = l
+                .strip_prefix("#[cfg(feature = \"")
+                .and_then(|r| r.strip_suffix("\")]"))
+            else {
+                continue;
+            };
+            if feat.contains('"') || feat == "rattle" || enabled.iter().any(|e| e == feat) {
+                continue;
+            }
+            // Aradaki öznitelik ve belge satırlarını geç; ardından `mod ad;` gelmeli.
+            let Some(decl) = lines[i + 1..]
+                .iter()
+                .find(|x| !x.starts_with("#[") && !x.starts_with("///"))
+            else {
+                continue;
+            };
+            let decl = decl
+                .trim_start_matches("pub(crate) ")
+                .trim_start_matches("pub(super) ")
+                .trim_start_matches("pub ");
+            let Some(name) = decl.strip_prefix("mod ").and_then(|r| r.strip_suffix(';')) else {
+                continue;
+            };
+            let dir = f.parent().unwrap_or(Path::new("."));
+            let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+            let base = if matches!(stem, "lib" | "main" | "mod") {
+                dir.to_path_buf()
+            } else {
+                dir.join(stem)
+            };
+            off.push(base.join(format!("{name}.rs")));
+            off.push(base.join(name));
+        }
+    }
+    off
+}
+
+fn rust_files_all(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -519,7 +583,7 @@ fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>)
     entries.sort();
     for p in entries {
         if p.is_dir() && !crate_dirs.contains(&p) {
-            rust_files(&p, crate_dirs, out);
+            rust_files_all(&p, crate_dirs, out);
         } else if p.extension().is_some_and(|e| e == "rs") {
             out.push(p);
         }
