@@ -449,9 +449,14 @@ pub(crate) fn file(
             return false;
         }
         let t = quote_tokens(a).replace(' ', "");
-        t.strip_prefix("feature=\"")
+        if t.strip_prefix("feature=\"")
             .and_then(|r| r.strip_suffix('"'))
             .is_some_and(|f| !f.contains('"') && f != "rattle" && !enabled.iter().any(|e| e == f))
+        {
+            return true;
+        }
+        // Rattle hedefinde yanlış olan koşul (açılmış `cfg_if!` kolları: `not(any(.., feature = "rattle"))`).
+        a.parse_args::<syn::Meta>().ok().and_then(|m| crate::cfg_value(&m, &enabled)) == Some(false)
     };
     let is_test = |attrs: &[syn::Attribute]| {
         attrs.iter().any(|a| {

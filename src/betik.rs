@@ -76,7 +76,7 @@ fn run_script(dir: &Path, pkg: &str) -> Option<Output> {
 
 /// `cfg(...)`, `cfg!(...)` ve `cfg_attr(<koşul>, ...)` koşullarındaki `name` (ya da `name = "value"`)
 /// yerine `any(<o>, feature = "rattle")` yazar. Döner: yeni metin ve değişen yer sayısı.
-fn rewrite(text: &str, cfg: &str) -> (String, usize) {
+pub(crate) fn rewrite(text: &str, cfg: &str) -> (String, usize) {
     let (name, value) = match cfg.split_once('=') {
         Some((n, v)) => (n.trim(), Some(v.trim())),
         None => (cfg.trim(), None),

@@ -1126,6 +1126,7 @@ fn add_rattle_arm(file: &Path, text: &str) -> Option<String> {
 /// `#[cfg(all(koşul_i, not(any(önceki koşullar))))]` alır, `_` kolu `#[cfg(not(any(hepsi)))]`; Rust'ta seçim aynı.
 /// Kollar satır satır yazılmış olmalı (`koşul => {` satır sonunda, `}` kendi satırında); değilse dokunulmaz.
 pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
+    // `cfg_if!` (cfg-if crate) da aynı biçimde açılır; iç içe olanlar dıştakinin koşuluyla birleşir.
     let mut crates = Vec::new();
     crate::find_crates(root, &mut crates);
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
@@ -1135,7 +1136,7 @@ pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
             let Ok(mut text) = fs::read_to_string(f) else { continue };
-            if !text.contains("cfg_select!") {
+            if !text.contains("cfg_select!") && !text.contains("cfg_if!") {
                 continue;
             }
             let mut n = 0;
@@ -1149,7 +1150,7 @@ pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
             if n > 0 {
                 let _ = fs::write(f, &text);
                 out.push(format!(
-                    "{} {}: {n} `cfg_select!` düz `cfg` öğelerine açıldı (Rattle bu makroyu tanımıyor)",
+                    "{} {}: {n} `cfg_select!`/`cfg_if!` düz `cfg` öğelerine açıldı",
                     c.name,
                     f.strip_prefix(root).unwrap_or(f).display()
                 ));
@@ -1161,63 +1162,87 @@ pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
 
 fn expand_one(text: &str, item: &syn::Item) -> Option<String> {
     let syn::Item::Macro(m) = item else { return None };
-    if !m.mac.path.segments.last().is_some_and(|s| s.ident == "cfg_select") || m.ident.is_some() {
+    let kind = m.mac.path.segments.last()?.ident.to_string();
+    if !(kind == "cfg_select" || kind == "cfg_if") || m.ident.is_some() {
         return None;
     }
+    // Dıştaki `#[cfg(..)]`'ler (iç içe `cfg_if!` açılınca gelir) her kola eklenir; başka öznitelik varsa dokunulmaz.
+    let mut outer: Vec<String> = vec![];
+    for a in &m.attrs {
+        if !a.path().is_ident("cfg") {
+            return None;
+        }
+        outer.push(quote::ToTokens::to_token_stream(&a.parse_args::<syn::Meta>().ok()?).to_string());
+    }
     let lines: Vec<&str> = text.lines().collect();
-    let head = m.mac.path.span().start().line; // `cfg_select! {` satırı
+    let head = m.mac.path.span().start().line; // `cfg_if! {` satırı
+    let first = m.attrs.first().map_or(head, |a| a.span().start().line);
     let close = m.mac.delimiter.span().close().start().line;
     if !lines.get(head - 1)?.trim_end().ends_with('{') || lines.get(close - 1)?.trim() != "}" {
         return None;
     }
-    let arms = crate::select_arms(&m.mac.tokens)?;
-    // Kolların gövde grupları (satırlarıyla).
-    let groups: Vec<proc_macro2::Group> = m
-        .mac
-        .tokens
-        .clone()
-        .into_iter()
-        .filter_map(|t| match t {
-            proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace => Some(g),
-            _ => None,
-        })
-        .collect();
-    if groups.len() != arms.len() {
-        return None;
-    }
-    let attrs_before: Vec<&str> = m.attrs.iter().map(|_| "").collect();
-    if !attrs_before.is_empty() {
-        return None; // `#[cfg(..)] cfg_select! {..}` gibi: dokunma
-    }
-    let cond_str = |c: &syn::Meta| quote::ToTokens::to_token_stream(c).to_string();
-    let mut prev: Vec<String> = vec![];
-    let mut out: Vec<String> = lines[..head - 1].iter().map(|l| l.to_string()).collect();
-    let mut cursor = head; // sonraki işlenmemiş satır (1 tabanlı), başlık satırından sonra
-    for ((cond, items), g) in arms.iter().zip(&groups) {
-        let open = g.span_open().start().line;
-        let end = g.span_close().start().line;
-        if !lines.get(open - 1)?.trim_end().ends_with('{') || lines.get(end - 1)?.trim() != "}" || open < cursor {
+    let arms: Vec<(Option<syn::Meta>, Vec<syn::Item>, proc_macro2::Group)> = if kind == "cfg_select" {
+        let parsed = crate::select_arms(&m.mac.tokens)?;
+        let groups: Vec<proc_macro2::Group> = m
+            .mac
+            .tokens
+            .clone()
+            .into_iter()
+            .filter_map(|t| match t {
+                proc_macro2::TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Brace => Some(g),
+                _ => None,
+            })
+            .collect();
+        if groups.len() != parsed.len() {
             return None;
         }
-        // Kol başlığı bölgesi: yalnız yorum satırları kalır.
-        for l in &lines[cursor..open - 1] {
-            if l.trim_start().starts_with("//") {
-                out.push(l.to_string());
+        parsed.into_iter().zip(groups).map(|((c, i), g)| (c, i, g)).collect()
+    } else {
+        if_arms(&m.mac.tokens)?
+    };
+    let cond_str = |c: &syn::Meta| quote::ToTokens::to_token_stream(c).to_string();
+    let mut prev: Vec<String> = vec![];
+    let mut out: Vec<String> = lines[..first - 1].iter().map(|l| l.to_string()).collect();
+    let mut cursor = head; // işlenmiş son satır (1 tabanlı)
+    for (cond, items, g) in &arms {
+        let open = g.span_open().start().line;
+        let end = g.span_close().start().line;
+        if !lines.get(open - 1)?.trim_end().ends_with('{') || !lines.get(end - 1)?.trim_start().starts_with('}') || open < cursor {
+            return None;
+        }
+        // Kol başlığı bölgesi (`koşul => {`, `} else if #[cfg(..)] {`): yalnız yorumlar kalır.
+        if cursor + 1 < open {
+            for l in &lines[cursor..open - 1] {
+                if l.trim_start().starts_with("//") {
+                    out.push(l.to_string());
+                }
             }
         }
-        let cfg = match cond {
+        let own = match cond {
             Some(c) => {
                 let me = cond_str(c);
                 let s = if prev.is_empty() { me.clone() } else { format!("all({me}, not(any({})))", prev.join(", ")) };
                 prev.push(me);
                 s
             }
+            None if prev.is_empty() => String::new(),
             None => format!("not(any({}))", prev.join(", ")),
+        };
+        let mut parts = outer.clone();
+        if !own.is_empty() {
+            parts.push(own);
+        }
+        let cfg = match parts.len() {
+            0 => None,
+            1 => Some(parts[0].clone()),
+            _ => Some(format!("all({})", parts.join(", "))),
         };
         // Gövde: her öğenin ilk satırının (öznitelikleri dahil) önüne `#[cfg(..)]`.
         let starts: HashSet<usize> = items.iter().map(|i| lines_of(i).0).collect();
         for ln in open + 1..end {
-            if starts.contains(&ln) {
+            if starts.contains(&ln)
+                && let Some(cfg) = &cfg
+            {
                 let l = lines[ln - 1];
                 let indent: String = l.chars().take_while(|c| c.is_whitespace()).collect();
                 out.push(format!("{indent}#[cfg({cfg})]"));
@@ -1226,13 +1251,54 @@ fn expand_one(text: &str, item: &syn::Item) -> Option<String> {
         }
         cursor = end;
     }
-    for l in &lines[cursor..close - 1] {
-        if l.trim_start().starts_with("//") {
-            out.push(l.to_string());
+    if cursor + 1 < close {
+        for l in &lines[cursor..close - 1] {
+            if l.trim_start().starts_with("//") {
+                out.push(l.to_string());
+            }
         }
     }
     out.extend(lines[close..].iter().map(|l| l.to_string()));
     Some(out.join("\n") + "\n")
+}
+
+/// `cfg_if! { if #[cfg(a)] { .. } else if #[cfg(b)] { .. } else { .. } }` kolları.
+fn if_arms(tokens: &TokenStream) -> Option<Vec<(Option<syn::Meta>, Vec<syn::Item>, proc_macro2::Group)>> {
+    let toks: Vec<TokenTree> = tokens.clone().into_iter().collect();
+    let mut arms = vec![];
+    let mut i = 0;
+    let is_ident = |t: Option<&TokenTree>, w: &str| matches!(t, Some(TokenTree::Ident(id)) if id == w);
+    loop {
+        // `if #[cfg(..)] { .. }`
+        if !is_ident(toks.get(i), "if") {
+            return None;
+        }
+        let Some(TokenTree::Punct(p)) = toks.get(i + 1) else { return None };
+        if p.as_char() != '#' {
+            return None;
+        }
+        let Some(TokenTree::Group(attr)) = toks.get(i + 2) else { return None };
+        let cfg: syn::Meta = syn::parse2(attr.stream()).ok()?;
+        let syn::Meta::List(list) = cfg else { return None };
+        if !list.path.is_ident("cfg") {
+            return None;
+        }
+        let cond: syn::Meta = syn::parse2(list.tokens).ok()?;
+        let Some(TokenTree::Group(body)) = toks.get(i + 3) else { return None };
+        arms.push((Some(cond), syn::parse2::<syn::File>(body.stream()).ok()?.items, body.clone()));
+        i += 4;
+        if i >= toks.len() {
+            return Some(arms);
+        }
+        if !is_ident(toks.get(i), "else") {
+            return None;
+        }
+        i += 1;
+        if let Some(TokenTree::Group(body)) = toks.get(i) {
+            arms.push((None, syn::parse2::<syn::File>(body.stream()).ok()?.items, body.clone()));
+            return (i + 1 == toks.len()).then_some(arms);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1407,6 +1473,74 @@ pub(crate) fn type_self_casts(root: &Path) -> Vec<String> {
                     f.strip_prefix(root).unwrap_or(f).display()
                 ));
             }
+        }
+    }
+    out
+}
+
+/// İşlemci komutlu kollar yerine yazılımla yazılmış yolu seçtiren derleme ayarları (normalde `RUSTFLAGS`'e
+/// `--cfg` ile verilir): `<ad>_backend = "soft"` (chacha20, sha2 …), `<ad>_force_soft` (aes, polyval …). Rattle
+/// derlemesinde bunlar açık sayılır: koşul `any(<o>, feature = "rattle")` olur. Rust derlemesi değişmez.
+pub(crate) fn force_soft_backends(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        // Önce adayları topla: `x_backend = "soft"`/`"portable"`, `x_force_soft`.
+        let mut cfgs: Vec<String> = vec![];
+        for f in &files {
+            let Ok(t) = fs::read_to_string(f) else { continue };
+            for (i, _) in t.match_indices("_backend") {
+                let start = t[..i].rfind(|ch: char| !is_ident_char(ch)).map_or(0, |p| p + 1);
+                let name = &t[start..i + "_backend".len()];
+                let rest = t[i + "_backend".len()..].trim_start();
+                for v in ["soft", "portable"] {
+                    if rest.strip_prefix('=').is_some_and(|r| r.trim_start().starts_with(&format!("\"{v}\""))) {
+                        let cfg = format!("{name} = \"{v}\"");
+                        if !cfgs.contains(&cfg) {
+                            cfgs.push(cfg);
+                        }
+                    }
+                }
+            }
+            for (i, _) in t.match_indices("_force_soft") {
+                let start = t[..i].rfind(|ch: char| !is_ident_char(ch)).map_or(0, |p| p + 1);
+                let end = i + "_force_soft".len();
+                if t[end..].chars().next().is_some_and(is_ident_char) {
+                    continue;
+                }
+                let name = t[start..end].to_string();
+                if !cfgs.contains(&name) {
+                    cfgs.push(name);
+                }
+            }
+        }
+        if cfgs.is_empty() {
+            continue;
+        }
+        let mut places = 0;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let mut t = text.clone();
+            for cfg in &cfgs {
+                let (nt, n) = crate::betik::rewrite(&t, cfg);
+                t = nt;
+                places += n;
+            }
+            if t != text {
+                let _ = fs::write(f, t);
+            }
+        }
+        if places > 0 {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            out.push(format!(
+                "{}: Rattle'da yazılım yolu seçili ({}; {places} yer)",
+                c.name,
+                cfgs.join(", ")
+            ));
         }
     }
     out

@@ -226,6 +226,21 @@ fn main() {
             args.remove(i);
             kismi::ON.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        let no_default = match args.iter().position(|a| a == "--varsayilansiz") {
+            Some(i) => {
+                args.remove(i);
+                true
+            }
+            None => false,
+        };
+        let extra: Vec<String> = match args.iter().position(|a| a == "--ozellikler") {
+            Some(i) => {
+                let v = args.get(i + 1).cloned().unwrap_or_default();
+                args.drain(i..(i + 2).min(args.len()));
+                v.split(',').filter(|x| !x.is_empty()).map(String::from).collect()
+            }
+            None => vec![],
+        };
         let thin = match args.iter().position(|a| a == "--no-thin") {
             Some(i) => {
                 args.remove(i);
@@ -243,10 +258,15 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] <project>"
             );
             std::process::exit(2);
         };
+        if no_default || !extra.is_empty() {
+            if let Ok(r) = fs::canonicalize(&root) {
+                let _ = port::FEATURES.set((r, no_default, extra));
+            }
+        }
         if let Err(e) = port::run(Path::new(&root), Path::new(&rattle), &available, thin) {
             eprintln!("rust2rattle port: {e}");
             std::process::exit(1);

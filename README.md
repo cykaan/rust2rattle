@@ -76,6 +76,12 @@ does the mechanical part:
   loudly. The crate enters Rattle with a smaller API, listed in the report (itertools without `next_array`,
   crossbeam-utils without `AtomicCell::into_inner`). Where the core is hit (getrandom's `fill`, bytes' `BufMut`) it
   is the wrong tool.
+- `port --ozellikler a,b [--varsayilansiz]` ports a crate with the features its user needs (chacha20 as rand uses
+  it: `rng`, without `cipher`).
+- A "software backend" switch that is normally given by `RUSTFLAGS` (`x_backend = "soft"`, `x_force_soft`) is on in
+  the Rattle build (chacha20's `soft` backend instead of SSE2/AVX2).
+- `cfg_if!` is opened like `cfg_select!`, nested ones too (each nested arm adds the outer condition).
+- The shell step also drops items whose `cfg` is false on Rattle's target.
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 

@@ -101,6 +101,7 @@ pub(crate) fn run(
         .collect();
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::gate_external_tests(&root));
+    gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     eprintln!("1/6 kabuklama");
@@ -659,6 +660,10 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
 /// Rattle derlemesi aynı özelliklerle yapılır: varsayılan `alloc` kapalı kalırsa `Cow` gibi adlar kaybolur
 /// (percent-encoding), varsayılan olmayan `serde` açılırsa serde_core'un ağır kanıtı gelir (toml_datetime).
 /// Döner: (özellikler, açık isteğe bağlı bağımlılıkların paket adları, tüm isteğe bağlı paket adları).
+/// `port --ozellikler a,b [--varsayilansiz]`: taşınan crate'in (kökün) Rattle'da hangi özelliklerle derleneceği.
+/// Bir kütüphaneyi onu kullananın gördüğü biçimde taşımak için (rand, chacha20'yi `cipher`'sız, `rng` ile kullanır).
+pub(crate) static FEATURES: std::sync::OnceLock<(PathBuf, bool, Vec<String>)> = std::sync::OnceLock::new();
+
 pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
     let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))
         .ok()
@@ -693,6 +698,14 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
     let mut features: Vec<String> = Vec::new();
     let mut deps: HashSet<String> = HashSet::new();
     let mut stack = vec!["default".to_string()];
+    if let Some((root, no_default, extra)) = FEATURES.get()
+        && fs::canonicalize(dir).is_ok_and(|d| &d == root)
+    {
+        if *no_default {
+            stack.clear();
+        }
+        stack.extend(extra.iter().cloned());
+    }
     let mut seen = HashSet::new();
     while let Some(f) = stack.pop() {
         if !seen.insert(f.clone()) {
@@ -1314,6 +1327,47 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
         }
     }
     out.remove("rattle");
+    // Özelliğin başka bir kullanımı (`target_arch`'sız bir koşulda) varsa yalnız komut açmıyordur (chacha20'nin
+    // `rng`'si AVX2 modülünü de açar ama asıl işi başka).
+    // Kabuk dosyaları öznitelikleri boşluklu yazar (`# [cfg (..`); aynı biçime getirilir.
+    let texts: Vec<String> = files
+        .iter()
+        .filter_map(|f| fs::read_to_string(f).ok())
+        .map(|t| t.replace("# ! [", "#![").replace("# [", "#[").replace("feature =\"", "feature = \""))
+        .collect();
+    out.retain(|f| {
+        let pat = format!("feature = \"{f}\"");
+        texts.iter().all(|t| {
+            t.match_indices(&pat).all(|(i, _)| {
+                let open = match (t[..i].rfind("#["), t[..i].rfind("#![")) {
+                    (Some(a), Some(b)) => a.max(b),
+                    (Some(a), None) | (None, Some(a)) => a,
+                    (None, None) => return false,
+                };
+                // Özniteliğin sonu: köşeli parantez dengesi.
+                let mut depth = 0i32;
+                let mut end = t.len();
+                for (k, ch) in t[open + 1..].char_indices() {
+                    match ch {
+                        '[' => depth += 1,
+                        ']' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = open + 1 + k;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let attr = &t[open..end.min(t.len())];
+                // Yalnız uyarı ayarı (`cfg_attr(feature = "x", deny(unsafe_code))`) davranışı değiştirmez.
+                let lint_only = attr.contains("cfg_attr")
+                    && ["forbid(", "deny(", "allow(", "warn(", "expect("].iter().any(|l| attr.contains(l));
+                end > i && (attr.contains("target_arch") || attr.contains("target_feature") || lint_only)
+            })
+        })
+    });
     out
 }
 
