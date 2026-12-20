@@ -92,6 +92,13 @@ pub(crate) fn run(
     }
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
+    // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
+    // Rust'ın bir uyarısı): sonraki denetimde kabuklama suçlanmasın, yalnız kütüphane denetlensin.
+    let tests_broken_before: HashSet<String> = all
+        .iter()
+        .filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"]))
+        .map(|c| c.pkg.clone())
+        .collect();
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -173,23 +180,16 @@ pub(crate) fn run(
             }
             runs.push(vec!["--features", "rattle"]);
         }
+        let tests_too = !tests_broken_before.contains(&i.pkg);
+        if !tests_too {
+            i.checked.push(
+                "testleri kabuklamadan önce de derlenmiyordu: yalnız kütüphane denetlendi".into(),
+            );
+        }
         for extra in runs {
-            let ok = std::process::Command::new(
-                std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
-            )
-            .args([
-                "check",
-                "-q",
-                "--tests",
-                "-p",
-                &crate::pkg_spec(&root, &i.pkg),
-            ])
-            .args(&extra)
-            .current_dir(&root)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+            let mut args: Vec<&str> = if tests_too { vec!["--tests"] } else { vec![] };
+            args.extend(extra.iter().copied());
+            let ok = cargo_ok(&root, &i.pkg, &args);
             let what = if extra.is_empty() {
                 "cargo check".to_string()
             } else {
@@ -704,6 +704,20 @@ fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String
     }
     features.sort();
     (features, deps, optional.into_values().collect())
+}
+
+/// `cargo check -q -p <ad@sürüm> <ekler>` geçti mi.
+fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
+    std::process::Command::new(
+        std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
+    )
+    .args(["check", "-q", "-p", &crate::pkg_spec(root, pkg)])
+    .args(extra)
+    .current_dir(root)
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .status()
+    .is_ok_and(|s| s.success())
 }
 
 fn has_rattle_feature(dir: &Path) -> bool {
