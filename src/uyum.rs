@@ -498,6 +498,13 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         visit::visit_item_mod(self, m);
     }
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        // `#[test]` fonksiyonu geliştirme bağımlılıklarını kullanabilir (winnow: term_transcript); testler ayrı.
+        if f.attrs.iter().any(|a| a.path().is_ident("test")) {
+            return;
+        }
+        visit::visit_item_fn(self, f);
+    }
 }
 
 /// Dosyada tanımlanan fonksiyon ve metot adları (çağrılanlar değil).
