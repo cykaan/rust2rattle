@@ -964,13 +964,14 @@ pub(crate) fn cargo_check(
 ) -> (Vec<At>, Vec<At>, Vec<Fix>) {
     let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
     let (mut errors, mut warnings, mut fixes) = (Vec::new(), Vec::new(), Vec::new());
+    let spec = crate::pkg_spec(dir, pkg);
     // Önce tüm özellikler: hata varsa ikinci derlemeye gerek yok (tur yarı sürede biter).
     for all in [true, false] {
         if !errors.is_empty() {
             break;
         }
         let mut cmd = Command::new(&cargo);
-        cmd.args(["check", "-q", "--message-format=json", "-p", pkg])
+        cmd.args(["check", "-q", "--message-format=json", "-p", &spec])
             .current_dir(dir);
         if all {
             cmd.arg("--all-features");

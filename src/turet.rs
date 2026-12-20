@@ -93,9 +93,10 @@ fn collect(
 /// Derleyiciye crate'i açtırır (testlerle ve testsiz; ikisinin birleşimi).
 fn expanded(root: &Path, pkg: &str, features: &[String]) -> Result<Blocks, String> {
     let mut blocks = Blocks::new();
+    let spec = crate::pkg_spec(root, pkg);
     for test in [false, true] {
         let joined = features.join(",");
-        let mut args = vec!["rustc", "-q", "-p", pkg, "--lib"];
+        let mut args = vec!["rustc", "-q", "-p", spec.as_str(), "--lib"];
         if !joined.is_empty() {
             args.extend(["--features", joined.as_str()]);
         }

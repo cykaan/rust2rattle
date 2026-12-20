@@ -177,7 +177,13 @@ pub(crate) fn run(
             let ok = std::process::Command::new(
                 std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
             )
-            .args(["check", "-q", "--tests", "-p", &i.pkg])
+            .args([
+                "check",
+                "-q",
+                "--tests",
+                "-p",
+                &crate::pkg_spec(&root, &i.pkg),
+            ])
             .args(&extra)
             .current_dir(&root)
             .stdout(std::process::Stdio::null())
@@ -549,6 +555,7 @@ fn index_template(i: &syn::ItemImpl) -> Option<(String, String)> {
 /// "cannot be indexed by `Ty`" dedikçe o dizin ifadesi şablonla değiştirilir. Döner: değiştirilen yer sayısı.
 fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>) -> usize {
     let mut done = 0;
+    let spec = crate::pkg_spec(root, pkg);
     for _ in 0..6 {
         let out = std::process::Command::new(
             std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
@@ -559,7 +566,7 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
             "--tests",
             "--message-format=json",
             "-p",
-            pkg,
+            &spec,
             "--features",
             "rattle",
         ])

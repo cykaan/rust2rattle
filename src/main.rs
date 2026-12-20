@@ -106,6 +106,26 @@ struct Crate {
     external: HashSet<String>,
 }
 
+/// `cargo -p` için belirsiz olmayan ad: `ad@sürüm`. Test bağımlılıkları aynı crate'in başka bir sürümünü
+/// çekince (itoa, proc-macro2) yalnız `-p ad` "ambiguous" der. Sürüm okunamazsa (çalışma alanından
+/// miras) ad olduğu gibi kalır.
+pub(crate) fn pkg_spec(root: &Path, pkg: &str) -> String {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    crates
+        .iter()
+        .find(|c| c.pkg == pkg)
+        .and_then(|c| fs::read_to_string(c.dir.join("Cargo.toml")).ok())
+        .and_then(|m| m.parse::<toml::Table>().ok())
+        .and_then(|t| {
+            t.get("package")?
+                .get("version")?
+                .as_str()
+                .map(|v| format!("{pkg}@{v}"))
+        })
+        .unwrap_or_else(|| pkg.to_string())
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `--var glam,serde`: Rattle'a taşınmış (paket deposunda olan) kütüphaneler; engel sayılmaz.

@@ -314,6 +314,7 @@ fn error_spans(
     pkg: &str,
     pick: &dyn Fn(&str, &str) -> bool,
 ) -> Vec<(PathBuf, usize, usize)> {
+    let spec = crate::pkg_spec(root, pkg);
     let out = std::process::Command::new(
         std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
     )
@@ -323,7 +324,7 @@ fn error_spans(
         "--tests",
         "--message-format=json",
         "-p",
-        pkg,
+        &spec,
         "--features",
         "regex/rattle",
     ])
