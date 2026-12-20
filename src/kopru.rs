@@ -8,7 +8,7 @@
 //! `Metin`; `Copy` yapı → `u64` numara (Rust tarafında bir tabloda). Gerisi elle yazılacak diye
 //! işaretlenir (`unimplemented!`), derleme yine geçer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -551,6 +551,9 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
     }
     let mut out = Out::default();
     let mut items_wrap: Vec<(Option<String>, String)> = vec![];
+    // Aynı adlı serbest fonksiyonlar `#[cfg]` ikizleridir (miniz_oxide'nin `update_adler32`'si):
+    // köprü bir kez kurulur, Rust tarafı hangisi derlendiyse onu çağırır.
+    let mut seen_fns: HashSet<String> = HashSet::new();
     for item in &file.items {
         match item {
             syn::Item::Impl(im) if im.trait_.is_none() => {
@@ -604,7 +607,7 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
                     ));
                 }
             }
-            syn::Item::Fn(f) if shown(&f.vis) => {
+            syn::Item::Fn(f) if shown(&f.vis) && seen_fns.insert(f.sig.ident.to_string()) => {
                 let it = Item {
                     vis: vis_src(&f.vis),
                     this: None,
@@ -626,6 +629,14 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
             }
             syn::Item::Const(c) if shown(&c.vis) => {
                 out.hand.push(format!("{}: sabit", c.ident));
+            }
+            // Köprü yalnız sayı, dilim, metin ve opak tip taşır; trait geçmez. Kabuktaki trait'i kalan kod
+            // kullanıyorsa (crypto-common'ın `OutputSizeUser`'ı) trait'in dayandığı kütüphane Rattle'a taşınmalı.
+            syn::Item::Trait(t) if shown(&t.vis) => {
+                out.hand.push(format!(
+                    "{}: trait köprüden geçmez (dayandığı kütüphane Rattle'a taşınmalı)",
+                    t.ident
+                ));
             }
             syn::Item::Mod(m) if m.ident == "kopru" => {}
             _ => {}
@@ -754,6 +765,23 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
         "//! Rattle derlemesinde `{stem}.rs`'in yerine geçer: arayüz aynı, içi `kopru.rt` üzerinden Rust\n\
          //! tarafına (`{stem}_kopru.rs`) gider. rust2rattle kopru üretti.\n\nuse crate::kopru_{id} as kopru;\n"
     );
+    // Kabuğun kendi `use` satırları (std/core/alloc/crate/super kökenli): Rattle tarafı aynı modülün
+    // yerine geçer, aynı adları görmeli (clap_lex'in `OsStr`'si). Dış kütüphane aktarmaları gelmez.
+    for item in &file.items {
+        let syn::Item::Use(u) = item else { continue };
+        let root = match &u.tree {
+            syn::UseTree::Path(p) => p.ident.to_string(),
+            syn::UseTree::Glob(_) => "*".into(),
+            _ => continue,
+        };
+        if ["std", "core", "alloc", "crate", "super", "self"].contains(&root.as_str()) {
+            let mut line = src(item);
+            if !line.contains("allow") {
+                line = format!("#[allow(unused_imports)]\n{line}");
+            }
+            wrap += &format!("{line}\n");
+        }
+    }
     if out.used.contains("duz") {
         wrap += "\nfn duz<T: Copy, const N: usize>(v: &[[T; N]]) -> Vec<T> {\nv.iter().flatten().copied().collect()\n}\n";
     }
@@ -978,9 +1006,27 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     std::fs::write(&decl, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
 
     // 3. Üst modüller `kopru_<kimlik>`'i köke kadar açar; kök Rattle'da `.rt`'yi modül yapar.
+    // Koşullar zincir boyunca birikir: üstteki aktarma, alttaki her koşullu modül varsa geçerlidir.
+    let mut acc_cfgs = String::new();
     for (file, child) in links[..links.len() - 1].iter().rev() {
         let t = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-        let add = format!("\n#[cfg(feature = \"kopru\")]\npub use {child}::{module};\n");
+        // `#[cfg(feature = "arbitrary")] mod arbitrary;` gibi koşullu modülün aktarması da aynı koşulla
+        // (bitflags, crypto-common): yoksa özellik kapalıyken `kopru-dene` derlemesi modülü bulamaz.
+        let cfgs: String = syn::parse_file(&t)
+            .ok()
+            .and_then(|f| {
+                f.items.into_iter().find_map(|i| match i {
+                    syn::Item::Mod(m) if m.ident == child.as_str() => Some(m.attrs),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default()
+            .iter()
+            .filter(|a| a.path().is_ident("cfg"))
+            .map(|a| format!("{}\n", src(a)))
+            .collect();
+        acc_cfgs += &cfgs;
+        let add = format!("\n{acc_cfgs}#[cfg(feature = \"kopru\")]\npub use {child}::{module};\n");
         if !t.contains(add.trim()) {
             std::fs::write(file, t + &add).map_err(|e| e.to_string())?;
         }
