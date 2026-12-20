@@ -22,6 +22,8 @@ enum Ty {
     Scalar(String),
     Arr(String, usize),
     Slice(String),
+    /// `&mut [T]`: Rust tarafı yerinde yazar (miniz_oxide'nin `apply_match`'i).
+    SliceMut(String),
     Vec(String),
     /// `&[[T; N]]` (`owned` değilse) ya da `Vec<[T; N]>`.
     Arrs(String, usize, bool),
@@ -166,6 +168,7 @@ impl Out {
             if let syn::Type::Slice(s) = &*r.elem {
                 return match (scalar(&s.elem), arr(&s.elem), m) {
                     (Some(x), _, false) => Some(Ty::Slice(x)),
+                    (Some(x), _, true) => Some(Ty::SliceMut(x)),
                     (_, Some((x, n)), false) => Some(Ty::Arrs(x, n, false)),
                     _ => None,
                 };
@@ -476,6 +479,7 @@ impl Out {
                 format!("&{name}"),
             ),
             Ty::Slice(s) => (format!("&[{s}]"), n.to_string(), name.to_string()),
+            Ty::SliceMut(s) => (format!("&mut [{s}]"), n.to_string(), name.to_string()),
             Ty::Vec(s) => (
                 format!("&[{s}]"),
                 format!("{n}.to_vec()"),
@@ -1113,6 +1117,14 @@ fn crate_name(shell: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yerinde_yazilan_dilim() {
+        let src = "pub(super) fn apply(out: &mut [u8], at: usize) { out[at] = 1; }";
+        let o = generate(src, "m_rust", "core_kabuk", "core_kabuk").unwrap();
+        assert!(o.hand.is_empty(), "{:?}", o.hand);
+        assert!(o.rt.contains("out: &mut [u8], at: usize"), "{}", o.rt);
+    }
 
     #[test]
     fn kaliplar() {
