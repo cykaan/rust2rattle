@@ -47,6 +47,13 @@ does the mechanical part:
   (regex-automata's `next_unchecked!`). An optional dependency that the default features leave off (regex-automata's
   `log`, behind `logging`) is not an outside library: code that touches it is cut by `cfg` in the default build.
   With these two, regex-automata and regex 1.x port with no bridge.
+- A default feature that only turns on a module of CPU instructions (a `mod` whose `cfg` names `target_arch` and
+  whose code uses `::arch::`, like base64's `simd-unsafe`) is left off in the Rattle build: Rattle has no such
+  instructions. The source is not changed. Modules switched off by `cfg(all(..))`, `any`, `not` or with a
+  `#[path = ..]` file are skipped as well (once_cell's `parking_lot` branch).
+- A `#[cfg(test)]` module that uses a crate found only in `dev-dependencies` (`rand`, `rstest`, `quickcheck` …),
+  or that uses such a module by path, becomes `#[cfg(all(test, not(feature = "rattle")))]`: the Rust tests run as
+  before, and Rattle's test target builds without them (base64, regex-automata).
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.

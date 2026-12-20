@@ -751,3 +751,204 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+/// Rattle'da bulunmayan bir test bağımlılığını (`rand`, `rstest` gibi yalnız `dev-dependencies`'te olan) kullanan
+/// `#[cfg(test)]` modülleri Rattle derlemesinde kapatır: öznitelik `#[cfg(all(test, not(feature = "rattle")))]`
+/// olur. Rust'taki testler aynen çalışır; Rattle'ın test hedefi bu modüller olmadan derlenir. Kapanan bir test
+/// modülünü yoluyla (`tests::random_config`) kullanan başka test modülü de kapanır (base64). Döner: rapor satırları.
+pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let dev = dev_only_deps(&c.dir.join("Cargo.toml"));
+        if dev.is_empty() {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        // (dosya, öznitelik satırı, modül adı, içerik)
+        let mut mods: Vec<(PathBuf, usize, String, String)> = vec![];
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            collect_test_mods(f, &ast.items, &mut mods);
+        }
+        let mut gated: Vec<usize> = vec![];
+        loop {
+            let names: Vec<String> = gated.iter().map(|&i| mods[i].2.clone()).collect();
+            let before = gated.len();
+            for (i, (_, _, _, body)) in mods.iter().enumerate() {
+                if gated.contains(&i) {
+                    continue;
+                }
+                let uses_dev = dev.iter().any(|d| mentions_crate(body, d));
+                let uses_gated = names.iter().any(|n| path_use(body, n));
+                if uses_dev || uses_gated {
+                    gated.push(i);
+                }
+            }
+            if gated.len() == before {
+                break;
+            }
+        }
+        if gated.is_empty() {
+            continue;
+        }
+        let mut by_file: std::collections::BTreeMap<PathBuf, Vec<usize>> = Default::default();
+        for &i in &gated {
+            by_file.entry(mods[i].0.clone()).or_default().push(mods[i].1);
+        }
+        for (f, lines) in &by_file {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            for &l in lines {
+                if let Some(line) = ls.get_mut(l - 1) {
+                    *line = line.replacen(
+                        "#[cfg(test)]",
+                        "#[cfg(all(test, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı",
+                        1,
+                    );
+                }
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        let mut names: Vec<String> = gated
+            .iter()
+            .map(|&i| format!("{}", mods[i].0.strip_prefix(root).unwrap_or(&mods[i].0).display()))
+            .collect();
+        names.sort();
+        names.dedup();
+        out.push(format!(
+            "{}: {} test modülü Rattle derlemesinde kapalı (Rattle'da olmayan test bağımlılığı: {}) — {}",
+            c.name,
+            gated.len(),
+            {
+                let mut d: Vec<&String> = dev.iter().collect();
+                d.sort();
+                d.into_iter().cloned().collect::<Vec<_>>().join(", ")
+            },
+            names.join(", ")
+        ));
+    }
+    out
+}
+
+/// Yalnız `dev-dependencies`'te olan bağımlılıkların koddaki adları.
+fn dev_only_deps(manifest: &Path) -> HashSet<String> {
+    let Some(doc) = fs::read_to_string(manifest).ok().and_then(|m| m.parse::<toml::Table>().ok()) else {
+        return HashSet::new();
+    };
+    fn keys(t: &toml::Table, section: &str, out: &mut HashSet<String>) {
+        if let Some(d) = t.get(section).and_then(|v| v.as_table()) {
+            out.extend(d.keys().map(|k| k.replace('-', "_")));
+        }
+        if let Some(targets) = t.get("target").and_then(|v| v.as_table()) {
+            for cfg in targets.values().filter_map(|v| v.as_table()) {
+                if let Some(d) = cfg.get(section).and_then(|v| v.as_table()) {
+                    out.extend(d.keys().map(|k| k.replace('-', "_")));
+                }
+            }
+        }
+    }
+    let (mut dev, mut normal) = (HashSet::new(), HashSet::new());
+    keys(&doc, "dev-dependencies", &mut dev);
+    keys(&doc, "dependencies", &mut normal);
+    &dev - &normal
+}
+
+fn collect_test_mods(file: &Path, items: &[syn::Item], out: &mut Vec<(PathBuf, usize, String, String)>) {
+    for item in items {
+        let syn::Item::Mod(m) = item else { continue };
+        let test_attr = m.attrs.iter().find(|a| {
+            quote::ToTokens::to_token_stream(*a).to_string().replace(' ', "") == "#[cfg(test)]"
+        });
+        if let Some(attr) = test_attr {
+            let body = match &m.content {
+                Some((_, inner)) => inner
+                    .iter()
+                    .map(|i| quote::ToTokens::to_token_stream(i).to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                None => mod_file_text(file, m),
+            };
+            out.push((file.to_path_buf(), attr.span().start().line, m.ident.to_string(), body));
+        } else if let Some((_, inner)) = &m.content {
+            collect_test_mods(file, inner, out);
+        }
+    }
+}
+
+fn mod_file_text(file: &Path, m: &syn::ItemMod) -> String {
+    let here = file.parent().unwrap_or(Path::new("."));
+    let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+        syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(here.join(s.value())),
+            _ => None,
+        },
+        _ => None,
+    });
+    let stem = file.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+    let base = if matches!(stem, "lib" | "main" | "mod") { here.to_path_buf() } else { here.join(stem) };
+    let name = m.ident.to_string();
+    let candidates = match path_attr {
+        Some(p) => vec![p],
+        None => vec![base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")],
+    };
+    candidates.iter().find_map(|c| fs::read_to_string(c).ok()).unwrap_or_default()
+}
+
+fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// `name` tek başına bir ad olarak geçiyor mu; geçtiği her yerin hemen sonrasındaki metinle.
+fn word_hits<'a>(text: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+    let mut v = vec![];
+    let mut from = 0;
+    while let Some(i) = text[from..].find(name) {
+        let s = from + i;
+        let e = s + name.len();
+        let before_ok = text[..s].chars().next_back().is_none_or(|c| !is_ident_char(c));
+        let after_ok = text[e..].chars().next().is_none_or(|c| !is_ident_char(c));
+        if before_ok && after_ok {
+            v.push((&text[..s], &text[e..]));
+        }
+        from = e;
+    }
+    v
+}
+
+/// Kod bir crate'i kullanıyor mu: `rand::..`, `use rand`, `#[rstest]`, `extern crate rand`.
+fn mentions_crate(text: &str, name: &str) -> bool {
+    word_hits(text, name).into_iter().any(|(before, after)| {
+        let b = before.trim_end();
+        after.trim_start().starts_with("::")
+            || b.ends_with("use")
+            || b.ends_with("crate")
+            || b.ends_with("#[")
+            || (b.ends_with('[') && b[..b.len() - 1].trim_end().ends_with('#'))
+    })
+}
+
+/// Bir modülün yolla kullanılması: `tests::random_config`, `crate::tests::x`.
+fn path_use(text: &str, name: &str) -> bool {
+    word_hits(text, name).into_iter().any(|(_, after)| after.trim_start().starts_with("::"))
+}
+
+#[cfg(test)]
+mod dis_test_testleri {
+    #[test]
+    fn crate_kullanimi_bulunur() {
+        assert!(super::mentions_crate("use rand::Rng;", "rand"));
+        assert!(super::mentions_crate("let r = rand :: rng();", "rand"));
+        assert!(super::mentions_crate("#[rstest]\nfn f() {}", "rstest"));
+        assert!(super::mentions_crate("# [rstest] fn f () { }", "rstest"));
+        assert!(!super::mentions_crate("let random = 1; fn rand_like() {}", "rand"));
+        assert!(super::path_use("use crate::tests::random_config;", "tests"));
+        assert!(super::path_use("tests::x()", "tests"));
+        assert!(!super::path_use("fn tests() {}", "tests"));
+    }
+}

@@ -99,6 +99,8 @@ pub(crate) fn run(
         .filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"]))
         .map(|c| c.pkg.clone())
         .collect();
+    // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
+    gated.extend(crate::ayikla::gate_external_tests(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -676,6 +678,8 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
         })
         .unwrap_or_default();
     let table = doc.get("features").and_then(|f| f.as_table());
+    // Yalnız işlemciye özgü komut modülünü açan özellik Rattle'da açılmaz (base64'ün `simd-unsafe`'i).
+    let arch = arch_only_features(dir);
     let mut features: Vec<String> = Vec::new();
     let mut deps: HashSet<String> = HashSet::new();
     let mut stack = vec!["default".to_string()];
@@ -700,6 +704,9 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
                     stack.push(d.to_string());
                 }
             }
+            continue;
+        }
+        if arch.contains(&f) {
             continue;
         }
         if let Some(vals) = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array()) {
@@ -1211,5 +1218,82 @@ mod tests {
         let (ty, tpl) = index_template(&i).unwrap();
         assert_eq!(ty, "Match");
         assert_eq!(tpl, "{}.start..{}.end");
+    }
+}
+
+/// `cfg`'sinde hem `feature = "F"` hem `target_arch` geçen ve dosyası `::arch::` (işlemci komutları) kullanan
+/// bir `mod` bildirimi varsa F. Rattle bu komutları vermiyor; böyle bir özellik yalnız o modülü (ve ona bağlı
+/// yeniden dışa aktarımları) açar, Rattle derlemesinde kapalı kalır. Kaynak değişmez.
+pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
+    use quote::ToTokens;
+    let mut out = HashSet::new();
+    let mut files = Vec::new();
+    collect_rs(&dir.join("src"), &mut files);
+    for f in &files {
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        let Ok(file) = syn::parse_file(&text) else { continue };
+        let here = f.parent().unwrap_or(Path::new("."));
+        let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
+        let base = if matches!(stem, "lib" | "main" | "mod") {
+            here.to_path_buf()
+        } else {
+            here.join(stem)
+        };
+        for item in &file.items {
+            let syn::Item::Mod(m) = item else { continue };
+            let cfg: String = m
+                .attrs
+                .iter()
+                .filter(|a| a.path().is_ident("cfg"))
+                .map(|a| a.meta.to_token_stream().to_string())
+                .collect();
+            if !cfg.contains("target_arch") {
+                continue;
+            }
+            let body = match &m.content {
+                Some((_, items)) => items.iter().map(|i| i.to_token_stream().to_string()).collect::<String>(),
+                None => {
+                    let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
+                        syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
+                            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(here.join(s.value())),
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                    let name = m.ident.to_string();
+                    let candidates = match path_attr {
+                        Some(p) => vec![p],
+                        None => vec![base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")],
+                    };
+                    candidates.iter().find_map(|c| fs::read_to_string(c).ok()).unwrap_or_default()
+                }
+            };
+            if !(body.contains("::arch::") || body.contains(":: arch ::")) {
+                continue;
+            }
+            // `feature = "F"` geçişleri (token dizisi: `feature = "F"`).
+            let mut rest = cfg.as_str();
+            while let Some(i) = rest.find("feature = \"") {
+                rest = &rest[i + "feature = \"".len()..];
+                if let Some(j) = rest.find('"') {
+                    out.insert(rest[..j].to_string());
+                    rest = &rest[j..];
+                }
+            }
+        }
+    }
+    out.remove("rattle");
+    out
+}
+
+fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            collect_rs(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
     }
 }
