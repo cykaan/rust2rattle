@@ -113,6 +113,8 @@ pub(crate) fn run(
     }
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
+    gated.extend(crate::ayikla::utf8_checked(&root));
+    gated.extend(crate::ayikla::strip_non_ascii_tests(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)

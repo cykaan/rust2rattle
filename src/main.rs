@@ -17,6 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
+mod ayikla;
 mod betik;
 mod incelt;
 mod kabukla;

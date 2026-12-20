@@ -1,0 +1,375 @@
+//! Port sırasında kaynakta yapılan iki küçük düzeltme (rattle-tr'de elle yapılanların otomatiği):
+//!
+//! - `str::from_utf8_unchecked` / `String::from_utf8_unchecked`: Rattle'ın kanıtlayıcısı bunlar için elle kanıt
+//!   ister. Çağrılar crate'e eklenen `__r2r_utf8` modülüne yönlenir: Rust'ta aynı denetimsiz çağrı, Rattle
+//!   derlemesinde (`rattle` özelliği) denetimli `from_utf8`. Girdi zaten geçerli UTF-8 ise sonuç aynıdır.
+//! - ASCII olmayan adlar: Rattle bunları okuyamıyor (bitflags'in `const 一`'i). Yalnız test kodundaysa o
+//!   öğeler ve onları kullanan test satırları çıkarılır; testlerin geri kalanı Rattle'da çalışır.
+
+use proc_macro2::{TokenStream, TokenTree};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use syn::spanned::Spanned;
+
+const MOD: &str = "__r2r_utf8";
+
+/// Döner: rapor satırları ("crate dosya: n çağrı").
+pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let lib = c.dir.join("src/lib.rs");
+        let Ok(lib_text) = fs::read_to_string(&lib) else { continue };
+        if lib_text.contains(&format!("mod {MOD}")) {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let (mut want_str, mut want_string) = (false, false);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let (new, n_str, n_string) = rewrite_utf8(&text);
+            if n_str + n_string == 0 {
+                continue;
+            }
+            want_str |= n_str > 0;
+            want_string |= n_string > 0;
+            let _ = fs::write(f, new);
+            out.push(format!(
+                "{} {}: {} denetimsiz UTF-8 dönüşümü Rattle'da denetimli",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                n_str + n_string
+            ));
+        }
+        if !(want_str || want_string) {
+            continue;
+        }
+        // Yeniden oku: lib.rs de az önce değişmiş olabilir.
+        let lib_text = fs::read_to_string(&lib).unwrap_or(lib_text);
+        let alloc = if lib_text.contains("extern crate alloc") { "alloc" } else { "std" };
+        let _ = fs::write(&lib, format!("{}\n{}", lib_text.trim_end(), module(want_str, want_string, alloc)));
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+    }
+    out
+}
+
+/// Satır satır: yorum satırlarına (belge örnekleri dahil) dokunmaz. Döner: (metin, str sayısı, String sayısı).
+fn rewrite_utf8(text: &str) -> (String, usize, usize) {
+    let (mut n_str, mut n_string) = (0, 0);
+    let mut lines = Vec::new();
+    for line in text.lines() {
+        if line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
+            lines.push(line.to_string());
+            continue;
+        }
+        let mut l = line.to_string();
+        for p in ["alloc::string::String::", "std::string::String::", "String::"] {
+            let pat = format!("{p}from_utf8_unchecked(");
+            n_string += l.matches(&pat).count();
+            l = l.replace(&pat, &format!("crate::{MOD}::string("));
+        }
+        for p in ["core::str::", "std::str::", "str::"] {
+            let pat = format!("{p}from_utf8_unchecked(");
+            n_str += l.matches(&pat).count();
+            l = l.replace(&pat, &format!("crate::{MOD}::str_("));
+        }
+        lines.push(l);
+    }
+    let mut s = lines.join("\n");
+    if text.ends_with('\n') {
+        s.push('\n');
+    }
+    (s, n_str, n_string)
+}
+
+fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
+    let mut m = format!(
+        "\n// rust2rattle: denetimsiz UTF-8 dönüşümleri. Rust'ta aynı çağrı; Rattle derlemesinde denetimli\n\
+         // `from_utf8` (girdi geçerli UTF-8, sonuç aynı; denetimsiz yol Rattle'da elle kanıt istiyor).\n\
+         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe)]\npub(crate) mod {MOD} {{\n"
+    );
+    if want_str {
+        m.push_str(
+            "    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    pub(crate) unsafe fn str_(bytes: &[u8]) -> &str {\n        unsafe { core::str::from_utf8_unchecked(bytes) }\n    }\n\n    #[cfg(feature = \"rattle\")]\n    #[inline]\n    pub(crate) fn str_(bytes: &[u8]) -> &str {\n        match core::str::from_utf8(bytes) {\n            Ok(text) => text,\n            Err(_) => unreachable!(),\n        }\n    }\n",
+        );
+    }
+    if want_string {
+        m.push_str(&format!(
+            "\n    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    pub(crate) unsafe fn string(bytes: {alloc}::vec::Vec<u8>) -> {alloc}::string::String {{\n        unsafe {{ {alloc}::string::String::from_utf8_unchecked(bytes) }}\n    }}\n\n    #[cfg(feature = \"rattle\")]\n    #[inline]\n    pub(crate) fn string(bytes: {alloc}::vec::Vec<u8>) -> {alloc}::string::String {{\n        match {alloc}::string::String::from_utf8(bytes) {{\n            Ok(text) => text,\n            Err(_) => unreachable!(),\n        }}\n    }}\n"
+        ));
+    }
+    m.push_str("}\n");
+    m
+}
+
+/// Test kodundaki ASCII olmayan adlı öğeleri ve onları kullanan satırları çıkarır. Kütüphane kodunda
+/// böyle ad varsa dokunmaz (uyum denetimi onu engel olarak raporlar). Döner: rapor satırları.
+pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter() {
+        let src = c.dir.join("src");
+        let mut files = Vec::new();
+        crate::rust_files(&src, &crate_dirs, &mut files);
+        let parsed: Vec<(PathBuf, String, syn::File)> = files
+            .into_iter()
+            .filter_map(|f| {
+                let t = fs::read_to_string(&f).ok()?;
+                if crate::uyum::non_ascii_ident(&t).is_none() && !t.contains("#[cfg(test)]") && !test_file(&src, &f) {
+                    return None;
+                }
+                let a = syn::parse_file(&t).ok()?;
+                Some((f, t, a))
+            })
+            .collect();
+        // Kütüphane kodunda ASCII olmayan ad varsa bu crate'e dokunulmaz.
+        let lib_odd = parsed.iter().any(|(f, _, a)| {
+            !test_file(&src, f) && a.items.iter().any(|i| !is_test_mod(i) && odd(&tokens(i)))
+        });
+        if lib_odd {
+            continue;
+        }
+        // 1. tur: ASCII olmayan adlı test öğelerinin tanımladığı adlar.
+        let mut names: HashSet<String> = HashSet::new();
+        for (f, _, a) in &parsed {
+            for item in test_items(&a.items, test_file(&src, f)) {
+                let ts = tokens(item);
+                if !odd(&ts) {
+                    continue;
+                }
+                match odd_segments(item) {
+                    Some(segs) => segs.iter().for_each(|(seg, _)| defined(seg, &mut names)),
+                    None => defined(&ts, &mut names),
+                }
+            }
+        }
+        // 2. tur: çıkarılacak satır aralıkları.
+        for (f, text, a) in &parsed {
+            let mut ranges: Vec<(usize, usize)> = vec![];
+            for item in test_items(&a.items, test_file(&src, f)) {
+                // İşlevlerde satır satır; imzasında ASCII olmayan ad varsa bütünüyle.
+                if let syn::Item::Fn(func) = item
+                    && !odd(&quote::ToTokens::to_token_stream(&func.sig))
+                {
+                    for st in &func.block.stmts {
+                        let ts = quote::ToTokens::to_token_stream(st);
+                        if odd(&ts) || mentions(&ts, &names) {
+                            ranges.push((st.span().start().line, st.span().end().line));
+                        }
+                    }
+                    continue;
+                }
+                let ts = tokens(item);
+                if odd(&ts) {
+                    match odd_segments(item) {
+                        // Makronun içinde yalnız ASCII olmayan ad taşıyan tanım çıkar (bitflags! { .. }).
+                        Some(segs) => ranges.extend(segs.into_iter().map(|(_, r)| r)),
+                        None => ranges.push(lines_of(item)),
+                    }
+                } else if mentions(&ts, &names) {
+                    ranges.push(lines_of(item));
+                }
+            }
+            if ranges.is_empty() {
+                continue;
+            }
+            let drop: HashSet<usize> = ranges.iter().flat_map(|&(a, b)| a..=b).collect();
+            let kept: Vec<&str> = text
+                .lines()
+                .enumerate()
+                .filter(|(i, _)| !drop.contains(&(i + 1)))
+                .map(|(_, l)| l)
+                .collect();
+            let new = kept.join("\n") + "\n";
+            if crate::uyum::non_ascii_ident(&new).is_some() {
+                continue; // eksik kaldıysa dokunma; port testleri kurmaz
+            }
+            let _ = fs::write(f, new);
+            out.push(format!(
+                "{} {}: ASCII olmayan adlı test kodundan {} satır çıkarıldı ({})",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                drop.len(),
+                {
+                    let mut v: Vec<&String> = names.iter().collect();
+                    v.sort();
+                    v.into_iter().cloned().collect::<Vec<_>>().join(", ")
+                }
+            ));
+        }
+    }
+    out
+}
+
+/// `src/tests.rs`, `src/tests/..` ya da `test.rs` gibi yalnız testlerin yaşadığı dosya.
+fn test_file(src: &Path, f: &Path) -> bool {
+    let rel = f.strip_prefix(src).unwrap_or(f);
+    rel.components().any(|c| c.as_os_str() == "tests")
+        || matches!(rel.file_stem().and_then(|s| s.to_str()), Some("tests" | "test"))
+}
+
+fn is_test_mod(item: &syn::Item) -> bool {
+    let syn::Item::Mod(m) = item else { return false };
+    m.attrs.iter().any(|a| {
+        quote::ToTokens::to_token_stream(a).to_string().replace(' ', "").contains("cfg(test)")
+    })
+}
+
+/// Test bölgesindeki öğeler: test dosyasının bütün öğeleri ya da `#[cfg(test)] mod {..}` içindekiler.
+fn test_items(items: &[syn::Item], in_test: bool) -> Vec<&syn::Item> {
+    let mut v = vec![];
+    for i in items {
+        if in_test {
+            v.push(i);
+        }
+        if let syn::Item::Mod(m) = i
+            && let Some((_, inner)) = &m.content
+        {
+            v.extend(test_items(inner, in_test || is_test_mod(i)));
+        }
+    }
+    v
+}
+
+fn tokens(item: &syn::Item) -> TokenStream {
+    // İç modüllerin içi ayrıca dolaşılır; modülün kendisi bir bütün olarak sayılmaz.
+    if let syn::Item::Mod(m) = item
+        && m.content.is_some()
+    {
+        return TokenStream::new();
+    }
+    quote::ToTokens::to_token_stream(item)
+}
+
+fn odd(ts: &TokenStream) -> bool {
+    ts.clone().into_iter().any(|t| match t {
+        TokenTree::Ident(i) => !i.to_string().is_ascii(),
+        TokenTree::Group(g) => odd(&g.stream()),
+        _ => false,
+    })
+}
+
+fn mentions(ts: &TokenStream, names: &HashSet<String>) -> bool {
+    !names.is_empty()
+        && ts.clone().into_iter().any(|t| match t {
+            TokenTree::Ident(i) => names.contains(&i.to_string()),
+            TokenTree::Group(g) => mentions(&g.stream(), names),
+            _ => false,
+        })
+}
+
+/// `struct X`, `enum X`, `fn X`, `const X`, `type X`, `static X` ardından gelen ASCII adlar.
+fn defined(ts: &TokenStream, out: &mut HashSet<String>) {
+    let toks: Vec<TokenTree> = ts.clone().into_iter().collect();
+    for w in toks.windows(2) {
+        if let (TokenTree::Ident(k), TokenTree::Ident(n)) = (&w[0], &w[1])
+            && matches!(k.to_string().as_str(), "struct" | "enum" | "fn" | "const" | "type" | "static" | "union" | "trait")
+            && n.to_string().is_ascii()
+        {
+            out.insert(n.to_string());
+        }
+    }
+    for t in toks {
+        if let TokenTree::Group(g) = t {
+            defined(&g.stream(), out);
+        }
+    }
+}
+
+/// Makro çağrısının gövdesi tanımlara bölünür (her biri `;` ya da `{..}` ile biter); ASCII olmayan ad taşıyanlar
+/// ve satır aralıkları döner. Makro değilse ya da bölünemiyorsa `None`.
+fn odd_segments(item: &syn::Item) -> Option<Vec<(TokenStream, (usize, usize))>> {
+    let syn::Item::Macro(m) = item else { return None };
+    let mut segs = vec![];
+    let mut cur: Vec<TokenTree> = vec![];
+    for t in m.mac.tokens.clone() {
+        let end = match &t {
+            TokenTree::Group(g) => g.delimiter() == proc_macro2::Delimiter::Brace,
+            TokenTree::Punct(p) => p.as_char() == ';',
+            _ => false,
+        };
+        cur.push(t);
+        if end {
+            segs.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        segs.push(cur);
+    }
+    if segs.len() < 2 {
+        return None;
+    }
+    let out: Vec<_> = segs
+        .into_iter()
+        .filter_map(|seg| {
+            let ts: TokenStream = seg.iter().cloned().collect();
+            if !odd(&ts) {
+                return None;
+            }
+            let (a, b) = (seg.first()?.span().start().line, seg.last()?.span().end().line);
+            Some((ts, (a, b)))
+        })
+        .collect();
+    Some(out)
+}
+
+/// Öğenin (öznitelikleri ve belge yorumları dahil) satır aralığı.
+fn lines_of(item: &syn::Item) -> (usize, usize) {
+    let span = item.span();
+    let attrs: &[syn::Attribute] = match item {
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        _ => &[],
+    };
+    let start = attrs.first().map_or(span.start().line, |a| a.span().start().line);
+    (start.min(span.start().line), span.end().line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf8_cagrilari_yonlenir() {
+        let src = "fn f(b: &[u8]) -> &str {\n    // str::from_utf8_unchecked(b) yorum\n    unsafe { core::str::from_utf8_unchecked(b) }\n}\nfn g(v: Vec<u8>) -> String { unsafe { String::from_utf8_unchecked(v) } }\n";
+        let (out, a, b) = rewrite_utf8(src);
+        assert_eq!((a, b), (1, 1));
+        assert!(out.contains("unsafe { crate::__r2r_utf8::str_(b) }"));
+        assert!(out.contains("crate::__r2r_utf8::string(v)"));
+        assert!(out.contains("// str::from_utf8_unchecked(b) yorum"));
+    }
+
+    #[test]
+    fn ascii_olmayan_test_kodu_cikar() {
+        let dir = std::env::temp_dir().join(format!("r2r_ayikla_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"orn\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        fs::write(dir.join("src/lib.rs"), "pub fn bir() -> u8 { 1 }\n\n#[cfg(test)]\nmod tests;\n").unwrap();
+        fs::write(
+            dir.join("src/tests.rs"),
+            "struct Ascii;\n\n/// belge\nstruct Turkce { 一: u8 }\n\n#[test]\nfn t() {\n    assert_eq!(crate::bir(), 1);\n    let _ = Turkce { 一: 1 };\n    let x = 2;\n    assert_eq!(x, 2);\n}\n",
+        )
+        .unwrap();
+        let rep = strip_non_ascii_tests(&dir);
+        let t = fs::read_to_string(dir.join("src/tests.rs")).unwrap();
+        assert_eq!(rep.len(), 1, "{rep:?}");
+        assert!(!t.contains("Turkce") && !t.contains("belge"), "{t}");
+        assert!(t.contains("struct Ascii;") && t.contains("assert_eq!(crate::bir(), 1);") && t.contains("assert_eq!(x, 2);"), "{t}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

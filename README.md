@@ -35,6 +35,10 @@ does the mechanical part:
   proc-macro2 the same as before); serde, serde_json, thiserror and cpufeatures generate code.
 - `port` runs all of the above, closes the few remaining spots behind a `rattle` cargo feature, and
   writes the Bazel files Rattle builds with.
+  Two of those spots are routine: `from_utf8_unchecked` calls go through a small module that is the same
+  call in Rust and the checked `from_utf8` under `rattle` (Rattle's prover wants a hand proof for the
+  unchecked one), and test code with non-ASCII names, which Rattle can't read, is cut down to the
+  definitions and lines that use them (bitflags keeps 54 of its tests).
 
 The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
 and the tool runs `cargo check` after each step.
