@@ -990,9 +990,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     })
                 });
             if all_pure && libs_proved {
+                // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
+                // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
                 let _ = write!(
                     b,
-                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n{features}    root = \"src/lib.rs\",\n    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
+                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}    root = \"src/lib.rs\",\n    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
                     list(&kdeps)
                 );
                 if tests {
