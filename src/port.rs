@@ -649,7 +649,7 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
 /// Rattle derlemesi aynı özelliklerle yapılır: varsayılan `alloc` kapalı kalırsa `Cow` gibi adlar kaybolur
 /// (percent-encoding), varsayılan olmayan `serde` açılırsa serde_core'un ağır kanıtı gelir (toml_datetime).
 /// Döner: (özellikler, açık isteğe bağlı bağımlılıkların paket adları, tüm isteğe bağlı paket adları).
-fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
+pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
     let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))
         .ok()
         .and_then(|m| m.parse::<toml::Table>().ok())

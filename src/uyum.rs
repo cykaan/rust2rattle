@@ -100,6 +100,8 @@ struct Scan<'a> {
     /// Projenin kendi tanımladığı fonksiyon/metot adları (bütün crate'ler).
     own: &'a HashSet<String>,
     external: &'a HashSet<String>,
+    /// Varsayılanda açık özellikler: kapalı bir özelliğin altındaki kod Rattle derlemesinde yok.
+    enabled: &'a [String],
     out: &'a mut Findings,
 }
 
@@ -260,12 +262,16 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             _ => &[],
         };
         let never = attrs.iter().any(|a| {
-            // `any()`: hiç derlenmez; `not(feature="rattle")`: Rattle derlemesinde kapalı.
-            a.path().is_ident("cfg")
-                && matches!(
-                    quote_tokens(a).replace(' ', "").as_str(),
-                    "any()" | "not(feature=\"rattle\")"
-                )
+            // `any()`: hiç derlenmez; `not(feature="rattle")`: Rattle derlemesinde kapalı; varsayılanda
+            // kapalı bir özellik (`feature="arbitrary"`): Rattle derlemesi varsayılan özelliklerle yapılır.
+            if !a.path().is_ident("cfg") {
+                return false;
+            }
+            let t = quote_tokens(a).replace(' ', "");
+            matches!(t.as_str(), "any()" | "not(feature=\"rattle\")")
+                || t.strip_prefix("feature=\"").and_then(|r| r.strip_suffix('"')).is_some_and(|f| {
+                    !f.contains('"') && f != "rattle" && !self.enabled.iter().any(|e| e == f)
+                })
         });
         if !never {
             visit::visit_item(self, item);
@@ -662,6 +668,7 @@ pub(crate) fn check(
     own: &HashSet<String>,
 ) -> Findings {
     let mut out = Findings::default();
+    let (enabled, _, _) = crate::port::default_features(&c.dir);
     if c.dir.join("build.rs").exists() && !crate::betik::pinned(&c.dir) {
         out.blockers
             .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
@@ -672,6 +679,7 @@ pub(crate) fn check(
             library,
             own,
             external: &c.external,
+            enabled: &enabled,
             out: &mut out,
         };
         s.visit_file(ast);

@@ -441,10 +441,23 @@ pub(crate) fn file(
     let mut cuts: Vec<(usize, usize)> = Vec::new();
     let mut body = String::new();
     let mut moved = Vec::new();
+    // Varsayılanda kapalı bir özelliğin (`#[cfg(feature = "arbitrary")]`) altındaki öğe normal derlemede yok;
+    // kabuğa alınmaz (regex-syntax'ın `arbitrary` impl'leri). Port, Rattle'ı varsayılan özelliklerle derler.
+    let (enabled, _, _) = crate::port::default_features(&ctx.c.dir);
+    let off_feature = |a: &syn::Attribute| {
+        if !a.path().is_ident("cfg") {
+            return false;
+        }
+        let t = quote_tokens(a).replace(' ', "");
+        t.strip_prefix("feature=\"")
+            .and_then(|r| r.strip_suffix('"'))
+            .is_some_and(|f| !f.contains('"') && f != "rattle" && !enabled.iter().any(|e| e == f))
+    };
     let is_test = |attrs: &[syn::Attribute]| {
         attrs.iter().any(|a| {
             a.path().is_ident("test")
                 || (a.path().is_ident("cfg") && quote_tokens(a).contains("test"))
+                || off_feature(a)
         })
     };
     for item in &ast.items {
@@ -552,6 +565,9 @@ pub(crate) fn file(
                     syn::Item::Trait(x) => &x.attrs,
                     _ => unreachable!(),
                 };
+                if is_test(attrs) {
+                    continue;
+                }
                 let mut b = BodyVisitor::new(ctx, imports, globs, None);
                 b.visit_item(item);
                 if b.reasons.is_empty() && attr_reasons(ctx, imports, globs, attrs).is_empty() {
