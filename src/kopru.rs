@@ -4,7 +4,7 @@
 //! - `rattle_<kabuk>.rs`: Rattle derlemesinde kabuğun yerine geçen, aynı arayüzü köprüden geçiren dosya.
 //!
 //! Tip kalıpları: dizi → dilim; dizi dilimi/vektörü → düz dilim; dizi ya da demet dönüşü → çıkış
-//! dilimi; `Result<(), String>` → `Hata`; `Result<Tip, String>` → `<Tip>Sonuc`; `String` dönüşü →
+//! dilimi; `Result<(), String>` → `Hata`; `Result<sayı, String>` → `Hata` ve bir sayılık çıkış dilimi; `Result<Tip, String>` → `<Tip>Sonuc`; `String` dönüşü →
 //! `Metin`; `Copy` yapı → `u64` numara (Rust tarafında bir tabloda). Gerisi elle yazılacak diye
 //! işaretlenir (`unimplemented!`), derleme yine geçer.
 
@@ -38,6 +38,8 @@ enum Ty {
     ResultOpaque(String),
     /// `Option<sayı>` dönüşü: köprüde `bool` + tek elemanlı çıkış dilimi (fastrand'ın `random_seed`'i).
     OptScalar(String),
+    /// `Result<sayı, String>`: sayı bir çıkış diliminden döner.
+    ResultScalar(String),
 }
 
 struct Shape {
@@ -165,6 +167,7 @@ impl Out {
             return match self.ty(args[0], this, shapes)? {
                 Ty::Unit => Some(Ty::ResultUnit),
                 Ty::Opaque(n, None) => Some(Ty::ResultOpaque(n)),
+                Ty::Scalar(n) => Some(Ty::ResultScalar(n)),
                 _ => None,
             };
         }
@@ -430,6 +433,19 @@ impl Out {
                     format!("Hata({call}.err())"),
                     format!(
                         "let h = {k};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(()) }}"
+                    ),
+                )
+            }
+            Ty::ResultScalar(t) => {
+                self.used.insert("hata");
+                params.push(("out".into(), format!("&mut [{t}]")));
+                (
+                    "Hata".into(),
+                    format!("Hata({call}.map(|v| out[0] = v).err())"),
+                    format!(
+                        "let mut o = [{}; 1];\nlet h = {};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(o[0]) }}",
+                        zero(t),
+                        kcall("&mut o")
                     ),
                 )
             }
@@ -1174,14 +1190,18 @@ mod tests {
                 pub fn odd(&self, x: Option<u8>) {}
             }
             pub fn make(s: &str) -> Result<Sim, String> { todo!() }
+            pub fn count(s: &str) -> Result<u64, String> { todo!() }
         "#;
         let o = generate(src, "x_rust", "kabuk", "kabuk").unwrap();
-        assert_eq!(o.bridged, 5);
+        assert_eq!(o.bridged, 6);
         assert_eq!(o.hand, ["Sim::odd: `x` parametresinin tipi"]);
         assert!(o.rt.contains("fn sim_add(s: &mut Sim, p: &[f32], t: &[u32]) -> Hata;"));
         assert!(o.rt.contains("fn sim_pose(s: &Sim, b: u64, out0: &mut [f32], out1: &mut [f32]);"));
         assert!(o.rt.contains("fn make(s: &str) -> SimSonuc;"));
         assert!(o.rt.contains("type Metin: Drop;"));
+        assert!(o.rt.contains("fn count(s: &str, out: &mut [u64]) -> Hata;"));
+        assert!(o.rust.contains("Hata(super::count(s).map(|v| out[0] = v).err())"));
+        assert!(o.wrap.contains("Ok(o[0])"));
         assert!(o.wrap.contains("pub struct Body(u64);"));
         assert!(o.rust.contains("position(|x| *x == v)"));
     }

@@ -728,6 +728,17 @@ fn has_rattle_feature(dir: &Path) -> bool {
 }
 
 /// Crate ya da altındaki bir crate köprüden yabancı kod çağırıyor mu.
+/// `name` ve altındaki köprülü crate'ler (her biri bir kez).
+fn bridged_below(name: &str, by_name: &HashMap<&str, &Info>, out: &mut Vec<String>) {
+    let i = by_name[name];
+    if i.bridged && !out.contains(&i.name) {
+        out.push(i.name.clone());
+    }
+    for d in &i.path_deps {
+        bridged_below(d, by_name, out);
+    }
+}
+
 fn foreign_below(name: &str, by_name: &HashMap<&str, &Info>) -> bool {
     let i = by_name[name];
     i.bridged || i.path_deps.iter().any(|d| foreign_below(d, by_name))
@@ -903,13 +914,30 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             rdeps.push(l);
         }
         let (_, enabled, optional) = default_features(&i.dir);
+        // Köprülü crate'te yalnız kabuğun kullandığı kütüphane (ör. serde_json) Rattle'a girmez:
+        // Rattle derlemesinde kabuğun yerinde köprü durur.
+        let rattle_text = if i.bridged {
+            let mut fs_ = Vec::new();
+            rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
+            fs_.iter()
+                .filter(|f| {
+                    let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                    !stem.ends_with("_kopru")
+                        && !f.with_file_name(format!("rattle_{stem}.rs")).exists()
+                })
+                .filter_map(|f| fs::read_to_string(f).ok())
+                .collect::<String>()
+        } else {
+            String::new()
+        };
         for e in &i.ext {
             // Varsayılan derlemede kapalı isteğe bağlı bağımlılık Rattle'a da girmez.
             if optional.contains(&e.package) && !enabled.contains(&e.package) {
                 continue;
             }
             // Rattle'a çevrilmiş kütüphane (rattle-tr `kutuphaneler/`): Rattle tarafı onu kullanır.
-            if module_dir.parent().is_some_and(|r| {
+            if (!i.bridged || rattle_text.contains(e.key.as_str()))
+                && module_dir.parent().is_some_and(|r| {
                 r.join("kutuphaneler")
                     .join(&e.package)
                     .join("BUILD.bazel")
@@ -1027,7 +1055,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 "\nrattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n"
             );
         }
-        if !i.bridged {
+        // Köprülü crate de kanıtlanır: kabuğun fonksiyonları kanıtsız kabul edilir (`rust_deps`).
+        {
             let kdeps: Vec<String> = deps
                 .iter()
                 .map(|d| {
@@ -1038,7 +1067,6 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     }
                 })
                 .collect();
-            let all_pure = i.path_deps.iter().all(|d| !by_name[d.as_str()].bridged);
             // Çevrilmiş kütüphanenin kanıtlı hedefi yoksa (ör. kanıtı elle sözleşme ister) bu da kanıtlanamaz.
             let libs_proved = kdeps
                 .iter()
@@ -1052,18 +1080,30 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                             .is_ok_and(|t| t.contains(&format!("name = \"{name}\"")))
                     })
                 });
-            if all_pure && libs_proved {
+            if libs_proved {
                 // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
                 // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
                 let _ = write!(
                     b,
-                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}    root = \"src/lib.rs\",\n    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
+                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
                     list(&kdeps)
                 );
                 if tests {
+                    // Köprü çağıran crate'in kanıtlı testi, köprülerin (sözleşmesiz) dış fonksiyonlarını
+                    // kanıtsız kabul eder: Rattle bunu `axioms` ile açıkça ister.
+                    let axioms = if test_cc.is_empty() {
+                        String::new()
+                    } else {
+                        let mut names = vec![];
+                        bridged_below(&i.name, &by_name, &mut names);
+                        format!(
+                            "    axioms = [{}],\n",
+                            names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
+                        )
+                    };
                     let _ = write!(
                         b,
-                        "\nrattle_test(\n    name = \"{n}_kanitli_test\",\n    size = \"large\",\n    crate = \":{n}.kanitli\",\n)\n"
+                        "\nrattle_test(\n    name = \"{n}_kanitli_test\",\n    size = \"large\",\n{axioms}{test_cc}    crate = \":{n}.kanitli\",\n)\n"
                     );
                 }
             }

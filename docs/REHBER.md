@@ -168,7 +168,7 @@ yapılarını ve fonksiyonlarını okur, yanına üç dosya yazar:
 - `rattle_<kabuk>.rs`: Rattle derlemesinde kabuğun yerine geçen, aynı arayüzü köprüden geçiren dosya.
 
 Kalıplar: dizi → dilim; dizi dilimi ya da vektörü → düz dilim; dizi ya da demet dönüşü → çıkış
-dilimi; `Result<(), String>` → `Hata`; `Result<Tip, String>` → `<Tip>Sonuc`; `String` dönüşü →
+dilimi; `Result<(), String>` → `Hata`; `Result<sayı, String>` → `Hata` ve tek sayılık çıkış dilimi; `Result<Tip, String>` → `<Tip>Sonuc`; `String` dönüşü →
 `Metin`; `Copy` yapı → `u64` numara (Rust tarafında bir tabloda). Desteklenmeyen bir tip (ör.
 `Option`, genel fonksiyonlar, `Clone` gibi türetmeler) ekrana "elle" diye yazılır; Rattle tarafında o
 fonksiyon `unimplemented!` ile yer alır, derleme yine geçer.
@@ -176,6 +176,11 @@ fonksiyon `unimplemented!` ile yer alır, derleme yine geçer.
 Komut, crate köküne (lib.rs) eklenecek satırları ve Cargo özelliklerini (`kopru`, `kopru-dene`,
 `rattle`) yazdırır. `cargo test --features kopru-dene` crate'in kendi testlerini köprüden geçirir:
 Rattle derleyicisi olmadan köprünün doğru olduğu böyle sınanır.
+
+Köprülü crate de kanıtlanır (`<ad>.kanitli`): kabuğun fonksiyonları sözleşmesiz, kanıtsız kabul edilir;
+kanıtlı test bunları `axioms` ile açıkça sayar. Yalnız kabuğun kullandığı kütüphane (ör. serde ile
+serde_json) Rattle tarafına bağımlılık olarak girmez ve kabuktaki türetmeler açılmaz. Böylece serde
+kullanan bir uygulamanın kendi kodu kanıtlanır, serde Rust'ta güvenilen kod olarak kalır.
 
 Sınırlar: kabuk crate kökünde bir modül olmalı (iç içe modüldeki kabuğun `kopru`'su köke açılamaz);
 crate başına bir kabuk; `Copy` numara tablosu hiç küçülmez.

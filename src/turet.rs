@@ -504,6 +504,8 @@ pub(crate) fn expand_serde(
     rs_files(&src, &mut files);
     let uses: Vec<PathBuf> = files
         .into_iter()
+        // Kabuk Rust'ta kalır (Rattle'da yerine köprü girer): türetmeleri açmaya gerek yok.
+        .filter(|f| f.file_stem().is_none_or(|s| s != "kabuk"))
         .filter(|f| {
             fs::read_to_string(f)
                 .is_ok_and(|t| t.contains("Serialize") || t.contains("Deserialize"))
