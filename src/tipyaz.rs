@@ -26,6 +26,8 @@ struct Cast {
 struct Fork {
     call: (usize, usize),
     recv: (usize, usize),
+    /// Metot adının (`fork`) başladığı bayt: rust-analyzer'a tanımı buradan sorulur.
+    method: usize,
     /// `try_fork` mu; alıcı yazarken paranteze alınmalı mı.
     try_: bool,
     paren: bool,
@@ -35,6 +37,8 @@ struct Finder<'a> {
     t: &'a Text<'a>,
     out: Vec<Cast>,
     forks: Vec<Fork>,
+    /// Dosyadaki genel tip parametrelerinin adları (`fn f<R: SeedableRng>` → `R`).
+    generics: HashSet<String>,
 }
 
 impl<'ast> Visit<'ast> for Finder<'_> {
@@ -62,21 +66,54 @@ impl<'ast> Visit<'ast> for Finder<'_> {
                     &*m.receiver,
                     Path(_) | Field(_) | MethodCall(_) | Call(_) | Index(_) | Paren(_)
                 );
-                self.forks.push(Fork { call, recv, try_: name == "try_fork", paren });
+                let method = self.t.extent(m.method.to_token_stream()).0;
+                self.forks.push(Fork { call, recv, method, try_: name == "try_fork", paren });
             }
         }
         visit::visit_expr_method_call(self, m);
     }
+
+    fn visit_type_param(&mut self, p: &'ast syn::TypeParam) {
+        self.generics.insert(p.ident.to_string());
+        visit::visit_type_param(self, p);
+    }
 }
 
-fn forks(text: &str) -> Vec<Fork> {
+/// Dosyadaki fork çağrıları ve genel tip parametrelerinin adları.
+fn forks(text: &str) -> (Vec<Fork>, HashSet<String>) {
     let Ok(ast) = syn::parse_file(text) else {
-        return vec![];
+        return (vec![], HashSet::new());
     };
     let t = Text::new(text);
-    let mut f = Finder { t: &t, out: vec![], forks: vec![] };
+    let mut f = Finder { t: &t, out: vec![], forks: vec![], generics: HashSet::new() };
     f.visit_file(&ast);
-    f.forks
+    (f.forks, f.generics)
+}
+
+/// `fork`'un tanımı (`file` içinde `at` baytı) `SeedableRng` trait'inin kendi varsayılan gövdesi mi?
+/// Değilse bir tip `fork`'u kendi gövdesiyle yeniden yazmıştır: `from_rng`'ye çevirmek davranışı değiştirir.
+fn is_default_fork(file_text: &str, at: usize) -> bool {
+    struct T<'a> {
+        t: &'a Text<'a>,
+        at: usize,
+        hit: bool,
+    }
+    impl<'ast> Visit<'ast> for T<'_> {
+        fn visit_item_trait(&mut self, tr: &'ast syn::ItemTrait) {
+            if tr.ident == "SeedableRng" {
+                let (s, e) = self.t.extent(tr.to_token_stream());
+                self.hit |= s <= self.at && self.at < e;
+            }
+            visit::visit_item_trait(self, tr);
+        }
+    }
+    let Ok(ast) = syn::parse_file(file_text) else {
+        return false;
+    };
+    let t = Text::new(file_text);
+    let mut v = T { t: &t, at, hit: false };
+    v.visit_file(&ast);
+    v.hit
 }
 
 /// fork düzeltmesi: alıcının tipi `T` ya da `&mut T`, çağrının tipi `T` (fork) ya da `Result<T, _>`
@@ -109,7 +146,7 @@ fn casts(text: &str) -> Vec<Cast> {
         return vec![];
     };
     let t = Text::new(text);
-    let mut f = Finder { t: &t, out: vec![], forks: vec![] };
+    let mut f = Finder { t: &t, out: vec![], forks: vec![], generics: HashSet::new() };
     f.visit_file(&ast);
     f.out
 }
@@ -151,7 +188,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
         files.retain(|f| {
             !is_shell(&f.to_string_lossy())
                 && fs::read_to_string(f)
-                    .is_ok_and(|t| !casts(&t).is_empty() || !forks(&t).is_empty())
+                    .is_ok_and(|t| !casts(&t).is_empty() || !forks(&t).0.is_empty())
         });
         if !files.is_empty() {
             work.push((c, files));
@@ -167,6 +204,8 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
         let mut done: Vec<(PathBuf, String, Vec<Edit>)> = Vec::new();
         let mut unknown = 0;
         let mut fork_unknown = 0;
+        // Kendi fork'u olan ya da genel tipteki çağrılar: (dosya:satır, neden).
+        let mut fork_kept: Vec<String> = Vec::new();
         for f in files {
             let f = fs::canonicalize(&f).unwrap_or(f);
             let text = fs::read_to_string(&f).unwrap();
@@ -181,16 +220,37 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                     None => unknown += 1,
                 }
             }
-            for fk in forks(&text) {
+            let (fks, generics) = forks(&text);
+            for fk in fks {
                 // İçinde başka düzeltme olan (ya da başkasının içinde kalan) çağrıya dokunma.
                 if edits.iter().any(|(s, e, _)| *s < fk.call.1 && fk.call.0 < *e) {
                     continue;
                 }
                 let recv_ty = ra.expr_type(&f, &text, fk.recv.0, fk.recv.1);
                 let call_ty = ra.expr_type(&f, &text, fk.call.0, fk.call.1);
-                match recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c)) {
-                    Some(e) => edits.push(e),
-                    None => fork_unknown += 1,
+                let Some(e) = recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c))
+                else {
+                    fork_unknown += 1;
+                    continue;
+                };
+                let line = text[..fk.call.0].matches('\n').count() + 1;
+                let at = format!("{}:{line}", f.strip_prefix(root).unwrap_or(&f).display());
+                // `<T>::` içindeki tip: genel parametreyse hangi gövdenin çalışacağı derlemede belli olur.
+                let ty = e.2[1..e.2.find(">::").unwrap_or(1)].to_string();
+                if ty == "Self" || generics.contains(&ty) {
+                    fork_kept.push(format!("{at} (genel tip `{ty}`: bir tip fork'u yeniden yazmış olabilir)"));
+                    continue;
+                }
+                // fork'un tanımı SeedableRng'nin varsayılan gövdesi değilse tip onu yeniden yazmıştır.
+                match ra.definition(&f, &text, fk.method) {
+                    Some((df, dat)) if fs::read_to_string(&df).is_ok_and(|t| is_default_fork(&t, dat)) => {
+                        edits.push(e)
+                    }
+                    Some((df, _)) => fork_kept.push(format!(
+                        "{at} (`{ty}` fork'u kendi gövdesiyle yazmış: {})",
+                        df.display()
+                    )),
+                    None => fork_kept.push(format!("{at} (fork'un tanımı bulunamadı)")),
                 }
             }
             if !edits.is_empty() {
@@ -238,6 +298,9 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             written += edits.len();
         }
         written -= forked;
+        for k in &fork_kept {
+            report.push(format!("`{}`: fork çevrilmedi, elle bakılmalı: {k}", c.name));
+        }
         if forked + fork_unknown > 0 {
             report.push(format!(
                 "`{}`: {forked} fork/try_fork çağrısı from_rng'ye çevrildi{}",
@@ -290,8 +353,9 @@ mod tests {
     #[test]
     fn fork_çağrıları() {
         let src = "fn f(a: &mut X, mut b: Y) { let c = a.fork(); let d = b.try_fork(); let e = (a).fork(); p.fork(1); }";
-        let fs = forks(src);
+        let (fs, _) = forks(src);
         assert_eq!(fs.len(), 3);
+        assert_eq!(&src[fs[0].method..fs[0].method + 4], "fork");
         let e0 = fork_edit(src, &fs[0], "&mut X", "X").unwrap();
         assert_eq!(e0.2, "<X>::from_rng(&mut *a)");
         assert_eq!(&src[e0.0..e0.1], "a.fork()");
@@ -301,6 +365,15 @@ mod tests {
         assert!(fork_edit(src, &fs[0], "&mut X", "Pid").is_none());
         assert!(fork_edit(src, &fs[1], "Y", "Result<YY, E>").is_none());
         assert!(fork_edit(src, &fs[0], "&mut {unknown}", "{unknown}").is_none());
+    }
+
+    #[test]
+    fn varsayılan_fork() {
+        let src = "pub trait SeedableRng { fn fork(&mut self) -> Self { todo!() } }\nimpl SeedableRng for X { fn fork(&mut self) -> Self { X } }";
+        assert!(is_default_fork(src, src.find("fork").unwrap()));
+        assert!(!is_default_fork(src, src.rfind("fork").unwrap()));
+        let (_, g) = forks("fn f<R: SeedableRng>(r: &mut R) -> R { r.fork() }");
+        assert!(g.contains("R"));
     }
 
     #[test]

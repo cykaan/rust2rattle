@@ -267,6 +267,12 @@ aktaramıyor. Gövdeleri zaten tam olarak bu çağrı, yani davranış değişme
 alıcı `&mut T` ise `&mut *x` yazılır. Çağrının tipi alıcınınkiyle uyuşmazsa (başka bir `fork` metodu)
 dokunulmaz. Denemede dört çağrının dördü çevrildi, program aynı sayıları üretti.
 
+Bir tip `fork`'u kendi gövdesiyle yeniden yazmışsa çevirmek o gövdeyi atlar. Bunu yakalamak için her
+çağrıda rust-analyzer'a `fork`'un tanımı sorulur (goto-definition). Tanım `SeedableRng` trait'inin
+kendi varsayılan gövdesiyse çevrilir; bir `impl` içindeyse çevrilmez. Alıcı genel bir tipse (`fn f<R:
+SeedableRng>`) hangi gövdenin çalışacağı derlemede belli olur, o da çevrilmez. İkisi de raporda
+"elle bakılmalı" diye, dosya ve satırıyla yazılır.
+
 ## Derleme betiğini sabitlemek (`betik`, `pin`)
 
 Rattle'da `build.rs` yok. Betiklerin çoğu yalnız derleyicinin sürümünü yoklar ve

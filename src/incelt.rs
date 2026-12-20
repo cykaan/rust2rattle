@@ -181,6 +181,22 @@ impl Ra {
         Some(body.trim().to_string())
     }
 
+    /// `at` baytındaki adın tanımı: dosya ve o dosyadaki bayt konumu (rust-analyzer'ın goto-definition'ı).
+    pub(crate) fn definition(&mut self, path: &Path, text: &str, at: usize) -> Option<(PathBuf, usize)> {
+        self.set(path, text);
+        let r = self.request(
+            "textDocument/definition",
+            json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}),
+        );
+        // Cevap tek Location, Location dizisi ya da LocationLink dizisi olabilir.
+        let l = if r.is_array() { r.get(0)?.clone() } else { r };
+        let u = l.get("targetUri").or_else(|| l.get("uri"))?.as_str()?;
+        let range = l.get("targetSelectionRange").or_else(|| l.get("range"))?;
+        let file = PathBuf::from(u.strip_prefix("file://")?);
+        let t = fs::read_to_string(&file).ok()?;
+        Some((file, from_lsp(&t, &range["start"])?))
+    }
+
     /// `start..end` baytlarını fonksiyona çıkarır; dosyanın yeni metnini döndürür.
     fn extract(&mut self, path: &Path, text: &str, start: usize, end: usize) -> Option<String> {
         self.set(path, text);
