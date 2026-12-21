@@ -2470,7 +2470,7 @@ pub(crate) fn gate_proc_macro_reexports(root: &Path) -> Vec<String> {
 }
 
 /// Crate'in doğrudan bağımlılıklarından proc makro olanların kütüphane adları (`cargo metadata`).
-fn proc_macro_deps(dir: &Path) -> Vec<String> {
+pub(crate) fn proc_macro_deps(dir: &Path) -> Vec<String> {
     let Ok(o) = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
         .args(["metadata", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-gnu", "--manifest-path"])
         .arg(dir.join("Cargo.toml"))

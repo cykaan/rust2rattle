@@ -1243,9 +1243,19 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         } else {
             format!("    aliases = {{\n{}    }},\n", aliases.concat())
         };
+        // Bazel proc-macro bağımlılığını `deps`'te istemez (thiserror'ın `thiserror-impl`'i): `proc_macro_deps`.
+        let pms = crate::ayikla::proc_macro_deps(&i.dir);
+        let (pm_deps, rdeps): (Vec<String>, Vec<String>) = rdeps.into_iter().partition(|l| {
+            l.strip_prefix("@crates//:").is_some_and(|p| pms.contains(&p.replace('-', "_")))
+        });
+        let pm_text = if pm_deps.is_empty() {
+            String::new()
+        } else {
+            format!("    proc_macro_deps = {},\n", list(&pm_deps))
+        };
         let _ = write!(
             b,
-            "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
+            "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
             if i.bridged {
                 "gerçek kabuk ve Rattle'ın çağırdığı köprü."
             } else {
