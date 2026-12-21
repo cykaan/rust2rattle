@@ -309,5 +309,5 @@ asks. The name and logo are covered by [TRADEMARKS.md](TRADEMARKS.md). Rattle is
 is not made or endorsed by Anthropic.
 
 <p align="center">
-  Made by <a href="https://github.com/cykaan">Kaan</a>
+  Made by <a href="https://github.com/cykaan">Kaan</a> · built with cumo
 </p>
