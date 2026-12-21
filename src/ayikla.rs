@@ -1441,6 +1441,24 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
             if found.0.is_empty() {
                 continue;
             }
+            // Aynı trait'in her tipe uygulanan impl'i (`impl<'a, T: Error + 'a> AsDynError<'a> for T`): Rattle'da
+            // `&dyn Error` de `Error` olduğundan `&dyn` ikizi onunla çakışır (thiserror) — ikiz yazılmaz, `dyn` impl'i
+            // Rattle'da yalnız kapanır (işini genel impl görür).
+            let blanket: HashSet<String> = ast
+                .items
+                .iter()
+                .filter_map(|it| {
+                    let syn::Item::Impl(im) = it else { return None };
+                    let (_, path, _) = im.trait_.as_ref()?;
+                    let syn::Type::Path(tp) = &*im.self_ty else { return None };
+                    let id = tp.path.get_ident()?;
+                    im.generics
+                        .type_params()
+                        .any(|g| g.ident == *id)
+                        .then(|| path.segments.last().map(|s| s.ident.to_string()))
+                        .flatten()
+                })
+                .collect();
             let lines: Vec<&str> = text.lines().collect();
             let mut ls: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
             let mut n = 0;
@@ -1448,6 +1466,26 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
             found.0.sort_by_key(|(s, _, _)| std::cmp::Reverse(*s));
             for (start, end, ty) in found.0 {
                 let block: Vec<String> = lines[start - 1..end].iter().map(|l| l.to_string()).collect();
+                if ty == "dyn" {
+                    let head = block.join("\n");
+                    let head = &head[..head.find('{').unwrap_or(head.len())];
+                    let tr_name = head
+                        .rfind(" for dyn")
+                        .and_then(|p| head[..p].split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty() && w.chars().next().is_some_and(|c| c.is_uppercase())).last());
+                    if let Some(name) = tr_name
+                        && blanket.contains(name)
+                    {
+                        let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                        let mut new = vec![
+                            format!("{indent}// rattle-tr: Rattle'da `&dyn` ikizi genel impl'le çakışır; işini genel impl görür (rust2rattle)."),
+                            format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"),
+                        ];
+                        new.extend(block);
+                        ls.splice(start - 1..end, new);
+                        n += 1;
+                        continue;
+                    }
+                }
                 let Some(copy) = ref_impl(&block, &ty) else { continue };
                 let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
                 let mut new = vec![format!("{indent}#[cfg(not(feature = \"rattle\"))]")];
@@ -2789,6 +2827,213 @@ pub(crate) fn gate_arch_uses(root: &Path) -> Vec<String> {
                 fs::write(c.dir.join("Cargo.toml"), m).ok();
             }
             out.push(format!("{}: `core::arch` kullanan öğeler kapatılamadı (derlenmedi), dokunulmadı", c.name));
+        }
+    }
+    out
+}
+
+/// `compile_error!("... with \
+///     `chacha20_backend = "avx512"` configuration option");` (chacha20): tırnaklar kaçışsız, Rust bunu üç
+/// belirteç olarak okur (dize, ad, dize) ve koşul kapalıyken sorun etmez; Rattle'ın sözcük çözümleyicisi okuyamıyor.
+/// Aynı ileti tek bir düzgün dizeye yazılır (iç tırnaklar kaçışlı, satır devamı kaldırılmış). İki derlemede aynı.
+#[cfg(test)]
+fn fix_compile_error_strings_inner_for_test(args: &str) -> Option<String> {
+    fixed_ce(args)
+}
+
+fn fixed_ce(args: &str) -> Option<String> {
+        let a = args.trim();
+        if syn::parse_str::<syn::LitStr>(a).is_ok() || !a.starts_with('"') || !a.ends_with('"') || a.len() < 2 {
+            return None;
+        }
+        let inner = &a[1..a.len() - 1];
+        let mut s = String::new();
+        let mut chars = inner.chars().peekable();
+        let mut prev_bs = false;
+        while let Some(ch) = chars.next() {
+            if ch == '\\' && !prev_bs && chars.peek() == Some(&'\n') {
+                chars.next();
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                continue;
+            }
+            if ch == '"' && !prev_bs {
+                s.push('\\');
+            }
+            prev_bs = ch == '\\' && !prev_bs;
+            s.push(ch);
+        }
+        let lit = format!("\"{s}\"");
+        syn::parse_str::<syn::LitStr>(&lit).ok().map(|_| lit)
+}
+
+pub(crate) fn fix_compile_error_strings(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in &files {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("compile_error!(") {
+                continue;
+            }
+            let mut res = String::with_capacity(text.len());
+            let mut rest = text.as_str();
+            let mut n = 0;
+            while let Some(i) = rest.find("compile_error!(") {
+                let open = i + "compile_error!(".len();
+                res.push_str(&rest[..open]);
+                let after = &rest[open..];
+                // kapanış: `);` (dize içindeki `)` ileti metninde olabilir; ilk `");` aranır)
+                let Some(j) = after.find("\");").map(|j| j + 1) else {
+                    rest = after;
+                    continue;
+                };
+                match fixed_ce(&after[..j]) {
+                    Some(lit) => {
+                        res.push_str(&lit);
+                        n += 1;
+                    }
+                    None => res.push_str(&after[..j]),
+                }
+                rest = &after[j..];
+            }
+            res.push_str(rest);
+            if n > 0 {
+                fs::write(f, res).ok();
+                out.push(format!("{} {}: {n} `compile_error!` iletisi tek dizeye yazıldı (Rattle okuyamıyordu)", c.name, f.strip_prefix(&c.dir).unwrap_or(f).display()));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests_ce {
+    #[test]
+    fn joins_unescaped() {
+        let a = "\"enable with \\\n    `x = \"avx\"` option\"";
+        let f = super::fix_compile_error_strings_inner_for_test(a);
+        assert_eq!(f.as_deref(), Some("\"enable with `x = \\\"avx\\\"` option\""));
+    }
+}
+
+/// Rattle kütüphanesindeki trait'lerin `final` (yeniden yazılamaz) yöntemleri: trait adı → yöntem adları.
+fn rattle_final_methods(rattle: &Path) -> std::collections::HashMap<String, HashSet<String>> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rt") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = vec![];
+    walk(&rattle.join("rattle/library"), &mut files);
+    let mut m: std::collections::HashMap<String, HashSet<String>> = std::collections::HashMap::new();
+    for f in files {
+        let Ok(t) = fs::read_to_string(&f) else { continue };
+        let mut current: Option<String> = None;
+        for l in t.lines() {
+            let s = l.trim_start();
+            if !l.is_empty() && !l.starts_with(' ') && !l.starts_with('/') && !l.starts_with('#') {
+                current = None;
+            }
+            let decl = s.strip_prefix("pub ").unwrap_or(s);
+            let decl = decl.strip_prefix("unsafe ").unwrap_or(decl);
+            if let Some(rest) = decl.strip_prefix("trait ") {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                current = Some(name);
+                continue;
+            }
+            if let Some(tr) = &current
+                && let Some(rest) = s.strip_prefix("final ").map(|r| r.strip_prefix("unsafe ").unwrap_or(r))
+                && let Some(rest) = rest.strip_prefix("fn ")
+            {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                m.entry(tr.clone()).or_default().insert(name);
+            }
+        }
+    }
+    m
+}
+
+/// Rattle'da `final` olan trait yöntemlerinin kendi yazılmış sürümleri (hashbrown'ın `Iterator::fold`'u) Rattle
+/// derlemesinde kapanır; trait'in sağladığı aynı sonucu verir (yalnız hız farkı). `clone_from` ayrı kuralda.
+pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
+    let finals = rattle_final_methods(rattle);
+    if finals.is_empty() {
+        return vec![];
+    }
+    struct Hits<'a>(&'a std::collections::HashMap<String, HashSet<String>>, Vec<(usize, String)>);
+    impl<'ast> syn::visit::Visit<'ast> for Hits<'_> {
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            use syn::spanned::Spanned;
+            if crate::uyum::off_in_rattle(&i.attrs) {
+                return;
+            }
+            let Some(tr) = i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).map(|s| s.ident.to_string()) else {
+                return syn::visit::visit_item_impl(self, i);
+            };
+            if let Some(names) = self.0.get(&tr) {
+                for it in &i.items {
+                    let syn::ImplItem::Fn(f) = it else { continue };
+                    let n = f.sig.ident.to_string();
+                    if n == "clone_from" || !names.contains(&n) || crate::uyum::off_in_rattle(&f.attrs) {
+                        continue;
+                    }
+                    let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
+                    self.1.push((start.min(f.sig.span().start().line), format!("{tr}::{n}")));
+                }
+            }
+            syn::visit::visit_item_impl(self, i);
+        }
+    }
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut h = Hits(&finals, vec![]);
+            syn::visit::Visit::visit_file(&mut h, &ast);
+            if h.1.is_empty() {
+                continue;
+            }
+            h.1.sort();
+            h.1.dedup_by_key(|x| x.0);
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            for (line, what) in h.1.iter().rev() {
+                let indent: String = ls[line - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(line - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `{what}` final; trait'inki aynı sonucu verir"));
+            }
+            let _ = fs::write(f, ls.join("\n") + "\n");
+            touched = true;
+            let mut kinds: Vec<&str> = h.1.iter().map(|(_, w)| w.as_str()).collect();
+            kinds.sort();
+            kinds.dedup();
+            out.push(format!(
+                "{} {}: {} final yöntem yazımı Rattle derlemesinde kapalı ({})",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display(),
+                h.1.len(),
+                kinds.join(", ")
+            ));
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
         }
     }
     out

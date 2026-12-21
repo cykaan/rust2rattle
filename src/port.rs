@@ -111,6 +111,7 @@ pub(crate) fn run(
         .collect();
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::drop_doc_includes(&root));
+    gated.extend(crate::ayikla::fix_compile_error_strings(&root));
     gated.extend(crate::ayikla::qualify_thread_locals(&root));
     gated.extend(crate::ayikla::gate_proc_macro_reexports(&root));
     gated.extend(crate::ayikla::fn_addr_casts(&root));
@@ -150,6 +151,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
     gated.extend(crate::ayikla::strip_non_ascii_tests(&root));
     gated.extend(crate::ayikla::gate_clone_from(&root));
+    gated.extend(crate::ayikla::gate_final_overrides(&root, &rattle));
     gated.extend(crate::ayikla::gate_debug_raw_ptrs(&root));
     gated.extend(crate::ayikla::gate_unsized_trait_arg_macros(&root));
     gated.extend(crate::ayikla::gate_packed(&root));
