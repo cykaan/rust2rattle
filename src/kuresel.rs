@@ -209,7 +209,7 @@ fn rewrite(
 }
 
 /// Dosyanın iç özniteliklerinin (`#![..]`, `//!` belgeleri) bittiği yer: ilk öğeden önce, onların hemen sonrası.
-fn header_end(t: &str) -> usize {
+pub(crate) fn header_end(t: &str) -> usize {
     let Ok(f) = syn::parse_file(t) else { return 0 };
     let last = f.attrs.iter().map(|a| a.span().end().line).max().unwrap_or(0);
     t.split_inclusive('\n').take(last).map(str::len).sum()

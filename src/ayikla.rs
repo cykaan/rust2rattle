@@ -2360,3 +2360,295 @@ fn replace_word(s: &str, name: &str, full: &str) -> String {
     out.push_str(rest);
     out
 }
+
+/// Proc makro crate'inin yeniden ihracı (`pub use thiserror_impl::*;`): Rattle'da proc makro yok, o crate Rattle
+/// derlemesine girmiyor ("nothing named `thiserror_impl` is in scope", ikinci ölçüm 21 Ara). Türetmeleri kullanan
+/// crate'ler onları port sırasında düz koda açtığı için Rattle tarafında bu ihraca ihtiyaç yok; satır yalnız
+/// Rattle'da kapanır.
+pub(crate) fn gate_proc_macro_reexports(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let names = proc_macro_deps(&c.dir);
+        if names.is_empty() {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            let mut n = 0;
+            let mut i = 0;
+            while i < ls.len() {
+                let t = ls[i].trim_start();
+                let body = t.strip_prefix("pub ").unwrap_or(t);
+                let body = body.strip_prefix("pub(crate) ").unwrap_or(body);
+                let hit = body.strip_prefix("use ").is_some_and(|r| {
+                    let r = r.trim_start_matches("::");
+                    names.iter().any(|nm| r.starts_with(&format!("{nm}::")) || r.starts_with(&format!("{nm};")))
+                });
+                let prev = if i > 0 { ls[i - 1].trim() } else { "" };
+                if hit && !prev.contains("not(feature = \"rattle\")") {
+                    // Rust'taki denetimler (`r2r_rustc`) ihracı görmeye devam eder: crate'in kendi testleri türetmeyi kullanır.
+                    let indent: String = ls[i].chars().take_while(|ch| ch.is_whitespace()).collect();
+                    ls.insert(i, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))] // rattle-tr: proc makro crate'i Rattle'da yok"));
+                    n += 1;
+                    i += 1;
+                }
+                i += 1;
+            }
+            if n > 0 {
+                fs::write(f, ls.join("\n") + "\n").ok();
+                touched = true;
+                out.push(format!(
+                    "{} {}: {n} proc makro yeniden ihracı Rattle derlemesinde kapalı",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            crate::sistem::ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// Crate'in doğrudan bağımlılıklarından proc makro olanların kütüphane adları (`cargo metadata`).
+fn proc_macro_deps(dir: &Path) -> Vec<String> {
+    let Ok(o) = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["metadata", "--format-version", "1", "--filter-platform", "x86_64-unknown-linux-gnu", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return vec![];
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&o.stdout) else { return vec![] };
+    let Some(pkgs) = v.get("packages").and_then(|p| p.as_array()) else { return vec![] };
+    let own = pkgs.iter().find(|p| {
+        p.get("manifest_path").and_then(|m| m.as_str()).is_some_and(|m| Path::new(m) == dir.join("Cargo.toml"))
+    });
+    let Some(own) = own else { return vec![] };
+    let dep_names: HashSet<String> = own
+        .get("dependencies")
+        .and_then(|d| d.as_array())
+        .map(|a| a.iter().filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
+        .unwrap_or_default();
+    let mut out = vec![];
+    for p in pkgs {
+        let Some(name) = p.get("name").and_then(|n| n.as_str()) else { continue };
+        if !dep_names.contains(name) {
+            continue;
+        }
+        let is_pm = p.get("targets").and_then(|t| t.as_array()).is_some_and(|ts| {
+            ts.iter().any(|t| t.get("kind").and_then(|k| k.as_array()).is_some_and(|k| k.iter().any(|x| x == "proc-macro")))
+        });
+        if is_pm {
+            out.push(name.replace('-', "_"));
+        }
+    }
+    out
+}
+
+/// Fonksiyonun adresini sayıya çevirme (`let f = generate_global_seed; .. f as usize`): Rattle'da fonksiyon
+/// değeri bir kapanış, sayıya çevrilemez ("expected `usize`, found `{closure}`", foldhash). Rattle derlemesinde
+/// o değişken, fonksiyonun yolundan türeyen sabit bir sayı olur. Yalnız bu kalıp: değişken başka hiçbir yerde
+/// fonksiyon olarak kullanılmıyorsa (çağrılmıyorsa). Anlam: adres yalnız sayı olarak kullanılıyor (foldhash'te tohum).
+pub(crate) fn fn_addr_casts(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut fns: HashSet<String> = HashSet::new();
+        let texts: Vec<(PathBuf, String)> = files
+            .iter()
+            .filter(|f| !crate::is_shell(&f.display().to_string()))
+            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
+            .collect();
+        for (_, t) in &texts {
+            for l in t.lines() {
+                let l = l.trim_start();
+                let l = l.strip_prefix("pub(crate) ").or_else(|| l.strip_prefix("pub ")).unwrap_or(l);
+                let l = l.strip_prefix("const ").unwrap_or(l);
+                if let Some(r) = l.strip_prefix("fn ") {
+                    let name: String = r.chars().take_while(|ch| ch.is_alphanumeric() || *ch == '_').collect();
+                    fns.insert(name);
+                }
+            }
+        }
+        let mut touched = false;
+        for (f, text) in &texts {
+            let lines: Vec<&str> = text.lines().collect();
+            let mut new: Vec<String> = vec![];
+            let mut n = 0;
+            for (i, l) in lines.iter().enumerate() {
+                let t = l.trim();
+                // `let NAME = FN;`
+                let hit = t.strip_prefix("let ").and_then(|r| r.strip_suffix(';')).and_then(|r| r.split_once(" = ")).filter(|(name, val)| {
+                    let name = name.trim();
+                    fns.contains(val.trim())
+                        && name.chars().all(|ch| ch.is_alphanumeric() || ch == '_')
+                        && text.contains(&format!("{name} as usize"))
+                        && !text.contains(&format!("{name}("))
+                });
+                if let Some((name, val)) = hit {
+                    let indent: String = l.chars().take_while(|ch| ch.is_whitespace()).collect();
+                    let h = val.trim().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+                    new.push(format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
+                    new.push(l.to_string());
+                    new.push(format!(
+                        "{indent}// rattle-tr: Rattle'da fonksiyon sayıya çevrilemez; adres yerine yoldan türeyen sabit (yalnız sayı olarak kullanılıyor)."
+                    ));
+                    new.push(format!("{indent}#[cfg(all(feature = \"rattle\", not(r2r_rustc)))]"));
+                    new.push(format!("{indent}let {}: usize = {:#x}u64 as usize;", name.trim(), h));
+                    n += 1;
+                    let _ = i;
+                    continue;
+                }
+                new.push(l.to_string());
+            }
+            if n > 0 {
+                fs::write(f, new.join("\n") + "\n").ok();
+                touched = true;
+                out.push(format!(
+                    "{} {}: {n} fonksiyon adresinin sayıya çevrilmesi Rattle'da sabit sayı",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            crate::sistem::ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
+}
+
+/// `NonNull<[u8]>` (ayırıcının döndürdüğü işaretçi + uzunluk): Rattle'da boyutsuz tipe işaretçi yok (hashbrown'un
+/// `Allocator`'ı, ikinci ölçüm 21 Ara). Crate'e `__r2r_bytes::Bytes` eklenir: Rust'ta aynen `NonNull<[u8]>`, Rattle'da
+/// `(NonNull<u8>, usize)` tutan küçük yapı; ikisinde de `len()` ve `cast()` var. `NonNull::new_unchecked(
+/// slice_from_raw_parts_mut(p, n))` → `Bytes::new(p, n)`. Derlenmezse geri alınır.
+pub(crate) fn byte_slice_ptrs(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let before: Vec<(PathBuf, String)> = files
+            .iter()
+            .filter(|f| !crate::is_shell(&f.display().to_string()))
+            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
+            .collect();
+        if !before.iter().any(|(_, t)| t.contains("NonNull<[u8]>")) {
+            continue;
+        }
+        let lib = c.dir.join("src/lib.rs");
+        let lib_before = fs::read_to_string(&lib).ok();
+        let manifest_before = fs::read_to_string(c.dir.join("Cargo.toml")).ok();
+        let mut n = 0;
+        for (f, t) in &before {
+            let mut nt = t.replace("NonNull<[u8]>", "crate::__r2r_bytes::Bytes");
+            for head in ["NonNull::new_unchecked(core::ptr::slice_from_raw_parts_mut(", "NonNull::new_unchecked(ptr::slice_from_raw_parts_mut("] {
+                while let Some(i) = nt.find(head) {
+                    let args_start = i + head.len();
+                    // iç çağrının kapanışı, sonra dıştakinin
+                    let mut depth = 1;
+                    let mut end = None;
+                    for (k, ch) in nt[args_start..].char_indices() {
+                        match ch {
+                            '(' => depth += 1,
+                            ')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(args_start + k);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(e) = end else { break };
+                    let rest = nt[e + 1..].trim_start();
+                    if !rest.starts_with(')') {
+                        break;
+                    }
+                    let close = e + 1 + nt[e + 1..].find(')').unwrap();
+                    let args = nt[args_start..e].to_string();
+                    nt.replace_range(i..close + 1, &format!("<crate::__r2r_bytes::Bytes as crate::__r2r_bytes::New>::from_raw_len({args})"));
+                    n += 1;
+                }
+            }
+            if nt != *t {
+                fs::write(f, nt).ok();
+            }
+        }
+        if let Some(lt) = &lib_before {
+            let at = crate::kuresel::header_end(lt);
+            let mut nl = lt.clone();
+            nl.insert_str(at, BYTES_MOD);
+            fs::write(&lib, nl).ok();
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        crate::sistem::ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        if !crate::sabit::checks_ok(root, &c.pkg) {
+            for (f, t) in &before {
+                fs::write(f, t).ok();
+            }
+            if let Some(l) = &lib_before {
+                fs::write(&lib, l).ok();
+            }
+            if let Some(m) = &manifest_before {
+                fs::write(c.dir.join("Cargo.toml"), m).ok();
+            }
+            out.push(format!("{}: `NonNull<[u8]>` Rattle biçimine çevrilemedi (derlenmedi), dokunulmadı", c.name));
+            continue;
+        }
+        out.push(format!("{}: `NonNull<[u8]>` Rattle'da işaretçi + uzunluk yapısı ({n} oluşturma yeri)", c.name));
+    }
+    out
+}
+
+const BYTES_MOD: &str = r#"// rust2rattle: `NonNull<[u8]>` Rattle'da yok (boyutsuz tipe işaretçi); Rattle'da işaretçi + uzunluk.
+#[doc(hidden)]
+#[allow(dead_code, unused_imports)]
+pub(crate) mod __r2r_bytes {
+    use core::ptr::NonNull;
+    #[cfg(any(not(feature = "rattle"), r2r_rustc))]
+    pub(crate) type Bytes = NonNull<[u8]>;
+    pub(crate) trait New { unsafe fn from_raw_len(p: *mut u8, n: usize) -> Self; }
+    #[cfg(any(not(feature = "rattle"), r2r_rustc))]
+    impl New for NonNull<[u8]> {
+        #[inline]
+        unsafe fn from_raw_len(p: *mut u8, n: usize) -> Self {
+            unsafe { NonNull::new_unchecked(core::ptr::slice_from_raw_parts_mut(p, n)) }
+        }
+    }
+    #[cfg(all(feature = "rattle", not(r2r_rustc)))]
+    #[derive(Clone, Copy)]
+    pub(crate) struct Bytes { ptr: NonNull<u8>, len: usize }
+    #[cfg(all(feature = "rattle", not(r2r_rustc)))]
+    impl New for Bytes {
+        #[inline]
+        unsafe fn from_raw_len(p: *mut u8, n: usize) -> Self { Bytes { ptr: unsafe { NonNull::new_unchecked(p) }, len: n } }
+    }
+    #[cfg(all(feature = "rattle", not(r2r_rustc)))]
+    impl Bytes {
+        #[inline]
+        pub(crate) fn len(self) -> usize { self.len }
+        #[inline]
+        pub(crate) fn cast<T>(self) -> NonNull<T> { self.ptr.cast() }
+    }
+}
+"#;

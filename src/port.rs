@@ -112,6 +112,9 @@ pub(crate) fn run(
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::drop_doc_includes(&root));
     gated.extend(crate::ayikla::qualify_thread_locals(&root));
+    gated.extend(crate::ayikla::gate_proc_macro_reexports(&root));
+    gated.extend(crate::ayikla::fn_addr_casts(&root));
+    gated.extend(crate::ayikla::byte_slice_ptrs(&root));
     gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
