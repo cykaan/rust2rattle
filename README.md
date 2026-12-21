@@ -45,9 +45,11 @@ with the crate name helps.
   <a href="#will-my-crate-port">Will my crate port?</a> ·
   <a href="#where-should-i-start">Where to start</a> ·
   <a href="#results">Results</a> ·
+  <a href="#case-studies">Case studies</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#commands">Commands</a> ·
-  <a href="#limits">Limits</a>
+  <a href="#limits">Limits</a> ·
+  <a href="#safety">Safety</a>
 </p>
 
 ## Install
@@ -59,6 +61,9 @@ cargo install --git https://github.com/cykaan/rust2rattle
 `thin` also needs `rustup component add rust-analyzer rust-src`. `check` and `port` need a checkout of
 [Rattle](https://github.com/anthropics/rattle) or [rattle-tr](https://github.com/cykaan/rattle-tr); the checkout
 alone is enough, the compiler doesn't have to be built yet.
+
+`shell`, `thin`, `expand`, `cast`, `pin` and `port` edit the crate in place. Commit first, so `git diff` shows
+exactly what changed and `git checkout .` undoes it.
 
 ## Will my crate port?
 
@@ -94,6 +99,47 @@ another crate (*Dışa bağlı*). Then:
 ```sh
 rust2rattle port --rattle ../rattle strsim-0.11.1
 ```
+
+That took 5 seconds. strsim needed no source change, so `port` only added the build files:
+
+```text
+?? .bazelignore
+?? .bazelrc
+?? .bazelversion
+?? BUILD.bazel
+?? MODULE.bazel
+```
+
+`BUILD.bazel` has two Rattle targets per crate: `strsim`, compiled and tested, and `strsim.kanitli`, which is also
+proved free of undefined behaviour. Build them with Rattle's compiler in place:
+
+```sh
+bazel build //...
+bazel test //...    # the .kanitli targets run the proof too
+```
+
+Running `port` a second time changes nothing. A `BUILD.bazel` you wrote yourself (its first line isn't
+`# rust2rattle port üretti`) is left alone.
+
+### What changes in your source
+
+Most crates do need edits. num-traits 0.2.19 has a build script that asks the compiler one question, whether
+`f64::total_cmp` exists, and turns on `has_total_cmp` if it does. Rattle runs no build scripts and treats an
+unknown cfg as off, so it would quietly compile the crate's own backported fallback instead. `pin` runs the script once and writes its
+answer next to each use:
+
+```diff
+-            #[cfg(has_total_cmp)]
++            #[cfg(any(has_total_cmp, feature = "rattle"))]
+             fn total_cmp(&self, other: &Self) -> Ordering {
+ ...
+-            #[cfg(not(has_total_cmp))]
++            #[cfg(not(any(has_total_cmp, feature = "rattle")))]
+             fn total_cmp(&self, other: &Self) -> Ordering {
+```
+
+`cargo build` without the `rattle` feature reads exactly what it read before. `Cargo.toml` gains the empty
+`rattle` feature and a `[package.metadata.rust2rattle]` note that the script is pinned.
 
 ## Where should I start?
 
@@ -131,6 +177,18 @@ The ported libraries, 49 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
+
+## Case studies
+
+- **The real regex.** Until December the table's `regex` was regex-lite under another name. aho-corasick 1.1.5,
+  regex-syntax 0.8.12, regex-automata 0.4.19 and regex 1.13.2 now port with no bridge and no edits to regex's
+  own source; their Rust tests pass unchanged after the port (163, 149, 208 and 7). regex-syntax has compiled
+  and passed its tests in Rattle; the other three are waiting for the next compiler build.
+- **serde_core.** Rattle has no single generic `Cow<T>` or `Box<T>`, only one type per form (`CowStr`,
+  `CowSlice`, `BoxPath` and so on), and serde writes its impls with a macro. `port` opens the crate's own
+  `macro_rules!` and splits each generic impl into those forms. The result writes and reads JSON exactly like
+  upstream serde through serde_json on 22 cases. Proving it is the open problem: it
+  needs about 28 GB of RAM and stops at prover limits described under [rattle-tr](https://github.com/cykaan/rattle-tr).
 
 ## How it works
 
@@ -298,9 +356,21 @@ The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 - Rattle needs x86-64 Linux and about 16 GB of RAM to build. Proving a crate the size of serde_core needs
   about 28 GB (a 32 GB machine; 16 GB with 16 GB swap is not enough).
 
+## Safety
+
+`pin` and `port` run the crate's build script, and every `cargo check` the tool runs compiles the crate's
+build scripts and procedural macros. That is code from the crate, running on your machine with your rights.
+Port crates you would build anyway, or do it in a container.
+
+rust2rattle itself sends nothing anywhere: no telemetry, no account. What reaches the network is Cargo
+fetching the crate's dependencies, as in any build.
+
 ## Contributing
 
-Bug reports with a crate that fails are the most useful thing. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Bug reports with a crate that fails are the most useful thing: the crate name and version are enough to
+reproduce it. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+`cargo test` runs the tool's own tests; `tests/ornek` is a small project with an example of each rule.
 
 ## License
 
