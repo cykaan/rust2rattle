@@ -28,6 +28,7 @@ mod kuresel;
 mod makro;
 mod port;
 mod acici;
+mod dilim;
 mod inek;
 mod sabit;
 mod sistem;

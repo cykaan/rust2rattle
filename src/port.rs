@@ -146,6 +146,8 @@ pub(crate) fn run(
     gated.extend(crate::sabit::run(&root));
     gated.extend(crate::sabit::materialize_trait_defaults(&root));
     gated.extend(crate::sabit::trait_consts_to_fns(&root));
+    gated.extend(crate::dilim::defaults_into_unsized_impls(&root));
+    gated.extend(crate::dilim::slice_size_of_val(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
