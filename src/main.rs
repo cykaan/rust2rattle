@@ -365,6 +365,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
             local_macros: HashSet::new(),
             local_types: HashSet::new(),
             ext_fields: HashMap::new(),
+            enabled: port::default_features(&c.dir).0,
         };
         for (_, ast, ..) in &parsed {
             let mut t = TypeNames(&mut ctx.local_types, &mut ctx.local_macros);
@@ -926,6 +927,9 @@ struct CrateCtx<'a> {
     local_types: HashSet<String>,
     /// Tip → (alan → neden): dış kütüphane tipinde alanlar, örn. `World.world` → rapier3d.
     ext_fields: HashMap<String, HashMap<String, String>>,
+    /// Varsayılanda açık özellikler. Bir kez hesaplanır: hesabı bütün kaynağı çözümler (her fonksiyonda
+    /// yinelenince regex-syntax belleği tüketiyordu).
+    enabled: Vec<String>,
 }
 
 /// Prelude'da olan, glob'dan gelmiş sayılmaması gereken adlar.
@@ -1166,7 +1170,7 @@ impl<'a> BodyVisitor<'a> {
             calls: BTreeSet::new(),
             floats: false,
             os: false,
-            enabled: port::default_features(&ctx.c.dir).0,
+            enabled: ctx.enabled.clone(),
         }
     }
 

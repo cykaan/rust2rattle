@@ -443,7 +443,7 @@ pub(crate) fn file(
     let mut moved = Vec::new();
     // Varsayılanda kapalı bir özelliğin (`#[cfg(feature = "arbitrary")]`) altındaki öğe normal derlemede yok;
     // kabuğa alınmaz (regex-syntax'ın `arbitrary` impl'leri). Port, Rattle'ı varsayılan özelliklerle derler.
-    let (enabled, _, _) = crate::port::default_features(&ctx.c.dir);
+    let enabled = ctx.enabled.clone();
     let off_feature = |a: &syn::Attribute| {
         if !a.path().is_ident("cfg") {
             return false;
