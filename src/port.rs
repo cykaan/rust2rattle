@@ -111,6 +111,7 @@ pub(crate) fn run(
         .collect();
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::pin_target_env(&root));
+    gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));

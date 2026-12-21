@@ -832,11 +832,23 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
             let mut ls: Vec<String> = text.lines().map(String::from).collect();
             for &l in lines {
                 if let Some(line) = ls.get_mut(l - 1) {
-                    *line = line.replacen(
-                        "#[cfg(test)]",
-                        "#[cfg(all(test, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı",
-                        1,
-                    );
+                    if line.contains("#[cfg(test)]") {
+                        *line = line.replacen(
+                            "#[cfg(test)]",
+                            "#[cfg(all(test, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı",
+                            1,
+                        );
+                    } else if let Some(a) = line.find("#[cfg(")
+                        && let Some(b) = line.rfind(")]")
+                        && b > a + 6
+                    {
+                        // `#[cfg(all(test, feature = "ascii"))]` gibi bileşik koşul (winnow).
+                        let cond = line[a + 6..b].to_string();
+                        line.replace_range(
+                            a..b + 2,
+                            &format!("#[cfg(all({cond}, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı"),
+                        );
+                    }
                 }
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
@@ -926,7 +938,9 @@ fn collect_test_mods(
     for item in items {
         let syn::Item::Mod(m) = item else { continue };
         let test_attr = m.attrs.iter().find(|a| {
-            quote::ToTokens::to_token_stream(*a).to_string().replace(' ', "") == "#[cfg(test)]"
+            let t = quote::ToTokens::to_token_stream(*a).to_string().replace(' ', "");
+            // `#[cfg(test)]` ya da `#[cfg(all(test, ..))]` (winnow'un `all(test, feature = "ascii")`'i).
+            t == "#[cfg(test)]" || t.starts_with("#[cfg(all(test,")
         });
         if let Some(attr) = test_attr {
             let body = match &m.content {
@@ -1334,11 +1348,84 @@ mod cfg_select_testleri {
 /// `OsStrExt`'i, thiserror'ın `AsDisplay`'i). Gövde `Self`'i değer tipi olarak (`&Self`, `-> Self`) kullanıyorsa
 /// anlam değişeceği için dokunulmaz; `Self::Unit` gibi ilişkili adlar sorun değil.
 pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
+    let mut out = checked_unsized(root, false);
+    out.extend(checked_unsized(root, true));
+    out
+}
+
+/// Crate crate yazar ve Rust'ta dener. Derlenmezse (ikiz Rust'ta genel `impl<T: ?Sized> .. for &T` ile çakışıyor:
+/// thiserror'ın `AsDisplay`'i; ya da mühürlü trait onu bulamıyor) ikizler yalnız Rattle'da kalır
+/// (`not(r2r_rustc)`; Rattle'da `&Path` ayrı tip, çakışma yok). O da olmazsa geri alınır.
+fn checked_unsized(root: &Path, dyn_mode: bool) -> Vec<String> {
     let mut crates = Vec::new();
     crate::find_crates(root, &mut crates);
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
-    for c in crates.iter() {
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let before: Vec<(PathBuf, String)> = files.iter().filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
+        let manifest = fs::read_to_string(c.dir.join("Cargo.toml")).ok();
+        let got = unsized_impls_in(&c.dir, root, dyn_mode);
+        if got.is_empty() {
+            continue;
+        }
+        if crate::sabit::checks_ok(root, &c.pkg) {
+            out.extend(got);
+            continue;
+        }
+        for (f, old) in &before {
+            if let Ok(t) = fs::read_to_string(f)
+                && t != *old
+            {
+                fs::write(f, rattle_only_twins(&t)).ok();
+            }
+        }
+        crate::sistem::ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        if crate::sabit::checks_ok(root, &c.pkg) {
+            out.extend(got.into_iter().map(|g| format!("{g} (yalnız Rattle'da: Rust'ta genel impl'le çakışıyor)")));
+            continue;
+        }
+        for (f, t) in &before {
+            fs::write(f, t).ok();
+        }
+        if let Some(m) = &manifest {
+            fs::write(c.dir.join("Cargo.toml"), m).ok();
+        }
+        out.push(format!("{}: boyutsuz tip/`dyn` impl'inin referans ikizi derlenmedi, dokunulmadı", c.name));
+    }
+    out
+}
+
+/// Ikizleri yalnız Rattle'a alır: ikizin `#[cfg(feature = "rattle")]`'ı `not(r2r_rustc)` ile, asıl impl'in
+/// `#[cfg(not(feature = "rattle"))]`'ı `r2r_rustc` ile genişler.
+fn rattle_only_twins(text: &str) -> String {
+    let mut ls: Vec<String> = text.lines().map(String::from).collect();
+    let marks: Vec<usize> = ls
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.contains("rattle-tr: Rattle'da `") && l.contains("yalnız referans biçimiyle var")
+            || l.contains("rattle-tr: Rattle `dyn` tipi için impl istemiyor"))
+        .map(|(i, _)| i)
+        .collect();
+    for k in marks {
+        if ls.get(k + 1).is_some_and(|l| l.trim() == "#[cfg(feature = \"rattle\")]") {
+            ls[k + 1] = ls[k + 1].replace("#[cfg(feature = \"rattle\")]", "#[cfg(all(feature = \"rattle\", not(r2r_rustc)))]");
+        }
+        if let Some(j) = (0..k).rev().find(|&j| ls[j].trim() == "#[cfg(not(feature = \"rattle\"))]") {
+            ls[j] = ls[j].replace("#[cfg(not(feature = \"rattle\"))]", "#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]");
+        }
+    }
+    ls.join("\n") + "\n"
+}
+
+/// Tek crate (`dir`) için; `dyn_mode`: yalnız `dyn` impl'leri, değilse yalnız `OsStr/Path/CStr`.
+fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in crates.iter().filter(|c| c.dir == dir) {
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let mut touched = false;
@@ -1350,6 +1437,7 @@ pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let mut found = UnsizedImpls(vec![]);
             syn::visit::Visit::visit_file(&mut found, &ast);
+            found.0.retain(|(_, _, ty)| (ty == "dyn") == dyn_mode);
             if found.0.is_empty() {
                 continue;
             }
@@ -2064,7 +2152,7 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, new);
             out.push(format!(
-                "{} {}: {n} `target_env` koşulu Rattle'ınkine (`\"\"`) sabitlendi",
+                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'ınkine sabitlendi",
                 c.name,
                 f.strip_prefix(root).unwrap_or(f).display()
             ));
@@ -2075,10 +2163,17 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
 
 /// `target_env = "x"` → `all()` / `any()`; değişen yer sayısıyla.
 fn pin_env_text(text: &str) -> (String, usize) {
+    // `target_feature = "x"`: Rattle'da hepsi yanlış (Rust'ın makinesinde `sse2` doğru; zmij'in SIMD yolu).
+    let (t, a) = pin_key(text, "target_env", |v| v.is_empty());
+    let (t, b) = pin_key(&t, "target_feature", |_| false);
+    (t, a + b)
+}
+
+fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
     let (mut out, mut rest, mut n) = (String::new(), text, 0);
-    while let Some(i) = rest.find("target_env") {
+    while let Some(i) = rest.find(key) {
         out.push_str(&rest[..i]);
-        let after = &rest[i + "target_env".len()..];
+        let after = &rest[i + key.len()..];
         let t = after.trim_start();
         let parsed = t.strip_prefix('=').map(str::trim_start).and_then(|t| t.strip_prefix('"')).and_then(|t| {
             let e = t.find('"')?;
@@ -2087,12 +2182,12 @@ fn pin_env_text(text: &str) -> (String, usize) {
         let word_ok = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
         match parsed {
             Some((val, tail)) if word_ok => {
-                out.push_str(if val.is_empty() { "all()" } else { "any()" });
+                out.push_str(if truth(val) { "all()" } else { "any()" });
                 rest = tail;
                 n += 1;
             }
             _ => {
-                out.push_str("target_env");
+                out.push_str(key);
                 rest = after;
             }
         }

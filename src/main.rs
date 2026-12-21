@@ -745,6 +745,38 @@ pub(crate) fn select_arms(tokens: &proc_macro2::TokenStream) -> Option<Vec<(Opti
 
 /// `cfg` koşulunun Rattle derlemesindeki değeri: açık özellikler ve `rattle` doğru; hedef Rattle'ınki
 /// (x86-64 Linux, 64 bit, küçük sonlu, panik programı durdurur). Bilinmeyen koşul (`test`, `target_feature`) `None`.
+/// Öznitelikler bu özelliklerle Rattle derlemesinde kapalı mı (bir `cfg` yanlış).
+pub(crate) fn attrs_off(attrs: &[syn::Attribute], enabled: &[String]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().ok().and_then(|m| cfg_value(&m, enabled)) == Some(false)
+    })
+}
+
+pub(crate) fn stmt_attrs(st: &syn::Stmt) -> &[syn::Attribute] {
+    match st {
+        syn::Stmt::Local(l) => &l.attrs,
+        syn::Stmt::Macro(m) => &m.attrs,
+        _ => &[],
+    }
+}
+
+pub(crate) fn expr_attrs(e: &syn::Expr) -> &[syn::Attribute] {
+    match e {
+        syn::Expr::Block(b) => &b.attrs,
+        syn::Expr::Call(c) => &c.attrs,
+        syn::Expr::MethodCall(m) => &m.attrs,
+        syn::Expr::Macro(m) => &m.attrs,
+        syn::Expr::Path(p) => &p.attrs,
+        syn::Expr::Struct(s) => &s.attrs,
+        syn::Expr::Unsafe(u) => &u.attrs,
+        syn::Expr::Match(m) => &m.attrs,
+        syn::Expr::If(i) => &i.attrs,
+        syn::Expr::Assign(a) => &a.attrs,
+        syn::Expr::Return(r) => &r.attrs,
+        _ => &[],
+    }
+}
+
 /// `cfg_value`'ya özellik listesi yerine verilince: `rattle` dışındaki özellikler bilinmiyor sayılır.
 pub(crate) const FEATURES_UNKNOWN: &str = "\u{0}bilinmez";
 
@@ -1108,9 +1140,14 @@ struct BodyVisitor<'a> {
     calls: BTreeSet<String>,
     floats: bool,
     os: bool,
+    /// Varsayılan özellikler: kapalı özellik altındaki ifade/deyim (`#[cfg(feature = "preserve_order")]`) sayılmaz.
+    enabled: Vec<String>,
 }
 
 impl<'a> BodyVisitor<'a> {
+    fn off(&self, attrs: &[syn::Attribute]) -> bool {
+        attrs_off(attrs, &self.enabled)
+    }
     fn new(
         ctx: &'a CrateCtx<'a>,
         imports: &'a HashMap<String, Vec<String>>,
@@ -1128,6 +1165,7 @@ impl<'a> BodyVisitor<'a> {
             calls: BTreeSet::new(),
             floats: false,
             os: false,
+            enabled: port::default_features(&ctx.c.dir).0,
         }
     }
 
@@ -1176,6 +1214,39 @@ impl<'a> BodyVisitor<'a> {
 }
 
 impl<'ast> Visit<'ast> for BodyVisitor<'_> {
+    fn visit_stmt(&mut self, st: &'ast syn::Stmt) {
+        if !self.off(stmt_attrs(st)) {
+            syn::visit::visit_stmt(self, st);
+        }
+    }
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        if !self.off(expr_attrs(e)) {
+            syn::visit::visit_expr(self, e);
+        }
+    }
+    fn visit_arm(&mut self, a: &'ast syn::Arm) {
+        if !self.off(&a.attrs) {
+            syn::visit::visit_arm(self, a);
+        }
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        if !self.off(&f.attrs) {
+            syn::visit::visit_impl_item_fn(self, f);
+        }
+    }
+    fn visit_item(&mut self, i: &'ast syn::Item) {
+        let attrs: &[syn::Attribute] = match i {
+            syn::Item::Fn(f) => &f.attrs,
+            syn::Item::Use(u) => &u.attrs,
+            syn::Item::Impl(x) => &x.attrs,
+            syn::Item::Const(c) => &c.attrs,
+            syn::Item::Static(s) => &s.attrs,
+            _ => &[],
+        };
+        if !self.off(attrs) {
+            syn::visit::visit_item(self, i);
+        }
+    }
     fn visit_path(&mut self, p: &'ast syn::Path) {
         let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
         // Çağrı anahtarı: `Tip::ad` ya da serbest fonksiyon için yalnız `ad`.

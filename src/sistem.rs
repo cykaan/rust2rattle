@@ -233,7 +233,7 @@ fn split_top(t: &str) -> Vec<String> {
 }
 
 /// `r2r_rustc`'yi Rust'ın bilinmeyen `cfg` uyarısına bildirir.
-fn ensure_check_cfg(manifest: &Path) {
+pub(crate) fn ensure_check_cfg(manifest: &Path) {
     let Ok(t) = fs::read_to_string(manifest) else { return };
     if t.contains("r2r_rustc") {
         return;
@@ -278,4 +278,76 @@ unsafe fn getrandom_syscall(buf: *mut u8, buflen: usize, flags: u32) -> isize {
         assert!(t.contains("::__r2r_std::os::linux::getrandom(::core::slice::from_raw_parts_mut((buf) as *mut u8, (buflen) as usize), (flags) as u32)"), "{t}");
         assert!(t.contains("if (buflen) as usize == 0"), "{t}");
     }
+}
+
+/// Yalnız yorumdan oluşan `asm!` (`asm!("/*{0}*/", inout(reg) x)`): derleyiciye "x'i bilmiyorsun" diyen
+/// iyileştirme engeli, komut yok; anlamı boş. Rattle'da `asm!` olmadığından o satır Rattle derlemesinde kapanır
+/// (zmij). Rust'taki denetimler (`r2r_rustc`) satırı görmeye devam eder.
+pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("asm!") {
+                continue;
+            }
+            let mut lines: Vec<String> = text.lines().map(String::from).collect();
+            let mut n = 0;
+            let mut i = 0;
+            while i < lines.len() {
+                let l = lines[i].trim_start();
+                let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
+                let is_barrier = (l.starts_with("asm!(\"/*") || l.starts_with("core::arch::asm!(\"/*"))
+                    && l.split('"').nth(1).is_some_and(|tpl| tpl.trim().starts_with("/*") && tpl.trim().ends_with("*/"))
+                    && l.trim_end().ends_with(");");
+                let prev = if i > 0 { lines[i - 1].trim() } else { "" };
+                if is_barrier && !prev.contains("r2r_rustc") {
+                    lines.insert(i, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))] // rust2rattle: komutsuz `asm!` engeli; Rattle'da `asm!` yok"));
+                    n += 1;
+                    i += 1;
+                }
+                i += 1;
+            }
+            // Bütün `asm!`'ler kapandıysa içe aktarması da (`use core::arch::asm;`).
+            let open_asm = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| l.contains("asm!("))
+                .any(|(k, _)| k == 0 || !lines[k - 1].contains("r2r_rustc"));
+            if n > 0 && !open_asm {
+                let mut k = 0;
+                while k < lines.len() {
+                    let t = lines[k].trim();
+                    if (t == "use core::arch::asm;" || t == "use std::arch::asm;")
+                        && (k == 0 || !lines[k - 1].contains("r2r_rustc"))
+                    {
+                        let indent: String = lines[k].chars().take_while(|c| c.is_whitespace()).collect();
+                        lines.insert(k, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
+                        k += 1;
+                    }
+                    k += 1;
+                }
+            }
+            if n > 0 {
+                fs::write(f, lines.join("\n") + "\n").ok();
+                touched = true;
+                out.push(format!(
+                    "{} {}: {n} komutsuz `asm!` engeli Rattle derlemesinde kapalı",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
 }

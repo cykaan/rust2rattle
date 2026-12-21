@@ -120,6 +120,34 @@ impl Scan<'_> {
 }
 
 impl<'ast> Visit<'ast> for Scan<'_> {
+    // Kapalı özellik ya da Rattle hedefinde yanlış koşul altındaki deyim/ifade (serde_json'un
+    // `#[cfg(feature = "preserve_order")]` satırı) Rattle derlemesinde yok.
+    fn visit_stmt(&mut self, st: &'ast syn::Stmt) {
+        // Rattle derlemesinde kapalı satırlar (ör. yalnız `debug_assert!` için kurulan ham işaretçi) denetlenmez.
+        if !off_in_rattle(crate::stmt_attrs(st)) && !crate::attrs_off(crate::stmt_attrs(st), self.enabled) {
+            visit::visit_stmt(self, st);
+        }
+    }
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        if !crate::attrs_off(crate::expr_attrs(e), self.enabled) {
+            visit::visit_expr(self, e);
+        }
+    }
+    fn visit_arm(&mut self, a: &'ast syn::Arm) {
+        if !crate::attrs_off(&a.attrs, self.enabled) {
+            visit::visit_arm(self, a);
+        }
+    }
+    fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
+        if off_in_rattle(&u.attrs) || crate::attrs_off(&u.attrs, self.enabled) {
+            return;
+        }
+        let t = quote::ToTokens::to_token_stream(&u.tree).to_string().replace(' ', "");
+        if t.starts_with("core::arch") || t.starts_with("std::arch") {
+            self.block(u.use_token.span, format!("`use {t}`: Rattle'da `core::arch` (işlemciye özgü komutlar, `asm!`) yok"));
+        }
+    }
+
     fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
         if matches!(s.mutability, syn::StaticMutability::Mut(_)) && !off_in_rattle(&s.attrs) {
             self.block(s.ident.span(), format!("`static mut {}`", s.ident));
@@ -425,17 +453,6 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             }
         }
         visit::visit_expr_cast(self, c);
-    }
-    fn visit_stmt(&mut self, st: &'ast syn::Stmt) {
-        // Rattle derlemesinde kapalı satırlar (ör. yalnız `debug_assert!` için kurulan ham işaretçi) denetlenmez.
-        let attrs = match st {
-            syn::Stmt::Local(l) => &l.attrs,
-            syn::Stmt::Macro(m) => &m.attrs,
-            _ => return visit::visit_stmt(self, st),
-        };
-        if !off_in_rattle(attrs) {
-            visit::visit_stmt(self, st);
-        }
     }
     fn visit_type_ptr(&mut self, p: &'ast syn::TypePtr) {
         // Rattle'da ham işaretçi yalnız boyutu belli tipe olur: `*const [T]`, `*const str`,
