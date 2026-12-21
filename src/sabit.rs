@@ -314,3 +314,138 @@ pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
     }
     out
 }
+
+/// Trait'in yalnız `Self` tipine bağlı varsayılan sabiti, trait her tipe uygulanıyorsa (hashbrown'ın
+/// `impl<T> SizedTypeProperties for T {}`'i: `const IS_ZERO_SIZED: bool = size_of::<Self>() == 0;`) impl'e
+/// taşınamaz — orada da tip parametresine bağlı kalır. Rattle'ın kabul ettiği biçim: sabit yerine ilişkili fonksiyon
+/// (`fn IS_ZERO_SIZED() -> bool`), kullanım yerleri `T::IS_ZERO_SIZED()`. Değer aynı, derleyici satır içine alır;
+/// iki derlemede de aynı yazılır (sabitin bir sabit bağlamında kullanıldığı crate Rust'ta derlenmez → geri alınır).
+/// Yalnız crate dışına açık olmayan, hiçbir impl'in üzerine yazmadığı sabitler.
+pub(crate) fn trait_consts_to_fns(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let texts: Vec<(PathBuf, String)> = files
+            .iter()
+            .filter(|f| !is_shell(&f.display().to_string()))
+            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
+            .collect();
+        // (dosya, başlangıç satırı, bitiş satırı, yeni metin), sabit adları
+        let mut edits: Vec<(PathBuf, usize, usize, String)> = vec![];
+        let mut names: Vec<(String, String)> = vec![]; // (trait, sabit)
+        for (f, t) in &texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            for item in &ast.items {
+                let syn::Item::Trait(tr) = item else { continue };
+                if !matches!(tr.vis, syn::Visibility::Inherited) && !quote::ToTokens::to_token_stream(&tr.vis).to_string().contains("crate") {
+                    continue;
+                }
+                for ti in &tr.items {
+                    let syn::TraitItem::Const(tc) = ti else { continue };
+                    let Some((_, e)) = &tc.default else { continue };
+                    let es = quote::ToTokens::to_token_stream(e).to_string();
+                    // `Self ::` olanlar materialize_trait_defaults'un işi; burada `size_of::<Self>()` gibiler.
+                    if es.contains("Self ::") || !es.split(|ch: char| !ch.is_alphanumeric() && ch != '_').any(|w| w == "Self") {
+                        continue;
+                    }
+                    if !tc.generics.params.is_empty() {
+                        continue;
+                    }
+                    let ty = quote::ToTokens::to_token_stream(&tc.ty).to_string();
+                    let start = tc.attrs.first().map_or(tc.const_token.span.start().line, |a| a.span().start().line);
+                    let attrs: String = tc.attrs.iter().map(|a| quote::ToTokens::to_token_stream(a).to_string() + " ").collect();
+                    edits.push((
+                        f.clone(),
+                        start.min(tc.const_token.span.start().line),
+                        tc.span().end().line,
+                        format!(
+                            "    // rattle-tr: Rattle tip parametresine bağlı sabiti kabul etmiyor; aynı değer fonksiyonla (rust2rattle).\n    {attrs}#[allow(non_snake_case)] #[inline] fn {}() -> {ty} {{ {es} }}",
+                            tc.ident
+                        ),
+                    ));
+                    names.push((tr.ident.to_string(), tc.ident.to_string()));
+                }
+            }
+        }
+        if names.is_empty() {
+            continue;
+        }
+        // Bir impl sabitin üzerine yazıyorsa dokunma.
+        let overridden = texts.iter().any(|(_, t)| {
+            syn::parse_file(t).is_ok_and(|ast| {
+                ast.items.iter().any(|item| {
+                    let syn::Item::Impl(im) = item else { return false };
+                    let Some((_, path, _)) = &im.trait_ else { return false };
+                    let Some(tn) = path.segments.last().map(|s| s.ident.to_string()) else { return false };
+                    im.items.iter().any(|it| {
+                        matches!(it, syn::ImplItem::Const(ic) if names.iter().any(|(t, n)| *t == tn && ic.ident == n))
+                    })
+                })
+            })
+        });
+        if overridden {
+            continue;
+        }
+        let mut new_texts: HashMap<PathBuf, Vec<String>> =
+            texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
+        edits.sort_by(|a, b| b.1.cmp(&a.1));
+        for (f, s, e, txt) in &edits {
+            let Some(ls) = new_texts.get_mut(f) else { continue };
+            ls.splice(s - 1..*e, [txt.clone()]);
+        }
+        // Kullanım yerleri: `::AD` (ardından `(` gelmeyen) → `::AD()`.
+        for ls in new_texts.values_mut() {
+            for l in ls.iter_mut() {
+                if l.contains("rattle-tr: Rattle tip parametresine bağlı sabiti kabul etmiyor; aynı değer fonksiyonla") {
+                    continue;
+                }
+                for (_, n) in &names {
+                    *l = call_paths(l, n);
+                }
+            }
+        }
+        for (f, ls) in &new_texts {
+            fs::write(f, ls.join("\n") + "\n").ok();
+        }
+        if std::env::var("R2R_GERI_ALMA").is_err() && !checks_ok(root, &c.pkg) {
+            for (f, t) in &texts {
+                fs::write(f, t).ok();
+            }
+            out.push(format!("{}: trait'in `Self`'e bağlı varsayılan sabitleri fonksiyona çevrilemedi (derlenmedi), dokunulmadı", c.name));
+            continue;
+        }
+        out.push(format!("{}: trait'te `Self`'e bağlı {} varsayılan sabit fonksiyona çevrildi (her tipe uygulanan trait)", c.name, names.len()));
+    }
+    out
+}
+
+/// `X::AD` → `X::AD()` (ad tam kelime, ardından `(` yoksa).
+fn call_paths(line: &str, name: &str) -> String {
+    let pat = format!("::{name}");
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(i) = rest.find(&pat) {
+        let after = &rest[i + pat.len()..];
+        out.push_str(&rest[..i + pat.len()]);
+        let word_end = after.chars().next().is_none_or(|ch| !(ch.is_alphanumeric() || ch == '_'));
+        if word_end && !after.trim_start().starts_with('(') {
+            out.push_str("()");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests_fn {
+    #[test]
+    fn call_paths_adds_parens() {
+        assert_eq!(super::call_paths("if T::IS_ZERO_SIZED {", "IS_ZERO_SIZED"), "if T::IS_ZERO_SIZED() {");
+        assert_eq!(super::call_paths("T::IS_ZERO_SIZED_X + T::IS_ZERO_SIZED()", "IS_ZERO_SIZED"), "T::IS_ZERO_SIZED_X + T::IS_ZERO_SIZED()");
+    }
+}

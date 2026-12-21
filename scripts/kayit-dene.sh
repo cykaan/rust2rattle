@@ -72,7 +72,7 @@ done
     a=$(basename "$f" .bazel)
     p=$(grep -m1 -E '^\| [a-z_0-9]+ \|' "$S/$a.port" 2>/dev/null | awk -F'|' '{print $3}' | cut -c2-8)
     c=$(grep -m1 '^bazel çıkış:' "$f" | awk '{print $3}')
-    case "$c" in 0) r="GEÇTİ" ;; "") r="çalışmadı" ;; *) r="DÜŞTÜ($c)" ;; esac
+    case "$c" in 0) r="GEÇTİ" ;; 4) r="DERLENDİ" ;; "") r="çalışmadı" ;; *) r="DÜŞTÜ($c)" ;; esac
     if grep -q 'PASSED' "$f" && [ "$c" != 0 ]; then r="KISMEN"; fi
     h=$(head -1 "$S/$a.hatalar" 2>/dev/null | cut -c1-90)
     printf "%-14s | %-8s | %-12s | %s\n" "$a" "${p:--}" "$r" "$h"

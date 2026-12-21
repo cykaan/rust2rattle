@@ -144,6 +144,7 @@ pub(crate) fn run(
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));
     gated.extend(crate::sabit::materialize_trait_defaults(&root));
+    gated.extend(crate::sabit::trait_consts_to_fns(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -1423,7 +1424,18 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
                 // Yalnız uyarı ayarı (`cfg_attr(feature = "x", deny(unsafe_code))`) davranışı değiştirmez.
                 let lint_only = attr.contains("cfg_attr")
                     && ["forbid(", "deny(", "allow(", "warn(", "expect("].iter().any(|l| attr.contains(l));
-                end > i && (attr.contains("target_arch") || attr.contains("target_feature") || lint_only)
+                // Özellik açıkken bile her zaman yanlış olan koşul (`all(feature = "x", any())`: hedef sabitlemesinin
+                // kapattığı aarch64 kolu) kod açmaz.
+                let never = attr
+                    .trim_start_matches("#!")
+                    .trim_start_matches('#')
+                    .strip_prefix('[')
+                    .and_then(|a| syn::parse_str::<syn::Meta>(a).ok())
+                    .filter(|m| m.path().is_ident("cfg"))
+                    .and_then(|m| m.require_list().ok().and_then(|l| l.parse_args::<syn::Meta>().ok()))
+                    .and_then(|c| crate::cfg_value(&c, &[f.clone()]))
+                    == Some(false);
+                end > i && (attr.contains("target_arch") || attr.contains("target_feature") || lint_only || never)
             })
         })
     });

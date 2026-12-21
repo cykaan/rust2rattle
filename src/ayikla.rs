@@ -1489,7 +1489,8 @@ impl<'ast> syn::visit::Visit<'ast> for UnsizedImpls {
         if i.trait_.is_some()
             && !crate::uyum::off_in_rattle(&i.attrs)
             && matches!(&*i.self_ty, syn::Type::TraitObject(_))
-            && i.generics.params.is_empty()
+            // Yalnız ömür parametreleri (thiserror'ın `impl<'a> AsDynError<'a> for dyn Error + 'a`'sı).
+            && i.generics.params.iter().all(|p| matches!(p, syn::GenericParam::Lifetime(_)))
         {
             let start = i.attrs.first().map_or(i.span().start().line, |a| a.span().start().line);
             let start = start.min(i.impl_token.span.start().line);
@@ -1550,8 +1551,19 @@ fn dyn_ref_impl(block: &[String]) -> Option<Vec<String>> {
     let pos = head.rfind("for dyn")?;
     let end = head.find(" where").filter(|w| *w > pos).unwrap_or(head.trim_end().len());
     let obj = head[pos + 4..end].trim();
-    let h = format!("{}impl<'r2r>{} for &'r2r ({obj}){}", &head[..at], &head[at + 4..pos], &head[end..]);
+    let generics = &head[at + 4..pos];
+    let generics = match generics.strip_prefix('<') {
+        Some(rest) => format!("<'r2r, {rest}"),
+        None => format!("<'r2r>{generics}"),
+    };
+    let h = format!("{}impl{generics} for &'r2r ({obj}){}", &head[..at], &head[end..]);
     let body = body.replace("(self,", "(*self,").replace("(self)", "(*self)");
+    // Gövdesi yalnız `self` olan yöntem (`fn as_dyn_error(&self) -> &dyn Error { self }`): değer `*self`.
+    let body: String = body
+        .lines()
+        .map(|l| if l.trim() == "self" { l.replace("self", "*self") } else { l.to_string() })
+        .collect::<Vec<_>>()
+        .join("\n");
     Some(format!("{h}{body}").lines().map(String::from).collect())
 }
 
