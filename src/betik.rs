@@ -399,18 +399,19 @@ fn pin_out_dir(files: &[PathBuf], out_dir: &Path) -> bool {
         let here = f.parent().unwrap_or(Path::new("."));
         let mut t = text;
         for name in names {
-            let target = here.join("__r2r_out").join(&name);
-            if let Some(p) = target.parent() {
-                let _ = fs::create_dir_all(p);
-            }
-            if fs::copy(out_dir.join(&name), &target).is_err() {
-                return false;
+            // Rattle'da `include!` yok (ve `cfg` dışı bırakılmış `env!("OUT_DIR")` bile açılıyor): betiğin bu makinede
+            // ürettiği dosyanın içeriği olduğu yere yazılır, iki derlemede de aynı (serde_core'un `private.rs`'i).
+            let Ok(content) = fs::read_to_string(out_dir.join(&name)) else { return false };
+            if syn::parse_file(&content).is_err() {
+                return false; // öğe değil (ifade): yerinde açılamaz
             }
             let old = format!("{HEAD}{name}\"));");
             let new = format!(
-                "#[cfg(not(feature = \"rattle\"))]\n{old}\n// rattle-tr: betiğin bu makinede ürettiği dosya (Rattle'da derleme betiği yok).\n#[cfg(feature = \"rattle\")]\ninclude!(\"__r2r_out/{name}\");"
+                "// rattle-tr: derleme betiğinin ürettiği `{name}` buraya açıldı (Rattle'da derleme betiği ve `include!` yok).\n{}",
+                content.trim_end()
             );
             t = t.replacen(&old, &new, 1);
+            let _ = here;
         }
         let _ = fs::write(&f, t);
     }

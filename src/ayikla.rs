@@ -2195,3 +2195,168 @@ fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
     out.push_str(rest);
     (out, n)
 }
+
+/// `#![doc = include_str!("../README.md")]` gibi belge öznitelikleri: Rattle `include_str!`'i bilmiyor ve dosyayı
+/// okumaya çalışıyor (winnow'un `examples/` dosyası pakette yok). Yalnız belge; iki derlemede de kaldırılır.
+pub(crate) fn drop_doc_includes(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in &files {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("include_str!") {
+                continue;
+            }
+            let mut n = 0;
+            let kept: Vec<&str> = text
+                .lines()
+                .filter(|l| {
+                    let t = l.trim().replace(' ', "");
+                    let doc = (t.starts_with("#![doc=include_str!(") || t.starts_with("#[doc=include_str!(")
+                        || (t.starts_with("#![cfg_attr(") && t.contains(",doc=include_str!(")))
+                        && t.ends_with(")]");
+                    if doc {
+                        n += 1;
+                    }
+                    !doc
+                })
+                .collect();
+            if n > 0 {
+                fs::write(f, kept.join("\n") + "\n").ok();
+                out.push(format!(
+                    "{} {}: {n} `include_str!` belge özniteliği kaldırıldı (Rattle'da `include_str!` yok)",
+                    c.name,
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Fonksiyon içindeki `thread_local!`, aynı bloktaki `use std::cell::Cell;` gibi yerel içe aktarmayı göremiyor
+/// (Rattle makroyu modül düzeyinde açıyor; foldhash: "nothing named `Cell` is in scope"). Makronun içinde bu
+/// adlar tam yoluyla yazılır (`::std::cell::Cell`); Rust'ta anlam aynı.
+pub(crate) fn qualify_thread_locals(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("thread_local!") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut v = TlBlocks(vec![]);
+            syn::visit::Visit::visit_file(&mut v, &ast);
+            if v.0.is_empty() {
+                continue;
+            }
+            // (bayt başı, bayt sonu, yeni metin), sondan başa
+            let t = crate::kabukla::Text::new(&text);
+            let mut edits: Vec<(usize, usize, String)> = vec![];
+            for (span_start, span_end, names) in v.0 {
+                let a = t.at(span_start);
+                let b = t.at(span_end);
+                let mut body = text[a..b].to_string();
+                for (name, full) in &names {
+                    body = replace_word(&body, name, full);
+                }
+                if body != text[a..b] {
+                    edits.push((a, b, body));
+                }
+            }
+            if edits.is_empty() {
+                continue;
+            }
+            let n = edits.len();
+            edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+            let mut nt = text.clone();
+            for (a, b, body) in edits {
+                nt.replace_range(a..b, &body);
+            }
+            fs::write(f, nt).ok();
+            out.push(format!(
+                "{} {}: {n} fonksiyon içi `thread_local!` yerel içe aktarmaları tam yolla yazıldı",
+                c.name,
+                f.strip_prefix(root).unwrap_or(f).display()
+            ));
+        }
+    }
+    out
+}
+
+/// Fonksiyon gövdelerindeki `thread_local!` çağrıları: (gövde başı, gövde sonu, [(ad, tam yol)]).
+struct TlBlocks(Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, Vec<(String, String)>)>);
+
+impl<'ast> syn::visit::Visit<'ast> for TlBlocks {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        let mut names: Vec<(String, String)> = vec![];
+        for st in &b.stmts {
+            if let syn::Stmt::Item(syn::Item::Use(u)) = st {
+                use_leaves(&u.tree, String::new(), &mut names);
+            }
+        }
+        if !names.is_empty() {
+            for st in &b.stmts {
+                let mac = match st {
+                    syn::Stmt::Macro(m) => Some(&m.mac),
+                    syn::Stmt::Item(syn::Item::Macro(m)) => Some(&m.mac),
+                    _ => None,
+                };
+                if let Some(m) = mac
+                    && m.path.segments.last().is_some_and(|s| s.ident == "thread_local")
+                {
+                    let span = m.delimiter.span().join();
+                    self.0.push((span.start(), span.end(), names.clone()));
+                }
+            }
+        }
+        syn::visit::visit_block(self, b);
+    }
+}
+
+fn use_leaves(t: &syn::UseTree, prefix: String, out: &mut Vec<(String, String)>) {
+    match t {
+        syn::UseTree::Path(p) => use_leaves(&p.tree, format!("{prefix}{}::", p.ident), out),
+        syn::UseTree::Name(n) if n.ident != "self" => {
+            let root = if prefix.starts_with("crate::") || prefix.starts_with("self::") || prefix.starts_with("super::") { "" } else { "::" };
+            out.push((n.ident.to_string(), format!("{root}{prefix}{}", n.ident)));
+        }
+        syn::UseTree::Rename(r) => {
+            let root = if prefix.starts_with("crate::") || prefix.starts_with("self::") || prefix.starts_with("super::") { "" } else { "::" };
+            out.push((r.rename.to_string(), format!("{root}{prefix}{}", r.ident)));
+        }
+        syn::UseTree::Group(g) => {
+            for it in &g.items {
+                use_leaves(it, prefix.clone(), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `name`'i tam sözcük olarak (önünde `::` ya da tanımlayıcı karakteri yoksa) `full` ile değiştirir.
+fn replace_word(s: &str, name: &str, full: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(name) {
+        let before = &rest[..i];
+        let after = &rest[i + name.len()..];
+        let ok_before = !before.ends_with(|c: char| c.is_alphanumeric() || c == '_') && !before.ends_with("::");
+        let ok_after = !after.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+        out.push_str(before);
+        out.push_str(if ok_before && ok_after { full } else { name });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}

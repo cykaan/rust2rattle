@@ -199,3 +199,118 @@ pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
     };
     run(&[]) && run(&["--features", "rattle"]) && (!run(&["--tests"]) || run(&["--tests", "--features", "rattle"]))
 }
+
+/// Trait'in `Self`'e bağlı varsayılan sabitleri (`const NUM_SIG_BITS: i32 = Self::MANTISSA_DIGITS as i32 - 1;`):
+/// Rattle'da "a constant can't depend on a generic parameter" (zmij). Rattle derlemesinde varsayılan kalkar,
+/// trait'i uygulayan her impl'e aynı ifade yazılır (orada `Self` somut tip: `f32`, `f64`). Yalnız crate dışına
+/// açık olmayan trait'ler (dışarıdaki impl'ler bozulmasın). Derlenmezse geri alınır.
+pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let texts: Vec<(PathBuf, String)> = files
+            .iter()
+            .filter(|f| !is_shell(&f.display().to_string()))
+            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
+            .collect();
+        // trait adı → [(sabit adı, tip, ifade)]
+        let mut defaults: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
+        // (dosya, satır) → trait öğesinin değiştirilecek satır aralığı
+        let mut trait_edits: Vec<(PathBuf, usize, usize, String)> = vec![];
+        for (f, t) in &texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            for item in &ast.items {
+                let syn::Item::Trait(tr) = item else { continue };
+                if !matches!(tr.vis, syn::Visibility::Inherited) && !quote::ToTokens::to_token_stream(&tr.vis).to_string().contains("crate") {
+                    continue;
+                }
+                for ti in &tr.items {
+                    let syn::TraitItem::Const(tc) = ti else { continue };
+                    let Some((_, e)) = &tc.default else { continue };
+                    let es = quote::ToTokens::to_token_stream(e).to_string();
+                    if !es.contains("Self ::") {
+                        continue;
+                    }
+                    let ty = quote::ToTokens::to_token_stream(&tc.ty).to_string();
+                    defaults.entry(tr.ident.to_string()).or_default().push((tc.ident.to_string(), ty.clone(), es.clone()));
+                    let start = tc.attrs.first().map_or(tc.const_token.span.start().line, |a| a.span().start().line);
+                    let attrs: String = tc.attrs.iter().map(|a| quote::ToTokens::to_token_stream(a).to_string() + " ").collect();
+                    trait_edits.push((
+                        f.clone(),
+                        start.min(tc.const_token.span.start().line),
+                        tc.span().end().line,
+                        format!(
+                            "{attrs}#[cfg(feature = \"rattle\")] const {}: {ty};\n#[cfg(not(feature = \"rattle\"))]",
+                            tc.ident
+                        ),
+                    ));
+                }
+            }
+        }
+        if defaults.is_empty() {
+            continue;
+        }
+        // impl'ler: eksik sabitleri ekle
+        let mut impl_edits: Vec<(PathBuf, usize, String)> = vec![];
+        let mut n_impls = 0;
+        for (f, t) in &texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            for item in &ast.items {
+                let syn::Item::Impl(im) = item else { continue };
+                let Some((_, path, _)) = &im.trait_ else { continue };
+                let Some(name) = path.segments.last().map(|s| s.ident.to_string()) else { continue };
+                let Some(ds) = defaults.get(&name) else { continue };
+                let have: HashSet<String> = im
+                    .items
+                    .iter()
+                    .filter_map(|it| if let syn::ImplItem::Const(c) = it { Some(c.ident.to_string()) } else { None })
+                    .collect();
+                let add: Vec<String> = ds
+                    .iter()
+                    .filter(|(n, _, _)| !have.contains(n))
+                    .map(|(n, ty, e)| format!("    #[cfg(feature = \"rattle\")] const {n}: {ty} = {e};"))
+                    .collect();
+                if add.is_empty() {
+                    continue;
+                }
+                n_impls += 1;
+                let open = im.brace_token.span.open().start().line;
+                impl_edits.push((f.clone(), open, format!("    // rattle-tr: trait'in `Self`'e bağlı varsayılan sabitleri burada (rust2rattle).\n{}", add.join("\n"))));
+            }
+        }
+        // Uygula (dosya dosya, sondan başa)
+        let mut new_texts: HashMap<PathBuf, Vec<String>> =
+            texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
+        let mut all: Vec<(PathBuf, usize, Option<usize>, String)> = trait_edits
+            .into_iter()
+            .map(|(f, s, _e, txt)| (f, s, None, txt))
+            .chain(impl_edits.into_iter().map(|(f, l, txt)| (f, l, Some(0), txt)))
+            .collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1));
+        for (f, line, kind, txt) in all {
+            let Some(ls) = new_texts.get_mut(&f) else { continue };
+            match kind {
+                None => ls.insert(line - 1, txt),  // trait: yeni bildirim + asıl öğeye cfg
+                Some(_) => ls.insert(line, txt),   // impl: açılış parantezinden sonra
+            }
+        }
+        for (f, ls) in &new_texts {
+            fs::write(f, ls.join("\n") + "\n").ok();
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        if std::env::var("R2R_GERI_ALMA").is_err() && !checks_ok(root, &c.pkg) {
+            for (f, t) in &texts {
+                fs::write(f, t).ok();
+            }
+            out.push(format!("{}: trait'in `Self`'e bağlı varsayılan sabitleri impl'lere taşınamadı (derlenmedi), dokunulmadı", c.name));
+            continue;
+        }
+        let k: usize = defaults.values().map(Vec::len).sum();
+        out.push(format!("{}: trait'te `Self`'e bağlı {k} varsayılan sabit Rattle'da {n_impls} impl'e taşındı", c.name));
+    }
+    out
+}

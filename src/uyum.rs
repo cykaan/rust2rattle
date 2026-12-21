@@ -138,6 +138,26 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             visit::visit_arm(self, a);
         }
     }
+    fn visit_item_struct(&mut self, st: &'ast syn::ItemStruct) {
+        // Son alanı boyutsuz (`[u8]`, `str`, `dyn Tr`) yapı: Rattle'da "this has no size" (winnow'un `BStr([u8])`,
+        // temel ölçüm 21 Ara).
+        if !off_in_rattle(&st.attrs) && !crate::attrs_off(&st.attrs, self.enabled) {
+            let last = match &st.fields {
+                syn::Fields::Named(f) => f.named.last().map(|f| &f.ty),
+                syn::Fields::Unnamed(f) => f.unnamed.last().map(|f| &f.ty),
+                syn::Fields::Unit => None,
+            };
+            let unsized_ty = match last {
+                Some(syn::Type::Slice(_)) | Some(syn::Type::TraitObject(_)) => true,
+                Some(syn::Type::Path(p)) => p.path.is_ident("str") || p.path.is_ident("OsStr") || p.path.is_ident("Path") || p.path.is_ident("CStr"),
+                _ => false,
+            };
+            if unsized_ty {
+                self.block(st.ident.span(), format!("`struct {}`: son alanı boyutsuz; Rattle'da boyutsuz yapı yok", st.ident));
+            }
+        }
+        visit::visit_item_struct(self, st);
+    }
     fn visit_item_use(&mut self, u: &'ast syn::ItemUse) {
         if off_in_rattle(&u.attrs) || crate::attrs_off(&u.attrs, self.enabled) {
             return;
@@ -394,7 +414,8 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             .last()
             .map(|s| s.ident.span())
             .unwrap_or_else(proc_macro2::Span::call_site);
-        if ["asm", "global_asm", "naked_asm", "include_bytes"].contains(&name.as_str()) {
+        // `include!`/`include_str!`: Rattle'da yok (temel ölçüm, 21 Ara: serde_core'un `include!`'i).
+        if ["asm", "global_asm", "naked_asm", "include_bytes", "include", "include_str"].contains(&name.as_str()) {
             self.block(span, format!("`{name}!`"));
         }
         visit::visit_macro(self, m);

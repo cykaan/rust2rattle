@@ -110,6 +110,8 @@ pub(crate) fn run(
         .map(|c| c.pkg.clone())
         .collect();
     gated.extend(crate::acici::open_module_macros(&root));
+    gated.extend(crate::ayikla::drop_doc_includes(&root));
+    gated.extend(crate::ayikla::qualify_thread_locals(&root));
     gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
@@ -138,6 +140,7 @@ pub(crate) fn run(
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));
+    gated.extend(crate::sabit::materialize_trait_defaults(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -1033,13 +1036,16 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     .join("BUILD.bazel")
                     .exists()
             }) {
-                deps.push(format!(
-                    "@rattle_kutuphaneler//{}:{}",
-                    e.package,
-                    e.package.replace('-', "_")
-                ));
+                let d = format!("@rattle_kutuphaneler//{}:{}", e.package, e.package.replace('-', "_"));
+                if !deps.contains(&d) {
+                    deps.push(d);
+                }
             }
             let l = format!("@crates//:{}", e.package);
+            // Hedefe özgü bağımlılıklar aynı paketi birçok kez verebilir (getrandom'ın 9 `libc`'i); Bazel tekrar istemez.
+            if rdeps.contains(&l) {
+                continue;
+            }
             if e.key != e.package.replace('-', "_") {
                 aliases.push(format!("        \"{l}\": \"{}\",\n", e.key));
             }
@@ -1180,7 +1186,19 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                             .is_ok_and(|t| t.contains(&format!("name = \"{name}\"")))
                     })
                 });
-            if libs_proved {
+            // `unsafe` kod (ham işaretçi, `unsafe impl Send/Sync`) kanıtlı derlemede elle kanıt (proofs/) ister; yoksa
+            // kanıtlı hedef yazılmaz (temel ölçüm 21 Ara: lazy_static, scopeguard "no rule proves this statement").
+            let needs_hand_proof = !i.dir.join("proofs").is_dir() && {
+                let mut fs_ = Vec::new();
+                crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
+                fs_.iter().filter(|f| !crate::is_shell(&f.display().to_string())).any(|f| {
+                    fs::read_to_string(f).is_ok_and(|t| t.contains("unsafe {") || t.contains("unsafe impl") || t.contains("unsafe fn"))
+                })
+            };
+            if needs_hand_proof {
+                b.push_str("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n");
+            }
+            if libs_proved && !needs_hand_proof {
                 // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
                 // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
                 let _ = write!(

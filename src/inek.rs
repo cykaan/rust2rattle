@@ -49,12 +49,13 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let tries: [&[usize]; 2] = [&[0, 1, 2, 3, 4, 5], &[0, 1, 2]];
         // Crate'in kendi makroları (`macro_rules!`): genel `Cow` impl'ini makroyla yazanlar önce açılır.
         let macros = crate::acici::crate_macros(&files);
+        let crate_text: String = files.iter().filter_map(|f| fs::read_to_string(f).ok()).collect::<Vec<_>>().join("\n");
         let mut done = None;
         for forms in tries {
             let mut n = 0;
             for (f, text) in &originals {
                 let (opened, _) = open_cow_macros(text, &macros);
-                let (new, k) = rewrite(&opened, forms);
+                let (new, k) = rewrite(&opened, forms, &crate_text);
                 if k > 0 {
                     fs::write(f, new).ok();
                     n += k;
@@ -144,7 +145,7 @@ fn cow_param(i: &syn::ItemImpl) -> Option<String> {
 }
 
 /// Dosyayı yeniden yazar; biçimlere ayrılan impl sayısıyla.
-fn rewrite(text: &str, forms: &[usize]) -> (String, usize) {
+fn rewrite(text: &str, forms: &[usize], crate_text: &str) -> (String, usize) {
     let found = impls(text);
     if found.is_empty() {
         return (text.to_string(), 0);
@@ -153,8 +154,17 @@ fn rewrite(text: &str, forms: &[usize]) -> (String, usize) {
     let mut spans: Vec<(usize, usize, String)> = vec![];
     for (imp, t) in &found {
         let mut twins = vec![];
+        let traits = bound_traits(imp, t);
         for &k in forms {
             let (name, form, owned, _) = FORMS[k];
+            // Somut biçim yalnız `T`'nin sınırları o biçim için crate'te gerçekten uygulanmışsa (log'un
+            // `impl<T: ?Sized + Log> Log for Box<T>`'i: `str: Log` yok → `Box<str>` biçimi yazılmaz).
+            let tok = match name { "str" => Some("str"), "dilim" => Some("["), "Path" => Some("Path"), "OsStr" => Some("OsStr"), "CStr" => Some("CStr"), _ => None };
+            if let Some(tok) = tok
+                && !traits.iter().all(|tr| has_impl(crate_text, tr, tok))
+            {
+                continue;
+            }
             let cow = matches!(&*imp.self_ty, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Cow"));
             if let Some(tw) = instance(imp, t, name, form, owned, cow) {
                 twins.push(tw);
@@ -175,6 +185,44 @@ fn rewrite(text: &str, forms: &[usize]) -> (String, usize) {
         lines.insert(start - 1, "#[cfg(not(feature = \"rattle\"))]".to_string());
     }
     (lines.join("\n") + "\n", n)
+}
+
+/// `T`'nin (ToOwned/Clone/Sized dışındaki) trait sınırlarının adları.
+fn bound_traits(imp: &syn::ItemImpl, t: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut take = |bs: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| {
+        for b in bs {
+            if let syn::TypeParamBound::Trait(tb) = b
+                && !matches!(tb.modifier, syn::TraitBoundModifier::Maybe(_))
+                && let Some(last) = tb.path.segments.last()
+                && !["ToOwned", "Clone", "Sized"].contains(&last.ident.to_string().as_str())
+            {
+                out.push(last.ident.to_string());
+            }
+        }
+    };
+    for p in imp.generics.type_params().filter(|p| p.ident == t) {
+        take(&p.bounds);
+    }
+    if let Some(w) = &imp.generics.where_clause {
+        for pr in &w.predicates {
+            if let syn::WherePredicate::Type(pt) = pr
+                && quote::ToTokens::to_token_stream(&pt.bounded_ty).to_string() == t
+            {
+                take(&pt.bounds);
+            }
+        }
+    }
+    out
+}
+
+/// Crate metninde `impl .. Tr .. for <tok>` satırı var mı (`tok`: `str`, `[`, `Path` …).
+fn has_impl(crate_text: &str, tr: &str, tok: &str) -> bool {
+    let pat = format!("for {tok}");
+    crate_text.lines().any(|l| {
+        let l = l.trim_start();
+        (l.starts_with("impl") || l.starts_with("unsafe impl")) && l.contains(tr) && l.contains(&pat)
+    })
 }
 
 /// Bir biçimin impl'i (metin).
@@ -318,13 +366,13 @@ mod tests {
     #[test]
     fn serde_cow() {
         let src = "impl<'a, T> Serialize for Cow<'a, T>\nwhere\n    T: ?Sized + Serialize + ToOwned,\n{\n    fn serialize<S>(&self, s: S) -> Result<S::Ok, S::Error> where S: Serializer { (**self).serialize(s) }\n}\n";
-        let (out, n) = rewrite(src, &[0, 1, 2]);
+        let (out, n) = rewrite(src, &[0, 1, 2], "impl Serialize for str {}\nimpl<T> Serialize for [T] {}");
         assert_eq!(n, 1, "{out}");
         assert!(out.contains("Cow < 'a , str >"), "{out}");
         assert!(out.contains("Cow < 'a , [__R2rU] >"), "{out}");
         assert!(out.contains("__R2rU : :: core :: clone :: Clone + Serialize"), "{out}");
         let de = "impl<'de, 'a, T> Deserialize<'de> for Cow<'a, T>\nwhere\n    T: ?Sized + ToOwned,\n    T::Owned: Deserialize<'de>,\n{\n    fn deserialize<D>(d: D) -> Result<Self, D::Error> where D: Deserializer<'de> { T::Owned::deserialize(d).map(Cow::Owned) }\n}\n";
-        let (out, n) = rewrite(de, &[0, 2]);
+        let (out, n) = rewrite(de, &[0, 2], "");
         assert_eq!(n, 1);
         assert!(out.contains("< :: __r2r_std :: string :: String > :: deserialize"), "{out}");
         assert!(out.contains("__R2rT : Deserialize < 'de >"), "{out}");
