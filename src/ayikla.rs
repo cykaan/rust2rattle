@@ -2664,3 +2664,132 @@ pub(crate) mod __r2r_bytes {
     }
 }
 "#;
+
+/// `use core::arch::x86_64::{__m128i, __m256i};` (rand'in `distr/integer.rs`'i): Rattle'da `core::arch` yok. Rattle
+/// derlemesinde bu `use` ve adlarını kullanan öğeler (`impl Distribution<__m128i> for ..`, testler) kapalı; Rust'ta
+/// (`r2r_rustc` ile) dokunulmaz. Yalnız öğe düzeyi (iç içe satır içi modüller dahil); fonksiyon gövdesinde kalan
+/// bir kullanım varsa derleme bozulur, uyum denetimi yine engel der.
+pub(crate) fn gate_arch_uses(root: &Path) -> Vec<String> {
+    use syn::spanned::Spanned;
+    fn leaves(t: &syn::UseTree, out: &mut Vec<String>) {
+        match t {
+            syn::UseTree::Path(p) => leaves(&p.tree, out),
+            syn::UseTree::Name(n) => out.push(n.ident.to_string()),
+            syn::UseTree::Rename(r) => out.push(r.rename.to_string()),
+            syn::UseTree::Group(g) => g.items.iter().for_each(|i| leaves(i, out)),
+            syn::UseTree::Glob(_) => out.push("*".into()),
+        }
+    }
+    fn is_arch(t: &syn::UseTree) -> bool {
+        let syn::UseTree::Path(p) = t else { return false };
+        let root = p.ident.to_string();
+        (root == "core" || root == "std")
+            && matches!(&*p.tree, syn::UseTree::Path(q) if q.ident == "arch")
+    }
+    fn start(attrs: &[syn::Attribute], span: proc_macro2::Span) -> usize {
+        attrs.first().map_or(span.start().line, |a| a.span().start().line).min(span.start().line)
+    }
+    fn attrs_of(item: &syn::Item) -> &[syn::Attribute] {
+        match item {
+            syn::Item::Use(i) => &i.attrs,
+            syn::Item::Impl(i) => &i.attrs,
+            syn::Item::Fn(i) => &i.attrs,
+            syn::Item::Struct(i) => &i.attrs,
+            syn::Item::Enum(i) => &i.attrs,
+            syn::Item::Const(i) => &i.attrs,
+            syn::Item::Static(i) => &i.attrs,
+            syn::Item::Type(i) => &i.attrs,
+            syn::Item::Trait(i) => &i.attrs,
+            syn::Item::Mod(i) => &i.attrs,
+            _ => &[],
+        }
+    }
+    fn walk(items: &[syn::Item], lines: &mut Vec<usize>, names: &mut Vec<String>) {
+        // önce bu düzeydeki arch `use`'ları, sonra adları kullanan öğeler
+        let mut local: Vec<String> = vec![];
+        let mut use_lines = vec![];
+        for it in items {
+            if let syn::Item::Use(u) = it
+                && is_arch(&u.tree)
+                && !crate::uyum::off_in_rattle(&u.attrs)
+            {
+                leaves(&u.tree, &mut local);
+                use_lines.push(start(&u.attrs, u.span()));
+            }
+        }
+        // `use core::arch::x86_64::*;`: hangi adların kullanıldığı bilinmez — bu düzeye dokunulmaz.
+        if local.iter().any(|n| n == "*") {
+            return;
+        }
+        lines.extend(use_lines);
+        names.extend(local.iter().cloned());
+        let all: Vec<String> = names.clone();
+        for it in items {
+            if matches!(it, syn::Item::Use(_)) || crate::uyum::off_in_rattle(attrs_of(it)) {
+                continue;
+            }
+            if let syn::Item::Mod(m) = it
+                && let Some((_, inner)) = &m.content
+            {
+                walk(inner, lines, &mut all.clone());
+                continue;
+            }
+            if all.is_empty() {
+                continue;
+            }
+            let toks = quote::ToTokens::to_token_stream(it).to_string();
+            if all.iter().any(|n| !crate::ayikla::word_hits(&toks, n).is_empty()) {
+                lines.push(start(attrs_of(it), it.span()));
+            }
+        }
+    }
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut before: Vec<(PathBuf, String)> = vec![];
+        let mut n = 0;
+        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("::arch::") {
+                continue;
+            }
+            let Ok(ast) = syn::parse_file(&text) else { continue };
+            let mut lines = vec![];
+            walk(&ast.items, &mut lines, &mut vec![]);
+            if lines.is_empty() {
+                continue;
+            }
+            lines.sort_unstable();
+            lines.dedup();
+            let mut ls: Vec<String> = text.lines().map(String::from).collect();
+            for &l in lines.iter().rev() {
+                let indent: String = ls[l - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(l - 1, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))] // rattle-tr: Rattle'da `core::arch` yok (rust2rattle)"));
+            }
+            n += lines.len();
+            before.push((f.clone(), text));
+            fs::write(f, ls.join("\n") + "\n").ok();
+        }
+        if before.is_empty() {
+            continue;
+        }
+        let manifest = fs::read_to_string(c.dir.join("Cargo.toml")).ok();
+        crate::sistem::ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        if std::env::var("R2R_GERI_ALMA").is_ok() || crate::sabit::checks_ok(root, &c.pkg) {
+            out.push(format!("{}: `core::arch` kullanan {n} öğe Rattle'da kapalı", c.name));
+        } else {
+            for (f, t) in &before {
+                fs::write(f, t).ok();
+            }
+            if let Some(m) = manifest {
+                fs::write(c.dir.join("Cargo.toml"), m).ok();
+            }
+            out.push(format!("{}: `core::arch` kullanan öğeler kapatılamadı (derlenmedi), dokunulmadı", c.name));
+        }
+    }
+    out
+}

@@ -155,6 +155,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_packed(&root));
     gated.extend(crate::ayikla::rewrite_unsized_impls(&root));
     gated.extend(crate::ayikla::type_self_casts(&root));
+    gated.extend(crate::ayikla::gate_arch_uses(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
     eprintln!("3/6 uyum denetimi");
     // `--kismi`: engelli öğeler (ve onlara bağlı olanlar) Rattle derlemesinde kapanır; crate eksik API ile girer.
