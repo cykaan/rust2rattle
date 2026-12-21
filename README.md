@@ -2,21 +2,158 @@
   <img src="assets/logo.svg" alt="rust2rattle logo" width="160">
 </p>
 
-# rust2rattle
+<h1 align="center">rust2rattle</h1>
 
-A command-line tool that prepares a Rust crate for [Rattle](https://github.com/anthropics/rattle),
-Anthropic's Rust-like language whose compiler also checks proofs.
+<p align="center"><b>Take a Rust crate to <a href="https://github.com/anthropics/rattle">Rattle</a>, Anthropic's Rust-like language whose compiler also checks proofs.</b></p>
 
-**Status: experimental.** Rattle itself is a research preview, and this tool has been tried on a
-handful of crates, listed below with what was and wasn't verified. Expect it to fail on yours;
-when it does, an issue with the crate name helps.
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-b34a1a?style=flat&colorA=111111" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/written_in-Rust-b34a1a?style=flat&colorA=111111" alt="Written in Rust">
+  <a href="https://github.com/cykaan/rattle-tr"><img src="https://img.shields.io/badge/target-Rattle-b34a1a?style=flat&colorA=111111" alt="Target: Rattle"></a>
+  <img src="https://img.shields.io/badge/status-experimental-b34a1a?style=flat&colorA=111111" alt="Status: experimental">
+</p>
 
-## What problem it solves
+Rattle accepts a large subset of Rust, but not all of it: no procedural macros, no build scripts, no `union`,
+a smaller standard library, and some type-system features its prover can't handle yet. Porting a crate by hand
+means finding each of these, one compiler stage at a time. rust2rattle does the mechanical part, and keeps your
+crate's Rust build exactly as it was: everything Rattle-specific sits behind `cfg(feature = "rattle")`, and the
+tool runs `cargo check` after each step.
 
-Rattle accepts a large subset of Rust, but not all of it: no procedural macros, no build scripts,
-no `union`, a smaller standard library, and some type-system features its prover can't handle yet.
-Porting a crate by hand means finding each of these, one compiler stage at a time. rust2rattle
-does the mechanical part:
+**Status: experimental.** Rattle itself is a research preview. The crates this tool has been tried on are listed
+under [Results](#results), with what was and wasn't verified. Expect it to fail on yours; when it does, an issue
+with the crate name helps.
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <b>check</b><br>
+      What Rattle will reject, found before you spend hours building Rattle's compiler.
+    </td>
+    <td width="33%" valign="top">
+      <b>port</b><br>
+      Every rewrite below, then the Bazel files Rattle builds with. One command per crate.
+    </td>
+    <td width="33%" valign="top">
+      <b>shell</b> · <b>bridge</b><br>
+      Code that needs another crate or the OS goes to a <code>*_kabuk.rs</code> file Rattle treats as foreign; the rest gets proved.
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#will-my-crate-port">Will my crate port?</a> ·
+  <a href="#where-should-i-start">Where to start</a> ·
+  <a href="#results">Results</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="#limits">Limits</a>
+</p>
+
+## Install
+
+```sh
+cargo install --git https://github.com/cykaan/rust2rattle
+```
+
+`thin` also needs `rustup component add rust-analyzer rust-src`. `check` and `port` need a checkout of
+[Rattle](https://github.com/anthropics/rattle) or [rattle-tr](https://github.com/cykaan/rattle-tr); the checkout
+alone is enough, the compiler doesn't have to be built yet.
+
+## Will my crate port?
+
+Point it at the crate's folder. This is strsim 0.11.1, straight from crates.io:
+
+```sh
+rust2rattle check --rattle ../rattle strsim-0.11.1
+```
+
+```text
+| Crate  | Engel | Not |
+|--------|------:|----:|
+| strsim |     0 |   0 |
+```
+
+*Engel* is a blocker Rattle rejects, *Not* is a note: it compiles, but look twice. (The reports are in Turkish;
+the guide [docs/REHBER.md](docs/REHBER.md) explains every field.) Without `check`, the plain report counts the
+functions that can move as they are:
+
+```sh
+rust2rattle strsim-0.11.1
+```
+
+```text
+| Crate   | Fonksiyon | Taşınabilir | Sınır | Dışa bağlı |
+|---------|----------:|------------:|------:|-----------:|
+| strsim  |        29 |          29 |     0 |          0 |
+```
+
+29 functions, all portable (*Taşınabilir*), none at the boundary to foreign code (*Sınır*), none that depend on
+another crate (*Dışa bağlı*). Then:
+
+```sh
+rust2rattle port --rattle ../rattle strsim-0.11.1
+```
+
+## Where should I start?
+
+| Your situation | First step |
+| --- | --- |
+| I want to know if it's worth trying | `rust2rattle check --rattle <checkout> <crate>`: blockers and notes, in seconds. |
+| My crate has a `build.rs` | `rust2rattle pin <crate>` runs it once and ties the cfgs it sets to the `rattle` feature. |
+| It uses `serde` or `thiserror` derives | `rust2rattle expand <crate>` writes out what the derives generate. |
+| It calls another crate or the OS | `rust2rattle shell <crate>`, then `thin` to pull pure code back out of the shells. |
+| A few items will never port | `rust2rattle port --kismi <crate>` switches them off for Rattle and lists the smaller API. |
+| I only need some of its features | `rust2rattle port --ozellikler a,b [--varsayilansiz] <crate>`. |
+
+## Results
+
+Built with the Rattle compiler from [rattle-tr](https://github.com/cykaan/rattle-tr) (a fork with a few small
+library additions) on a Hetzner CPX42, December 2026. **Proved** means Rattle's proved build, which is free of
+undefined behaviour, went through with no hand-written contracts.
+
+| Crate | Compiles | Own tests pass | Proved | Notes |
+| --- | --- | --- | --- | --- |
+| memchr | yes | yes | yes | SIMD paths replaced by safe slice code under `rattle` |
+| num-traits | yes | yes | yes | |
+| glam | yes | yes | yes | SIMD and pointer casts gated |
+| rustc-hash | yes | yes | yes | unchanged |
+| indexmap | yes | yes | yes | a small safe reimplementation on `HashMap`, not the real crate |
+| regex | yes | yes | yes | this is regex-lite under the name `regex`: no `bytes`, no `RegexSet`, no `\p{..}` |
+| unicode-ident | yes | (no tests) | | |
+| grep_matcher (ripgrep) | yes | yes | yes | |
+| pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
+| serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
+| rand_core | yes | — | yes | `SeedableRng::fork`/`try_fork` are left out of the Rattle build: the prover can't yet pass on a bound that may outlive its type |
+| rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
+
+The ported libraries, 49 crates so far, live in
+[rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
+what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
+at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg">
+    <img src="docs/assets/how-it-works-light.svg" width="880" alt="check, then expand and pin, then cast and shell, then port, then Rattle compiles, tests and proves; cargo check runs after every step">
+  </picture>
+</p>
+
+`port` runs `expand`, `pin`, `cast` and `shell`, closes the few remaining spots behind the `rattle` cargo
+feature, writes the Bazel files, and checks the Rust build after every change. A change that breaks
+`cargo check` is put back.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/split-dark.svg">
+    <img src="docs/assets/split-light.svg" width="880" alt="Your crate splits into pure code that Rattle proves and *_kabuk.rs files it treats as foreign; the Cargo build stays unchanged">
+  </picture>
+</p>
+
+<details>
+<summary>Every rewrite it makes</summary>
 
 - `check` lists what Rattle will reject before you build Rattle's compiler (which takes hours).
 - `shell` moves code that depends on other crates or the OS into a separate `*_kabuk.rs` file.
@@ -123,38 +260,32 @@ does the mechanical part:
   Rattle doesn't read modules a macro defines) or write a generic `Cow`/`Box` impl (serde's `deref_impl!`). A small
   interpreter does it: fragments, repetitions with separators, `$crate`, nested macros left as they are.
 - Members that are off on Rattle's target (`#[cfg(windows)] fn ..`) no longer count as blockers or get shelled.
-
-With these, log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core, written by hand before,
-port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 
-The Rust build of your crate is not changed: everything Rattle-specific sits behind `cfg(feature = "rattle")`,
-and the tool runs `cargo check` after each step.
+</details>
 
-## Results so far
+## Commands
 
-Built with the Rattle compiler from [rattle-tr](https://github.com/cykaan/rattle-tr) (a fork with a
-few small library additions) on a Hetzner CPX42, December 2026. "Proved" means Rattle's proved build
-(free of undefined behaviour) went through with no hand-written contracts.
+<details>
+<summary>Show the command reference</summary>
 
-| Crate | Compiles | Own tests pass | Proved | Notes |
-| --- | --- | --- | --- | --- |
-| memchr | yes | yes | yes | SIMD paths replaced by safe slice code under `rattle` |
-| num-traits | yes | yes | yes | |
-| glam | yes | yes | yes | SIMD and pointer casts gated |
-| rustc-hash | yes | yes | yes | unchanged |
-| indexmap | yes | yes | yes | a small safe reimplementation on `HashMap`, not the real crate |
-| regex | yes | yes | yes | this is regex-lite under the name `regex`: no `bytes`, no `RegexSet`, no `\p{..}` |
-| unicode-ident | yes | (no tests) | | |
-| grep_matcher (ripgrep) | yes | yes | yes | |
-| pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
-| serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
-| rand_core | yes | — | yes | `SeedableRng::fork`/`try_fork` are left out of the Rattle build: the prover can't yet pass on a bound that may outlive its type |
-| rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
+| Command | What it does |
+| --- | --- |
+| `rust2rattle port --rattle <checkout> <project>` | All steps, then the Bazel files |
+| `rust2rattle <project>` | Report: which functions are ready, which are blocked |
+| `rust2rattle check --rattle <checkout> <project>` | What Rattle will reject |
+| `rust2rattle shell <project>` | Move code that uses other crates into `*_kabuk.rs` |
+| `rust2rattle thin <project>` | Move pure code back out of the shells (uses rust-analyzer) |
+| `rust2rattle bridge <shell.rs>` | The FFI layer between a shell and Rattle |
+| `rust2rattle expand <project>` | Expand `thiserror` / `serde` derives into plain Rust |
+| `rust2rattle cast <project>` | Write the target type into `as *const _` / `as *mut _` |
+| `rust2rattle pin <project>` | Run `build.rs` once and tie the cfgs it sets to the `rattle` feature |
 
-The ported libraries live in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler);
-each has a short note on what was changed.
+Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`).
+The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
+
+</details>
 
 ## Limits
 
@@ -167,39 +298,16 @@ each has a short note on what was changed.
 - Rattle needs x86-64 Linux and about 16 GB of RAM to build. Proving a crate the size of serde_core needs
   about 28 GB (a 32 GB machine; 16 GB with 16 GB swap is not enough).
 
-## Install
-
-```sh
-cargo install --git https://github.com/cykaan/rust2rattle
-```
-
-`thin` also needs `rustup component add rust-analyzer rust-src`. `check` and `port` need a checkout
-of [Rattle](https://github.com/anthropics/rattle) or [rattle-tr](https://github.com/cykaan/rattle-tr).
-
-## Commands
-
-```text
-rust2rattle port --rattle <rattle checkout> <project>   all steps, then the Bazel files
-rust2rattle <project>                                   report: which functions are ready, which are blocked
-rust2rattle check --rattle <rattle checkout> <project>  what Rattle will reject
-rust2rattle shell <project>                             move code that uses other crates into *_kabuk.rs
-rust2rattle thin <project>                              move pure code back out of the shells (uses rust-analyzer)
-rust2rattle bridge <shell.rs>                           the FFI layer between a shell and Rattle
-rust2rattle expand <project>                            expand thiserror / serde derives into plain Rust
-rust2rattle cast <project>                              write the target type into `as *const _` / `as *mut _`
-rust2rattle pin <project>                               run build.rs once and tie the cfgs it sets to the rattle feature
-```
-
-Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`). The
-detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
-
 ## Contributing
 
 Bug reports with a crate that fails are the most useful thing. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[Apache-2.0](LICENSE). Redistributions keep the credit line in [NOTICE](NOTICE), as section 4(d)
-of the license asks. The name and logo are covered by [TRADEMARKS.md](TRADEMARKS.md).
+[Apache-2.0](LICENSE). Redistributions keep the credit line in [NOTICE](NOTICE), as section 4(d) of the license
+asks. The name and logo are covered by [TRADEMARKS.md](TRADEMARKS.md). Rattle is Anthropic's project; rust2rattle
+is not made or endorsed by Anthropic.
 
-Made by [Kaan](https://github.com/cykaan).
+<p align="center">
+  Made by <a href="https://github.com/cykaan">Kaan</a> · built with Claude
+</p>
