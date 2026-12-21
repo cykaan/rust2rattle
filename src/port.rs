@@ -109,8 +109,9 @@ pub(crate) fn run(
         .filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"]))
         .map(|c| c.pkg.clone())
         .collect();
-    // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
+    gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::pin_target_env(&root));
+    // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
@@ -136,6 +137,7 @@ pub(crate) fn run(
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));
+    gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
     gated.extend(crate::ayikla::strip_non_ascii_tests(&root));

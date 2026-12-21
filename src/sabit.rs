@@ -185,7 +185,7 @@ fn rewrite_uses(text: &str, types: &HashSet<&str>, names: &HashSet<&str>) -> Str
     out
 }
 
-fn checks_ok(root: &Path, pkg: &str) -> bool {
+pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
     let spec = pkg_spec(root, pkg);
     let run = |extra: &[&str]| {
         std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))

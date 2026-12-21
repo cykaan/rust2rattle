@@ -580,9 +580,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
 pub(crate) fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().is_ident("cfg")
-            && quote_tokens(a)
-                .replace(' ', "")
-                .contains("not(feature=\"rattle\")")
+            && (quote_tokens(a).replace(' ', "").contains("not(feature=\"rattle\")")
+                // Rattle hedefinde her özellik seçiminde yanlış olan koşul (`#[cfg(windows)]`).
+                || a.parse_args::<syn::Meta>().ok().and_then(|m| {
+                    crate::cfg_value(&m, &[crate::FEATURES_UNKNOWN.to_string()])
+                }) == Some(false))
     })
 }
 

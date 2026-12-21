@@ -1344,7 +1344,7 @@ pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
         let mut touched = false;
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
             let Ok(text) = fs::read_to_string(f) else { continue };
-            if !["OsStr", "Path", "CStr"].iter().any(|t| text.contains(&format!("for {t}")) || text.contains(&format!("::{t} "))) {
+            if !["OsStr", "Path", "CStr", "dyn"].iter().any(|t| text.contains(&format!("for {t}")) || text.contains(&format!("::{t} "))) {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
@@ -1364,7 +1364,11 @@ pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
                 let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
                 let mut new = vec![format!("{indent}#[cfg(not(feature = \"rattle\"))]")];
                 new.extend(block);
-                new.push(format!("{indent}// rattle-tr: Rattle'da `{ty}` yalnız referans biçimiyle var; impl onun için."));
+                new.push(if ty == "dyn" {
+                    format!("{indent}// rattle-tr: Rattle `dyn` tipi için impl istemiyor, referansı için istiyor; impl onun için.")
+                } else {
+                    format!("{indent}// rattle-tr: Rattle'da `{ty}` yalnız referans biçimiyle var; impl onun için.")
+                });
                 new.push(format!("{indent}#[cfg(feature = \"rattle\")]"));
                 new.extend(copy);
                 ls.splice(start - 1..end, new);
@@ -1374,7 +1378,7 @@ pub(crate) fn rewrite_unsized_impls(root: &Path) -> Vec<String> {
                 let _ = fs::write(f, ls.join("\n") + "\n");
                 touched = true;
                 out.push(format!(
-                    "{} {}: {n} `impl .. for OsStr/Path/CStr` Rattle'da referans biçimi için yazıldı",
+                    "{} {}: {n} `impl .. for OsStr/Path/CStr/dyn ..` Rattle'da referans biçimi için yazıldı",
                     c.name,
                     f.strip_prefix(root).unwrap_or(f).display()
                 ));
@@ -1392,6 +1396,18 @@ struct UnsizedImpls(Vec<(usize, usize, String)>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnsizedImpls {
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        // `impl Tr for dyn X + '_`: Rattle `dyn` için impl istemiyor, referansı için istiyor (serde'nin
+        // `impl Display for dyn Expected`); ikizi `&'r2r (dyn X + '_)` için.
+        if i.trait_.is_some()
+            && !crate::uyum::off_in_rattle(&i.attrs)
+            && matches!(&*i.self_ty, syn::Type::TraitObject(_))
+            && i.generics.params.is_empty()
+        {
+            let start = i.attrs.first().map_or(i.span().start().line, |a| a.span().start().line);
+            let start = start.min(i.impl_token.span.start().line);
+            self.0.push((start, i.span().end().line, "dyn".to_string()));
+            return;
+        }
         if i.trait_.is_some() && !crate::uyum::off_in_rattle(&i.attrs) {
             if let syn::Type::Path(tp) = &*i.self_ty
                 && tp.qself.is_none()
@@ -1416,6 +1432,9 @@ impl<'ast> syn::visit::Visit<'ast> for UnsizedImpls {
 
 /// Impl bloğunun `&'r2r T` için kopyası: başlıkta `impl` → `impl<'r2r, ..>`, `for T` → `for &'r2r T`.
 fn ref_impl(block: &[String], ty: &str) -> Option<Vec<String>> {
+    if ty == "dyn" {
+        return dyn_ref_impl(block);
+    }
     let text = block.join("\n");
     let brace = text.find('{')?;
     let (head, body) = text.split_at(brace);
@@ -1430,6 +1449,21 @@ fn ref_impl(block: &[String], ty: &str) -> Option<Vec<String>> {
     let pat = format!("for {ty}");
     let pos = h.rfind(&pat)?;
     h.replace_range(pos..pos + pat.len(), &format!("for &'r2r {ty}"));
+    Some(format!("{h}{body}").lines().map(String::from).collect())
+}
+
+/// `impl Tr for dyn X + '_ {..}` → `impl<'r2r> Tr for &'r2r (dyn X + '_) {..}`; gövdede değer olarak geçen
+/// `self` (`X::m(self, ..)`) `*self` olur (yöntem çağrısı `self.m()` kendiliğinden açılır).
+fn dyn_ref_impl(block: &[String]) -> Option<Vec<String>> {
+    let text = block.join("\n");
+    let brace = text.find('{')?;
+    let (head, body) = text.split_at(brace);
+    let at = head.find("impl")?;
+    let pos = head.rfind("for dyn")?;
+    let end = head.find(" where").filter(|w| *w > pos).unwrap_or(head.trim_end().len());
+    let obj = head[pos + 4..end].trim();
+    let h = format!("{}impl<'r2r>{} for &'r2r ({obj}){}", &head[..at], &head[at + 4..pos], &head[end..]);
+    let body = body.replace("(self,", "(*self,").replace("(self)", "(*self)");
     Some(format!("{h}{body}").lines().map(String::from).collect())
 }
 

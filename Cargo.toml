@@ -9,6 +9,6 @@ description = "Rust projelerini Rattle'a taşıma aracı: dış dünyaya dokunan
 [dependencies]
 serde_json = "1"
 quote = "1"
-syn = { version = "2", features = ["full", "visit"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 toml = "0.8"

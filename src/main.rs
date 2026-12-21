@@ -27,6 +27,8 @@ mod kopru;
 mod kuresel;
 mod makro;
 mod port;
+mod acici;
+mod inek;
 mod sabit;
 mod sistem;
 mod tipyaz;
@@ -743,6 +745,9 @@ pub(crate) fn select_arms(tokens: &proc_macro2::TokenStream) -> Option<Vec<(Opti
 
 /// `cfg` koşulunun Rattle derlemesindeki değeri: açık özellikler ve `rattle` doğru; hedef Rattle'ınki
 /// (x86-64 Linux, 64 bit, küçük sonlu, panik programı durdurur). Bilinmeyen koşul (`test`, `target_feature`) `None`.
+/// `cfg_value`'ya özellik listesi yerine verilince: `rattle` dışındaki özellikler bilinmiyor sayılır.
+pub(crate) const FEATURES_UNKNOWN: &str = "\u{0}bilinmez";
+
 pub(crate) fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
     // Rattle derleyicisinin tablosuyla birebir (rattle/compiler/syntax/expand/src/conditions.rt): tanınmayan ad
     // kapalıdır. Yalnız `test` ve `debug_assertions` derlemeye göre değişir: bilinmiyor.
@@ -759,6 +764,9 @@ pub(crate) fn cfg_value(meta: &syn::Meta, enabled: &[String]) -> Option<bool> {
             let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
             let v = s.value();
             let key = nv.path.get_ident()?.to_string();
+            if key == "feature" && v != "rattle" && enabled.iter().any(|e| e == FEATURES_UNKNOWN) {
+                return None;
+            }
             Some(match key.as_str() {
                 "feature" => v == "rattle" || enabled.iter().any(|e| *e == v),
                 "panic" => v == "abort",

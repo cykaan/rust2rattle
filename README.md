@@ -114,8 +114,18 @@ does the mechanical part:
   gets a Rattle twin that calls the same call through Rattle's std wrapper (`std::os::linux::getrandom(&mut [u8],
   u32)`); a pointer + length pair becomes a slice. The Rust checks run with `--cfg r2r_rustc` and keep the `asm!`.
 
-With these, log, foldhash, hashbrown, scopeguard, lazy_static and getrandom, written by hand before, port with no
-hand edits.
+- A generic `impl<'a, T: ?Sized + ..> Tr for Cow<'a, T>` (or `Box<T>`) is split, in the Rattle build, into one impl
+  per Rattle form: `str`, `[U]`, sized `T`, `Path`, `OsStr`, `CStr` (Rattle has `CowStr`, `CowSlice`, `BoxPath` …,
+  not one generic type). `T::Owned` becomes the owner (`String`, `Vec<U>` …). If that doesn't build, only the
+  core forms are tried, then nothing.
+- `impl Tr for dyn X + '_` gets a Rattle twin for `&(dyn X + '_)`.
+- The crate's own `macro_rules!` are opened at port time when they define modules (serde_core's `crate_root!()`;
+  Rattle doesn't read modules a macro defines) or write a generic `Cow`/`Box` impl (serde's `deref_impl!`). A small
+  interpreter does it: fragments, repetitions with separators, `$crate`, nested macros left as they are.
+- Members that are off on Rattle's target (`#[cfg(windows)] fn ..`) no longer count as blockers or get shelled.
+
+With these, log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core, written by hand before,
+port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
 - A test module is switched off for a dev-only crate only if that crate is used by code that is on in the default
   build (smallvec's `bincode1` test is behind `feature = "serde"`).
 

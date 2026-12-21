@@ -490,8 +490,16 @@ pub(crate) fn file(
                     _ => None,
                 };
                 if i.trait_.is_some() {
+                    // Rattle'da kapalı üyeler (`#[cfg(windows)] fn ..`) sayılmaz (serde'nin `OsStr` impl'i).
                     let mut b = BodyVisitor::new(ctx, imports, globs, ty.clone());
-                    b.visit_item_impl(i);
+                    let mut live = i.clone();
+                    live.items.retain(|m| match m {
+                        syn::ImplItem::Fn(f) => !is_test(&f.attrs),
+                        syn::ImplItem::Const(c) => !is_test(&c.attrs),
+                        syn::ImplItem::Type(t) => !is_test(&t.attrs),
+                        _ => true,
+                    });
+                    b.visit_item_impl(&live);
                     if !b.reasons.is_empty()
                         || !attr_reasons(ctx, imports, globs, &i.attrs).is_empty()
                     {
