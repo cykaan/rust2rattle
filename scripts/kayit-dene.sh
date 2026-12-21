@@ -1,0 +1,84 @@
+#!/bin/bash
+# rust2rattle: kayıt kütüphanelerini çevirip gerçek Rattle'da dener (Hetzner sunucusu ya da CI).
+#
+# Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
+#   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi) ya da "a,b" (--ozellikler a,b).
+#          '#' ile başlayan satırlar atlanır.
+#   std hedefi: rattle/ içinden ayrıca denenecek Bazel hedefleri (ör. //tests/library/paths:boxed_text_test).
+# Çıktı dizini: simdi (şu an ne yapılıyor), adim ("bitti"), kurulum, <ad>.port, <ad>.bazel, <ad>.hatalar,
+#   ozet.txt (tablo), hatalar.txt (her crate'in ilk hataları konumlarıyla). Ağ üzerinden okunacak şekilde düz metin.
+# Ortam: RUST2RATTLE (hazır ikili; yoksa betiğin yanındaki depodan derlenir), BAZEL_ONBELLEK (disk önbelleği).
+set -u
+R=${1:?rattle-tr dizini}; L=${2:?liste}; S=${3:?çıktı dizini}; shift 3
+mkdir -p "$S"
+export HOME=${HOME:-/root}
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+ONB=${BAZEL_ONBELLEK:-$HOME/bazel-onbellek}
+BURASI=$(cd "$(dirname "$0")/.." && pwd)
+
+{
+  echo "== $(date -u)"
+  # Rust araçları: kararlı sürüm (gece sürümü derleme betiklerini başka yola sokar: anyhow, thiserror).
+  rustup default stable && rustc --version
+  rustup component add rust-analyzer rust-src rustfmt
+  command -v bazel || { curl -fsSL -o /usr/local/bin/bazel \
+    https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64 && chmod +x /usr/local/bin/bazel; }
+  if [ -z "${RUST2RATTLE:-}" ]; then
+    (cd "$BURASI" && cargo build --release -q) && RUST2RATTLE="$BURASI/target/release/rust2rattle"
+  fi
+  echo "rust2rattle: $RUST2RATTLE ($(cd "$BURASI" && git log --oneline -1 2>/dev/null))"
+  echo "rattle-tr: $(cd "$R" && git log --oneline -1) ; değişen: $(cd "$R" && git status --short | wc -l) dosya"
+} > "$S/kurulum" 2>&1
+export RUST2RATTLE
+
+# Bir bazel günlüğünden ilk hatalar ve konumları.
+hatalar() {
+  awk '/^error/ { print substr($0,1,200); n=3; next } n>0 && /-->|^ *[0-9]+ \|/ { print substr($0,1,200); n-- }' "$1" \
+    | awk '!seen[$0]++' | head -24
+}
+
+for hedef in "$@"; do
+  ad=std_$(echo "$hedef" | tr '/:' '__' | sed 's/^_*//')
+  echo "$hedef" > "$S/simdi"
+  (cd "$R/rattle" && timeout 3600 bazel test --disk_cache="$ONB" --keep_going --test_output=errors "$hedef") > "$S/$ad.bazel" 2>&1
+  echo "bazel çıkış: $?" >> "$S/$ad.bazel"
+  hatalar "$S/$ad.bazel" > "$S/$ad.hatalar"
+done
+
+D=$S/kaynak; mkdir -p "$D"
+grep -v '^\s*#' "$L" | while read -r ad v oz; do
+  [ -z "$ad" ] && continue
+  echo "$ad" > "$S/simdi"
+  rm -rf "$D/$ad-$v"
+  if ! curl -fsSL -A "rattle-ready (github.com/cykaan/rattle-ready)" "https://static.crates.io/crates/$ad/$ad-$v.crate" | tar xz -C "$D"; then
+    echo "indirilemedi" > "$S/$ad.port"; continue
+  fi
+  E=""
+  case "$oz" in -|"") ;; k) E="--kismi" ;; *) E="--ozellikler $oz" ;; esac
+  (cd "$D/$ad-$v" && timeout 2400 "$RUST2RATTLE" port --rattle "$R" $E .) > "$S/$ad.port" 2>&1
+  if [ -f "$D/$ad-$v/MODULE.bazel" ]; then
+    (cd "$D/$ad-$v" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors //...) > "$S/$ad.bazel" 2>&1
+    echo "bazel çıkış: $?" >> "$S/$ad.bazel"
+  else
+    echo "port Bazel dosyası üretmedi" > "$S/$ad.bazel"
+  fi
+  hatalar "$S/$ad.bazel" > "$S/$ad.hatalar"
+done
+
+# Özet: her crate için port sonucu, Bazel sonucu, hata sayısı.
+{
+  printf "%-14s | %-8s | %-12s | %s\n" "crate" "port" "rattle" "ilk hata"
+  for f in "$S"/*.bazel; do
+    a=$(basename "$f" .bazel)
+    p=$(grep -m1 -E '^\| [a-z_0-9]+ \|' "$S/$a.port" 2>/dev/null | awk -F'|' '{print $3}' | cut -c2-8)
+    c=$(grep -m1 '^bazel çıkış:' "$f" | awk '{print $3}')
+    case "$c" in 0) r="GEÇTİ" ;; "") r="çalışmadı" ;; *) r="DÜŞTÜ($c)" ;; esac
+    if grep -q 'PASSED' "$f" && [ "$c" != 0 ]; then r="KISMEN"; fi
+    h=$(head -1 "$S/$a.hatalar" 2>/dev/null | cut -c1-90)
+    printf "%-14s | %-8s | %-12s | %s\n" "$a" "${p:--}" "$r" "$h"
+  done
+  echo
+  echo "leads back: $(grep -l 'leads back to it' "$S"/*.bazel 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
+} > "$S/ozet.txt"
+for f in "$S"/*.hatalar; do echo "== $(basename "$f" .hatalar)"; cat "$f"; done > "$S/hatalar.txt"
+echo bitti > "$S/adim"

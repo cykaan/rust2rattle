@@ -343,6 +343,11 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`).
 The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 
+`scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
+`bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
+(`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only
+after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boot.
+
 </details>
 
 ## Limits

@@ -1,0 +1,14 @@
+# ad sürüm seçenek ("-": yok, "k": kısmi, "a,b": özellikler) — rattle-tr kutuphaneler/ kaydının denenecek girdileri
+lazy_static 1.5.1 -
+log 0.4.35 std
+scopeguard 1.2.0 -
+foldhash 0.2.0 -
+getrandom 0.4.4 std,sys_rng
+anyhow 1.0.105 -
+thiserror 2.0.21 -
+zmij 1.0.23 -
+serde_core 1.0.230 -
+serde_json 1.0.157 std
+hashbrown 0.17.2 -
+rand 0.10.5 -
+serde 1.0.230 std
