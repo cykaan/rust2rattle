@@ -265,6 +265,23 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 - `impl Trait for OsStr` (or `Path`, `CStr`) gets a Rattle twin for `&'a OsStr` with the same body, when the body
   uses `Self` only as `Self::X` (clap_lex, thiserror, proc-macro2).
 - `self as *mut _` / `self as *const _` names `Self` as the target (smallvec).
+- A trait method that is `final` in Rattle's library but that the crate writes itself (hashbrown's `Iterator::fold`) is
+  closed under `rattle`; the trait's own gives the same result. The list is read from Rattle's library.
+- A trait default constant that depends only on `Self`, in a trait implemented for every type (hashbrown's
+  `const IS_ZERO_SIZED: bool = size_of::<Self>() == 0`), becomes an associated function in both builds; its uses call
+  it. Only for constants the crate doesn't export and no impl overrides.
+- `NonNull<[u8]>` (an allocator's pointer and length) goes through a small `Bytes` type: `NonNull<[u8]>` in Rust, a
+  pointer and a length in Rattle, which has no pointers to unsized types (hashbrown).
+- A function's address turned into a number (`let f = some_fn; .. f as usize`, foldhash's seed) is a fixed number
+  derived from the function's path in the Rattle build, when the variable is used for nothing else.
+- Items that name `core::arch` types (`__m128i`, `__m256i`) are closed under `rattle`, which has no `core::arch`
+  (rand's SIMD distributions).
+- A proc-macro crate's re-export (`pub use thiserror_impl::*;`) is closed under `rattle`: the derives were already
+  expanded, and Rattle has no proc macros. In the Rust target, proc-macro dependencies go to `proc_macro_deps`.
+- An impl for `dyn Trait + 'a` gets its twin as above; when a blanket impl for every type already covers it
+  (thiserror's `AsDynError`), the `dyn` impl is only closed under `rattle`.
+- A `compile_error!` message with unescaped quotes inside it (chacha20), which Rust reads as three tokens, is
+  rewritten as one string in both builds.
 - `port --kismi` (partial port): each item that the check refuses is switched off for Rattle, and so is every item
   that then fails `cargo check --features rattle` (library, its unit tests too). A trait loses only the provided method;
   a `Drop` impl is never switched off alone (that would silently skip clean-up): its type goes, and its users fail
