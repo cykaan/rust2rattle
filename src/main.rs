@@ -22,6 +22,7 @@ mod ayikla;
 mod betik;
 mod bicim;
 mod guvenli;
+mod igne;
 mod incelt;
 mod kabukla;
 mod kalici;
@@ -38,6 +39,7 @@ mod port;
 mod program;
 mod acici;
 mod dilim;
+mod dilimptr;
 mod duz;
 mod esit;
 mod sargi;
@@ -233,7 +235,7 @@ fn main() {
         let mut all = Vec::new();
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
-        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)) {
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)) {
             println!("{line}");
         }
         return;

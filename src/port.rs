@@ -133,6 +133,8 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
     gated.extend(crate::ayikla::expand_cfg_select(&root));
+    // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
+    gated.extend(crate::igne::run(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -150,6 +152,9 @@ pub(crate) fn run(
     gated.extend(crate::esit::deny_only_in_rust(&root));
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
+    // Kapanan impl'i crate'in kendisi kullanıyorsa (`*other == *self`) sonraki kuralların bütün denemeleri düşer:
+    // önce karşılaştırmalar.
+    gated.extend(crate::kiyas::run(&root));
     gated.extend(crate::metin::run(&root));
     // `utf8_checked`'ten önce: metni hazır olan yerde denetim hiç gerekmez.
     gated.extend(crate::guvenli::run(&root));
@@ -159,7 +164,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::slice_ptr_casts(&root));
     gated.extend(crate::esit::run(&root));
     gated.extend(crate::sargi::run(&root));
-    gated.extend(crate::kiyas::run(&root));
+    gated.extend(crate::dilimptr::run(&root));
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));

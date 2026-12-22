@@ -2130,6 +2130,8 @@ fn slice_source(e: &syn::Expr) -> Option<String> {
         }
         syn::Expr::Cast(c) if matches!(&*c.ty, syn::Type::Ptr(p) if matches!(&*p.elem, syn::Type::Slice(_))) => slice_source(&c.expr),
         syn::Expr::Paren(p) => slice_source(&p.expr),
+        // `addr_of!(self.raw[..n]) as *const [u8]` (hyper): yer bir dilim.
+        syn::Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "addr_of") => Some(format!("&{}", m.mac.tokens)),
         syn::Expr::Path(_) | syn::Expr::Field(_) => Some(tok(e)),
         _ => None,
     }

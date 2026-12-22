@@ -656,6 +656,24 @@ fn patch_manifest(root: &Path, serde: &[(String, PathBuf)]) -> Result<bool, Stri
         None => format!("{}\n\n[patch.crates-io]\n{lines}", text.trim_end()),
     };
     fs::write(&f, new).map_err(|e| format!("{}: {e}", f.display()))?;
+    // Paketle gelen `Cargo.lock` eski serde'yi kilitliyorsa yama kullanılmaz ("was not used in the crate graph") ve
+    // bağlanan bağımlılık derlenmez (either'ın serde_json'u): yalnız yamalananlar yenilenir.
+    if root.join("Cargo.lock").exists() {
+        for (n, _) in serde {
+            for offline in [&["--offline"][..], &[]] {
+                let ok = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+                    .args(["update", "-q", "-p", n])
+                    .args(offline)
+                    .current_dir(root)
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if ok {
+                    break;
+                }
+            }
+        }
+    }
     Ok(true)
 }
 

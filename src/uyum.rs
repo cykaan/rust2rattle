@@ -183,6 +183,11 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
     }
 
+    fn visit_item_type(&mut self, t: &'ast syn::ItemType) {
+        if !off_in_rattle(&t.attrs) && !crate::attrs_off(&t.attrs, self.enabled) {
+            visit::visit_item_type(self, t);
+        }
+    }
     fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
         if matches!(s.mutability, syn::StaticMutability::Mut(_)) && !off_in_rattle(&s.attrs) {
             self.block(s.ident.span(), format!("`static mut {}`", s.ident));
@@ -542,6 +547,10 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 format!("`.{name}()`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"),
             );
         }
+        // Dilimin aynı adlı yöntemi dizin alır; argümansızı `Pin`'inki ve Rattle'da yok.
+        if name == "get_unchecked_mut" && m.args.is_empty() {
+            self.block(m.method.span(), "`Pin::get_unchecked_mut`: Rattle'da yok (sabitleme dilin parçası)".into());
+        }
         if name == "as_ptr" || name == "as_mut_ptr" {
             self.note(
                 m.method.span(),
@@ -564,6 +573,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 .iter()
                 .map(|s| s.ident.to_string())
                 .collect();
+            if let [.., ty, f] = &segs[..]
+                && ty == "Pin"
+                && matches!(f.as_str(), "new_unchecked" | "get_unchecked_mut" | "map_unchecked" | "map_unchecked_mut")
+            {
+                self.block(p.path.segments.last().unwrap().ident.span(), format!("`Pin::{f}`: Rattle'da yok (sabitleme dilin parçası)"));
+            }
             if let Some(why) = unknown_assoc(&segs, self.library, self.own, self.external) {
                 self.block(p.path.segments.last().unwrap().ident.span(), why);
             }

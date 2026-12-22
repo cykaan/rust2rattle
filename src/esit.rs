@@ -23,7 +23,7 @@ type Outcome = Option<Result<String, &'static str>>;
 type Attempt<'a> = &'a dyn Fn(&Texts) -> bool;
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
-    let mut out = each_crate(root, |b, _, a| each_edit(b, a, open_casts, "`as *const _` dönüşümü `.cast()` ile yazıldı"));
+    let mut out = each_crate(root, casts);
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, owned_in_unsized_impls, "`str`/dilim impl'inde `Self::Owned` açık tipiyle yazıldı")));
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, union_transmutes, "`union` ile dönüştürme `mem::transmute_copy` ile yazıldı")));
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, slice_drops, "dilimin yerinde bırakılması öğe öğe yazıldı")));
@@ -102,6 +102,75 @@ fn parse(t: &str) -> Option<syn::File> {
 }
 
 // ---------------------------------------------------------------- as *const _
+
+const TO_MUT: &str = "
+// rust2rattle: `x as *mut _`'nin hedefi yazılmamış hâli; tipi çağrıldığı yer belirler.
+#[doc(hidden)]
+#[allow(dead_code)]
+#[inline(always)]
+pub(crate) const fn __r2r_to_mut<T, U>(from: *const T) -> *mut U {
+    from as *mut U
+}
+";
+
+/// Önce hepsi `.cast()` ile; olmazsa her yer için kaynağın türüne göre (başvuru, sabit işaretçi) uyan yazım.
+fn casts(before: &Texts, li: usize, attempt: Attempt) -> Outcome {
+    let found: Vec<Vec<Edit>> = before.iter().map(|(_, t)| open_casts(t)).collect();
+    let total: usize = found.iter().map(Vec::len).sum();
+    if total == 0 {
+        return None;
+    }
+    // Seçilen yazım: (dosya, sıra) → metin
+    let with = |pick: &std::collections::BTreeMap<(usize, usize), String>| -> Texts {
+        let helper = pick.values().any(|v| v.contains("__r2r_to_mut"));
+        before
+            .iter()
+            .enumerate()
+            .map(|(i, (f, t))| {
+                let e = found[i].iter().enumerate().filter_map(|(j, (r, _))| pick.get(&(i, j)).map(|n| (r.clone(), n.clone()))).collect();
+                let mut t = apply(t, e);
+                if helper && i == li {
+                    t.push_str(TO_MUT);
+                }
+                (f.clone(), t)
+            })
+            .collect()
+    };
+    let mut pick = std::collections::BTreeMap::new();
+    for (i, f) in found.iter().enumerate() {
+        for (j, (_, new)) in f.iter().enumerate() {
+            pick.insert((i, j), new.clone());
+        }
+    }
+    if attempt(&with(&pick)) {
+        return Some(Ok(format!("{total} `as *const _` dönüşümü `.cast()` ile yazıldı")));
+    }
+    pick.clear();
+    for (i, f) in found.iter().enumerate() {
+        for (j, (_, new)) in f.iter().enumerate() {
+            let src = new.strip_suffix(".cast()").unwrap_or(new);
+            for v in [
+                new.clone(),
+                format!("::core::ptr::from_mut({src})"),
+                format!("::core::ptr::from_ref({src})"),
+                format!("::core::ptr::from_mut({src}).cast()"),
+                format!("::core::ptr::from_ref({src}).cast()"),
+                format!("crate::__r2r_to_mut({src})"),
+            ] {
+                pick.insert((i, j), v);
+                if attempt(&with(&pick)) {
+                    break;
+                }
+                pick.remove(&(i, j));
+            }
+        }
+    }
+    write_all(&with(&pick));
+    if pick.is_empty() {
+        return Some(Err("`as *const _` dönüşümlerine ortak yazım bulunamadı"));
+    }
+    Some(Ok(format!("{} `as *const _` dönüşümü hedefi yazılmadan geçen biçimle yazıldı ({} tanesi derlenmedi, dokunulmadı)", pick.len(), total - pick.len())))
+}
 
 fn open_casts(text: &str) -> Vec<Edit> {
     struct V<'a>(&'a str, Vec<Edit>);
