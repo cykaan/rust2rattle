@@ -13,7 +13,7 @@ use quote::ToTokens;
 use syn::punctuated::Punctuated;
 
 /// Öznitelikler: dilin kendi öznitelikleri dışındaki her şey (`#[wasm_bindgen]` gibi) dış bağımlılıktır.
-const BUILTIN_ATTRS: &[&str] = &[
+pub(crate) const BUILTIN_ATTRS: &[&str] = &[
     "doc",
     "cfg",
     "cfg_attr",
@@ -43,7 +43,7 @@ const BUILTIN_ATTRS: &[&str] = &[
     "link",
     "derive",
 ];
-const STD_DERIVES: &[&str] = &[
+pub(crate) const STD_DERIVES: &[&str] = &[
     "Debug",
     "Clone",
     "Copy",
@@ -324,7 +324,7 @@ fn ident_byte(b: u8) -> bool {
 }
 
 /// `word::` ile başlayan her yol başını (öncesinde `:` ya da ad harfi olmayan) `with::` yapar.
-fn replace_path_head(text: &str, word: &str, with: &str) -> String {
+pub(crate) fn replace_path_head(text: &str, word: &str, with: &str) -> String {
     let pat = format!("{word}::");
     let b = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -357,7 +357,7 @@ fn shift(text: &str) -> String {
 /// Kabuk `#[path]` ile yüklenir; içindeki `mod ad;` artık eski dosyanın alt klasörünü bulamaz
 /// (getrandom). Her birine eski yerini gösteren `#[path]` yazılır. `dir`: kabuğun klasörü,
 /// `child`: eski dosyanın alt modüllerinin klasörü (`dir`'e göre).
-fn pin_mod_paths(text: &str, dir: &Path, child: &str) -> String {
+pub(crate) fn pin_mod_paths(text: &str, dir: &Path, child: &str) -> String {
     let mut out = String::new();
     let mut prev = "";
     for line in text.split_inclusive('\n') {

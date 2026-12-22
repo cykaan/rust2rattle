@@ -376,9 +376,10 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 
 ## Limits
 
-- A program (only `src/main.rs`) is split into a library and a thin `main`, and only its core enters Rattle: code that
-  touches a library Rattle doesn't have is closed there. The program you run is still the one Rust builds. Measured on
-  four applications with rustc only (34 to 57% of their function lines are in the core); not compiled in Rattle yet.
+- A program is split into a library and a thin `main`. Code that touches the network or a library Rattle doesn't have
+  stays in Rust, behind function pointers with the same signatures, and the rest enters Rattle. The program you run is
+  still the one Rust builds. Measured on four applications with rustc only (94 to 100% of their function lines, counting
+  ports of serde_json and toml that aren't in the registry yet); not compiled in Rattle yet.
 - It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.

@@ -216,12 +216,17 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 Rattle'a kütüphaneler girer. `port` bir programı önce ikiye ayırır: kodun tamamı `src/lib.rs`'e geçer, `src/main.rs`'te
 yalnız onu çağıran bir `main` kalır. Program Rust'ta aynı çalışır; ayrılınca derlenmezse geri alınır.
 
-Programda kabuk çekirdeği çağırır, çekirdek kabuğu değil. O yüzden köprü kurulmaz: kabuk, Rattle'da olmayan bir
-kütüphaneye dokunan öğeler ve bunları kullananlar Rattle derlemesinde kapanır (`--kismi`'deki gibi, tek tek raporda),
-kalan çekirdek Rattle'a kendi başına girer. Çalışan program hâlâ Rust'ın derlediğidir; Rattle'daki çekirdek aynı
-kaynağın derlenip kanıtlanabilen kısmıdır.
+Kabuk Rattle'a girmez ama onu çağıran kod girer: kabuğun her fonksiyonu Rattle'da aynı imzayla durur ve işi dışarıdan
+bağlanan bir fonksiyon göstericisine verir (`x_kapi.rs`, "kapı"). Gösterici her sonucu döndürebilir; çağıran kodun kanıtı
+kabuğun ne döndürdüğüne dayanmaz. Kapı bağlanmadan çağrılırsa program açık bir iletiyle durur. İmzasında dış tip, tip
+parametresi ya da `impl Trait` olan fonksiyonun kapısı kurulmaz; o ve ona bağlı olanlar Rattle derlemesinde kapanır
+(`--kismi`'deki gibi, tek tek raporda). Köprü kurulmaz. Çalışan program hâlâ Rust'ın derlediğidir.
 
-Zaten hem `lib.rs`'i hem `main.rs`'i olan crate de program sayılır; onun `main.rs`'ine dokunulmaz.
+`std::process::Command` Rattle'da yok. Programda komut düz veri olur (ad, seçenekler, klasör, ortam), yalnız çalıştırma anı
+kapıdadır (`r2r_komut.rs`); Rust'ta std'nin kendisi kullanılır. clap'in `Cli::parse()`'ı gibi türetmeden gelen kurucu
+kabukta küçük bir fonksiyona alınır. Gerçek kabuğu (git, ağ) isteyen birim testleri Rattle'da kapanır.
+
+Zaten hem `lib.rs`'i hem `main.rs`'i olan crate de program sayılır: `main.rs`'in kodu `src/program_main.rs` modülüne taşınır.
 
 Bir tipin tek alanı yabancıysa (`at: toml::Value`) tip değil yalnız o alan kapanır; enum kolunda da öyle. Düzeni sabit
 (`repr`) tiplere dokunulmaz.
@@ -229,16 +234,17 @@ Bir tipin tek alanı yabancıysa (`at: toml::Value`) tip değil yalnız o alan k
 Rapor çekirdeğin payını yazar: programın kendi fonksiyon satırlarından (testler ve serde'nin açılmış kodu hariç) kaçı
 Rattle derlemesinde; kabuktaki satırlar toplamda sayılır.
 
-22 Aralık 2026'da Rust tarafında ölçüldü (**gerçek Rattle'da henüz derlenmedi**):
+22 Aralık 2026'da Rust tarafında ölçüldü (**gerçek Rattle'da henüz derlenmedi**). `serde_json` ve `toml` zinciri,
+`kutuphaneler/`e henüz alınmamış, Rattle'da ölçülmemiş portlarıyla sayıldı; onlar olmadan pay daha düşük:
 
-| Uygulama | Çekirdeğin payı | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
+| Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|
-| kımıltı | %57 (17.142 / 29.870 satır) | çevrilmiş hâlinde 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
-| Tellforge fabrikası (`factory`) | %56 | 37 / 37 | 9 |
-| Tellforge açıcısı (`package/open`) | %45 | 2 / 2 | 2 |
-| brug | %34 | 25 / 25 | 6 |
+| kımıltı | %95 (28.445 / 29.753 satır) | 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
+| Tellforge fabrikası (`factory`) | %94 | 37 testin 36'sı; biri kopyalanan `toml_edit`'te telif satırı arıyor | 24 |
+| Tellforge açıcısı (`package/open`) | %100 | 2 / 2 | 2 |
+| brug | %94 | 25 / 25 | 16; kapıya gerçek `git` bağlanınca 25 / 25 |
 
-Kapanan kısmın çoğu `serde_json`, `toml`, `clap` ve `ureq` Rattle'da olmadığı için.
+Dışarıda kalan: ağ (`ureq`), `gltf`, `flate2`, `miniz_oxide`, `jpeg-decoder`, `nanomp3` ve clap'in kurucusu.
 
 Sınır: binlerce satırlık tek bir fonksiyonda inceltme çok yavaş (fl0wers'ın `build_map`'inde parça başına ~12 sn, deneme
 bitmeden durduruldu). `--no-thin` ile atlanabilir.

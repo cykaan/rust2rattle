@@ -284,7 +284,7 @@ fn cond_features(text: &str, out: &mut Vec<String>) {
 }
 
 /// Bir dosyanın modül yolu (`src/a/b.rs` → `a::b`, `mod.rs` ve `lib.rs` klasörüdür).
-fn module_path(src: &Path, file: &Path) -> Vec<String> {
+pub(crate) fn module_path(src: &Path, file: &Path) -> Vec<String> {
     let rel = file.strip_prefix(src).unwrap_or(file);
     let mut parts: Vec<String> = rel
         .iter()

@@ -23,12 +23,18 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             .ok()
             .and_then(|t| t.parse().ok())
             .unwrap_or_default();
-        if lib.exists() || manifest.contains_key("lib") {
-            continue;
-        }
         let Ok(text) = fs::read_to_string(&main) else {
             continue;
         };
+        if lib.exists() {
+            if !text.contains(MARK) {
+                out.push(join(root, c, &text));
+            }
+            continue;
+        }
+        if manifest.contains_key("lib") {
+            continue;
+        }
         let (new_lib, new_main) = match split(&text, &c.name) {
             Ok(x) => x,
             Err(e) => {
@@ -62,7 +68,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out
 }
 
-/// Programın kendi fonksiyon satırlarından kaçı Rattle derlemesinde: (Rattle'da, toplam). Testler, `main.rs` ve
+/// Programın kendi fonksiyon satırlarından kaçı Rattle derlemesinde: (Rattle'da, toplam). Testler, ince `main.rs` ve
 /// serde'nin açılmış kodu sayılmaz; kabuk toplamda var, Rattle'da yok.
 pub(crate) fn core_lines(dir: &Path) -> (usize, usize) {
     struct Count {
@@ -122,20 +128,58 @@ pub(crate) fn core_lines(dir: &Path) -> (usize, usize) {
     rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
     files.retain(|f| {
         let n = f.file_name().unwrap_or_default().to_string_lossy();
-        !n.ends_with("_kopru.rs") && !n.starts_with("rattle_")
+        !n.ends_with("_kopru.rs") && !kapi::is_gate(&n) && !n.starts_with("rattle_")
     });
     let (mut inside, mut total) = (0, 0);
-    for f in files.iter().filter(|f| !f.ends_with("src/main.rs")) {
+    for f in &files {
         let Some(ast) = fs::read_to_string(f).ok().and_then(|t| syn::parse_file(&t).ok()) else {
             continue;
         };
-        let live = !is_shell(&f.display().to_string());
+        // Taşınamamış `main.rs` programın kendi kodudur ama Rattle'a girmez.
+        let is_main = f.ends_with("src/main.rs");
+        if is_main && fs::read_to_string(f).is_ok_and(|t| t.contains(MARK)) {
+            continue;
+        }
+        let live = !is_main && !is_shell(&f.display().to_string());
         let mut c = Count { live, inside: 0, total: 0 };
         c.visit_file(&ast);
         inside += c.inside;
         total += c.total;
     }
     (inside, total)
+}
+
+/// Kütüphanesi de olan crate: `main.rs`'in kodu kütüphanenin bir modülüne taşınır (`src/program_main.rs`); yoksa
+/// `main.rs`'teki fonksiyonlar Rattle'a hiç girmezdi.
+fn join(root: &Path, c: &Crate, text: &str) -> String {
+    let (main, lib) = (c.dir.join("src/main.rs"), c.dir.join("src/lib.rs"));
+    let module = c.dir.join("src/program_main.rs");
+    let Ok(lib_text) = fs::read_to_string(&lib) else {
+        return format!("`{}`: `main.rs` taşınamadı: `lib.rs` okunamadı", c.name);
+    };
+    let (body, new_main) = match split(text, &format!("{}::program_main", c.name)) {
+        Ok(x) if !module.exists() => x,
+        Ok(_) => return format!("`{}`: `main.rs` taşınmadı: `src/program_main.rs` zaten var", c.name),
+        Err(e) => return format!("`{}`: `main.rs` taşınamadı: {e}", c.name),
+    };
+    // Taşınan kodda `crate::` artık kütüphanedir; kütüphanenin adı ise crate'in kendisi.
+    let body = kabukla::pin_mod_paths(&kabukla::replace_path_head(&body, "crate", "self"), &c.dir.join("src"), "");
+    let body = format!("{}\n\n#[allow(unused_imports)]\nuse crate as {};\n", body.trim_end(), c.name);
+    let ok = |a: &[&str]| port::cargo_ok(root, &c.pkg, a);
+    if !ok(&["--all-targets"]) {
+        return format!("`{}`: `main.rs` taşınmadı: zaten derlenmiyordu", c.name);
+    }
+    let written = fs::write(&module, body)
+        .and_then(|()| fs::write(&lib, format!("{}\n\n#[doc(hidden)]\npub mod program_main;\n", lib_text.trim_end())))
+        .and_then(|()| fs::write(&main, new_main));
+    if written.is_err() || !ok(&["--all-targets"]) {
+        fs::write(&main, text).ok();
+        fs::write(&lib, lib_text).ok();
+        fs::remove_file(&module).ok();
+        return format!("`{}`: `main.rs` taşınamadı: taşınınca derlenmedi, geri alındı", c.name);
+    }
+    kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+    format!("`{}`: `main.rs`'in kodu `src/program_main.rs` modülünde, `main.rs` yalnız onu çağırıyor", c.name)
 }
 
 /// `main.rs`'in metninden (yeni `lib.rs`, yeni `main.rs`).
@@ -216,10 +260,12 @@ mod tests {
     fn cekirdek_satirlari_sayilir() {
         let d = std::env::temp_dir().join("r2r-cekirdek");
         fs::create_dir_all(d.join("src")).unwrap();
-        fs::write(d.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(d.join("src/main.rs"), format!("{MARK}\nfn main() {{}}\n")).unwrap();
         fs::write(d.join("src/lib.rs"), "fn a() {\n}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\n#[cfg(not(feature = \"rattle\"))]\n#[path = \"lib_kabuk.rs\"]\nmod kabuk;\nstruct S;\nimpl S { fn c() {} }\nconst _: () = { fn x() {} };\n#[cfg(test)]\nmod t { fn y() {} }\n").unwrap();
         fs::write(d.join("src/lib_kabuk.rs"), "fn k() {\n\n}\n").unwrap();
         assert_eq!(core_lines(&d), (3, 7));
+        fs::write(d.join("src/main.rs"), "fn main() {}\n").unwrap();
+        assert_eq!(core_lines(&d), (3, 8));
         fs::remove_dir_all(d).ok();
     }
 }

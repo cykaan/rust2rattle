@@ -74,6 +74,7 @@ pub(crate) fn run(
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
     let mut gated = crate::program::run(&root);
+    gated.extend(crate::komut::run(&root));
     let mut all = Vec::new();
     find_crates(&root, &mut all);
     for c in &all {
@@ -138,6 +139,8 @@ pub(crate) fn run(
     } else {
         eprintln!("2/6 inceltme atlandı (--no-thin)");
     }
+    gated.extend(crate::kapi::lift_constructors(&root));
+    gated.extend(analyze(&root, available, Mode::Gate).1);
     // `as *const _`: hedefi Rattle'da sonradan çözülemez; tipi yazılır (Rust'ta da aynı kod).
     if thin {
         gated.extend(crate::tipyaz::run(&root, None));

@@ -25,7 +25,9 @@ mod incelt;
 mod kabukla;
 mod kalici;
 mod kapat;
+mod kapi;
 mod kismi;
+mod komut;
 mod kopru;
 mod kuresel;
 mod makro;
@@ -50,6 +52,7 @@ enum Mode {
     Report,
     Shell,
     Thin(Option<String>),
+    Gate,
 }
 
 /// İşletim sistemine dokunan std modülleri: Rattle'ın std'sinde var ama kanıtı zor; engel değil, not.
@@ -455,6 +458,16 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
                     fs::write(path, parent).expect("dosya yazılamadı");
                     fs::write(&dest, kabuk).expect("kabuk yazılamadı");
                     eprintln!("{rel}: {} öğe kabuğa → {}", moved.len(), moved.join(", "));
+                }
+            }
+            continue;
+        }
+        // Programın kabukları Rattle'da kapıya bağlanır.
+        if matches!(mode, Mode::Gate) {
+            if program::is_program(&c.dir) {
+                let n: usize = parsed.iter().map(|(_, ast, _, _, path, _)| kapi::file(&ctx, path, ast)).sum();
+                if n > 0 {
+                    skipped.push(format!("`{}`: {n} kapı: kabuğun fonksiyonları Rattle'da dışarıdan bağlanan göstericiyle durur", c.name));
                 }
             }
             continue;

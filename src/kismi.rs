@@ -56,13 +56,87 @@ pub(crate) fn core_only(root: &Path, rattle: &Path, available: &HashSet<String>)
     }
     let names: HashSet<String> = programs.iter().map(|c| c.name.clone()).collect();
     let wanted = |c: &Crate| names.contains(&c.name);
-    close(root, rattle, available, &wanted, report, touched, true)
+    let mut report = close(root, rattle, available, &wanted, report, touched, true);
+    for c in programs {
+        report.extend(gate_unwired_tests(root, c));
+    }
+    report
+}
+
+/// Kapıya (`kapi`) çarpan birim testleri: gerçek kabuğu (git, ağ) isteyen test Rattle'da çalışamaz, kapanır.
+/// Yalnız "kapı bağlı değil" diye düşenler; başka sebeple düşen test açık kalır ki görünsün.
+fn gate_unwired_tests(root: &Path, c: &Crate) -> Vec<String> {
+    let src = c.dir.join("src");
+    let mut files = Vec::new();
+    rust_files_all(&src, &HashSet::new(), &mut files);
+    if !files.iter().any(|f| crate::kapi::is_gate(&f.display().to_string())) {
+        return vec![];
+    }
+    let Ok(o) = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["test", "-q", "--lib", "--features", "rattle", "-p", &pkg_spec(root, &c.pkg)])
+        .current_dir(root)
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return vec![];
+    };
+    let out = String::from_utf8_lossy(&o.stdout);
+    let names = unwired(&out);
+    let mut n = 0;
+    for f in files.iter().filter(|f| !is_shell(&f.display().to_string())) {
+        let Ok(text) = fs::read_to_string(f) else { continue };
+        let Ok(ast) = syn::parse_file(&text) else { continue };
+        let module = crate::turet::module_path(&src, f);
+        let mut at = vec![];
+        test_lines(&ast.items, &module, &names, &mut at);
+        if at.is_empty() {
+            continue;
+        }
+        n += at.len();
+        at.sort_by_key(|l| std::cmp::Reverse(*l));
+        let mut ls: Vec<String> = text.lines().map(String::from).collect();
+        for l in at {
+            let indent: String = ls[l - 1].chars().take_while(|c| c.is_whitespace()).collect();
+            ls.insert(l - 1, format!("{indent}{} // rattle-tr: gerçek kabuğu ister", cfg_only()));
+        }
+        let _ = fs::write(f, ls.join("\n") + "\n");
+    }
+    if n == 0 { vec![] } else { vec![format!("`{}`: gerçek kabuğu isteyen {n} test Rattle'da kapalı", c.name)] }
+}
+
+/// Test çıktısında "kapı bağlı değil" diye düşen testlerin yolları (`git::tests::x`).
+fn unwired(out: &str) -> HashSet<String> {
+    out.split("\n---- ")
+        .skip(1)
+        .filter(|b| b.contains("kapı bağlı değil"))
+        .filter_map(|b| b.split(" stdout ----").next().map(String::from))
+        .collect()
+}
+
+fn test_lines(items: &[syn::Item], module: &[String], names: &HashSet<String>, out: &mut Vec<usize>) {
+    for i in items {
+        match i {
+            syn::Item::Fn(f) if names.contains(&[module, &[f.sig.ident.to_string()]].concat().join("::")) => {
+                out.push(first_line(&f.attrs, f.span()));
+            }
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    test_lines(inner, &[module, &[m.ident.to_string()]].concat(), names, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Kabuğu bağlayan satırlar ve Rattle'da olmayan kütüphanelerin (`missing`) anıldığı satırlar.
 fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, String)> {
     let mut out = vec![];
-    for i in &ast.items {
+    // Kabuk Rattle'da kapıya bağlıysa (`kapi`) açık kalır.
+    let gated = ast.items.iter().any(|i| {
+        matches!(i, syn::Item::Mod(m) if m.ident == "kabuk" && m.attrs.iter().any(|a| quote_tokens(a).contains("_kapi.rs")))
+    });
+    for i in ast.items.iter().filter(|_| !gated) {
         let shell = match i {
             syn::Item::Mod(m) => m.ident == "kabuk",
             syn::Item::Use(u) => matches!(&u.tree, syn::UseTree::Path(p) if p.ident == "kabuk"),
@@ -720,5 +794,16 @@ mod tests {
         assert_eq!(enclosing(&ast.items, 2, true).unwrap().1, "A.a");
         assert_eq!(enclosing(&ast.items, 2, false).unwrap().1, "A");
         assert_eq!(enclosing(&ast.items, 1, true).unwrap().1, "A");
+    }
+
+    #[test]
+    fn kapiya_carpan_test_bulunur() {
+        let out = "running 3 tests\n\n---- git::tests::a stdout ----\nthread panicked:\nkapı bağlı değil: git\n\n---- git::tests::b stdout ----\nassertion failed\n\nfailures:\n";
+        let names = unwired(out);
+        assert_eq!(names, HashSet::from(["git::tests::a".to_string()]));
+        let ast = syn::parse_file("mod tests {\n    #[test]\n    fn a() {}\n    #[test]\n    fn b() {}\n}\n").unwrap();
+        let mut at = vec![];
+        test_lines(&ast.items, &["git".to_string()], &names, &mut at);
+        assert_eq!(at, [2]);
     }
 }
