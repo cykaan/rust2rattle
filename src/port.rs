@@ -1233,6 +1233,14 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 b.push_str("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n");
             }
             if libs_proved && !needs_hand_proof {
+                // Kanıtlanamayan hazır yöntemleri kapatan özellik yalnız burada açılır (rand_core'un `fork`'u).
+                let mut srcs = Vec::new();
+                crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut srcs);
+                let features = if srcs.iter().any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains(crate::soyut::PROOF_FEATURE))) {
+                    features.replacen("[\"rattle\"", &format!("[\"rattle\", \"{}\"", crate::soyut::PROOF_FEATURE), 1)
+                } else {
+                    features.clone()
+                };
                 // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
                 // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
                 let _ = write!(

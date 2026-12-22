@@ -73,7 +73,59 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, unsized_trait_args));
     out.extend(each_crate(root, str_keys_in_tests));
     out.extend(each_crate(root, pointer_blankets));
+    out.extend(each_crate(root, unproved_self_bounds));
     out
+}
+
+// ---------------------------------------------------------------- kanıtı olmayan yöntem
+
+/// Yalnız `.kanitli` hedefinde açık özellik (BUILD'i `port` yazar).
+pub(crate) const PROOF_FEATURE: &str = "r2r_kanit";
+
+/// `fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }` (rand_core): Rattle derler, ama kanıtı
+/// "no proof can be generated yet for passing on a bound"; üstelik trait'in öteki hazır yöntemlerinin kanıtını da
+/// bozar. Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır.
+fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let mut edits: Vec<Edit> = vec![];
+        for it in items {
+            let syn::Item::Trait(tr) = it else { continue };
+            for i in &tr.items {
+                let syn::TraitItem::Fn(f) = i else { continue };
+                let passes_bound = f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
+                    matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
+                        && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if !t.path.is_ident("Sized"))))
+                });
+                if f.default.is_none() || !passes_bound || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
+                    continue;
+                }
+                let r = f.span().byte_range().start;
+                let first = f.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
+                edits.push((first..first, format!("#[cfg(not(feature = \"{PROOF_FEATURE}\"))] // rattle-tr: Rattle derler, kanıtlayamaz; yalnız kanıtlı hedefte kapalı\n    ")));
+                n += 1;
+            }
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    let toml = before[li].0.parent().and_then(Path::parent).map(|d| d.join("Cargo.toml"))?;
+    crate::kapat::ensure_rattle_feature(&toml);
+    if let Ok(m) = fs::read_to_string(&toml)
+        && !m.contains(PROOF_FEATURE)
+    {
+        fs::write(&toml, m.replacen("[features]\n", &format!("[features]\n{PROOF_FEATURE} = []\n"), 1)).ok();
+    }
+    if !attempt(&texts) {
+        return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
+    }
+    Some(Ok(format!("{n} hazır yöntem (`where Self: Trait`) yalnız kanıtlı hedefte kapalı")))
 }
 
 // ---------------------------------------------------------------- göstericilere genel impl
