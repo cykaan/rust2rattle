@@ -101,7 +101,8 @@ fn split(text: &str, name: &str) -> Result<(String, String), String> {
     Ok((
         lib,
         format!(
-            "{head}{MARK}\n#[cfg(not(feature = \"rattle\"))]\nfn main(){ret} {{\n    {name}::main(){end}\n}}\n\n#[cfg(feature = \"rattle\")]\nfn main() {{}}\n"
+            "{}{head}{MARK}\n#[cfg(not(feature = \"rattle\"))]\nfn main(){ret} {{\n    {name}::main(){end}\n}}\n\n#[cfg(feature = \"rattle\")]\nfn main() {{}}\n",
+            license_head(text)
         ),
     ))
 }

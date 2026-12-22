@@ -995,7 +995,7 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     let pkg = crate_name(&shell).ok_or("paket adı okunamadı")?;
     let out = generate(&text, &format!("{pkg}_rust"), &stem, &id)?;
     for (p, t) in [(&rust, &out.rust), (&rt, &out.rt), (&wrap, &out.wrap)] {
-        std::fs::write(p, t).map_err(|e| format!("{}: {e}", p.display()))?;
+        std::fs::write(p, crate::license_head(&text) + t).map_err(|e| format!("{}: {e}", p.display()))?;
     }
     let _ = std::process::Command::new("rustfmt")
         .args(["--edition", "2024"])

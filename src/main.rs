@@ -115,6 +115,21 @@ fn is_shell(file: &str) -> bool {
     file.ends_with("kabuk.rs") || file.contains("/kabuk/")
 }
 
+/// Dosyanın başındaki telif satırları (`// Copyright ..`; belge yorumu değil), sonunda boş satırla. Ondan ayrılan
+/// dosyalar da bunlarla başlar (Apache-2.0, madde 4c).
+fn license_head(text: &str) -> String {
+    let head: Vec<&str> = text
+        .lines()
+        .take_while(|l| l.starts_with("//") && !l.starts_with("//!") && (!l.starts_with("///") || l.starts_with("////")))
+        .collect();
+    let low = head.join("\n").to_lowercase();
+    if low.contains("copyright") || low.contains("spdx-license") {
+        head.join("\n") + "\n\n"
+    } else {
+        String::new()
+    }
+}
+
 struct Crate {
     name: String,
     /// Cargo'daki adı (tireli olabilir) ve tarayıcıya mı yazılmış (web-sys / wasm-bindgen).
@@ -1595,6 +1610,13 @@ mod tests {
         assert_eq!(arms.len(), 3);
         assert!(arms[2].0.is_none());
         assert_eq!(super::cfg_value(arms[0].0.as_ref().unwrap(), &[]), Some(true));
+    }
+
+    #[test]
+    fn telif_satirlari_tasinir() {
+        assert_eq!(license_head("// Copyright X\n// SPDX\n\n//! Belge\n"), "// Copyright X\n// SPDX\n\n");
+        assert_eq!(license_head("// not\nfn a() {}\n"), "");
+        assert_eq!(license_head("/// Copyright anlatır\nfn a() {}\n"), "");
     }
 
     #[test]

@@ -196,7 +196,7 @@ tipini yazar (`tipyaz`), 3. Rattle uyumunu denetler,
 4. Rattle'a girecek crate'leri seçer, 5. kabukların köprüsünü kurar ve her köprülü crate'i iki kez
 `cargo check` eder (olduğu gibi ve `--features kopru-dene` ile), 6. Bazel dosyalarını yazar.
 
-Rattle'a girmeyenler gerekçesiyle listelenir: kütüphane olmayanlar (yalnız `main.rs`), procedural
+Rattle'a girmeyenler gerekçesiyle listelenir: kütüphaneye ayrılamayan programlar, procedural
 macro'lar, tarayıcıya yazılmış crate'ler (web-sys / wasm-bindgen, yalnız `cdylib`), uyum denetiminde
 engeli olanlar, Rattle'a çevrilmiş ama henüz Rattle'da derlenmemiş bir kütüphaneye (rattle-tr
 `kutuphaneler/`, `BUILD.bazel` yoksa) bağlı olanlar ve Rattle'a girmeyen bir crate'e bağlı olanlar.
@@ -210,6 +210,27 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 şeyi değiştirmez.
 
 Çevrilmiş kütüphaneler (rattle-tr `kutuphaneler/`: memchr, num-traits, unicode-ident, glam) varsa `port` bunları kendisi bağlar: `MODULE.bazel`'e `rattle_kutuphaneler` modülü, `BUILD.bazel`'e `@rattle_kutuphaneler//<paket>:<crate>` girer. Kütüphanenin kanıtlı hedefi yoksa (memchr ve glam ham işaretçi kullandığı için elle kanıt ister) crate'in `.kanitli` hedefi de yazılmaz. Rattle'a giren bir crate'in klasörü `.bazelignore`'daysa oradan çıkarılır.
+
+### Programlar (yalnız `main.rs`)
+
+Rattle'a kütüphaneler girer. `port` bir programı önce ikiye ayırır: kodun tamamı `src/lib.rs`'e geçer, `src/main.rs`'te
+yalnız onu çağıran bir `main` kalır. Program Rust'ta aynı çalışır; ayrılınca derlenmezse geri alınır.
+
+Programda kabuk çekirdeği çağırır, çekirdek kabuğu değil. O yüzden köprü kurulmaz: kabuk, Rattle'da olmayan bir
+kütüphaneye dokunan öğeler ve bunları kullananlar Rattle derlemesinde kapanır (`--kismi`'deki gibi, tek tek raporda),
+kalan çekirdek Rattle'a kendi başına girer. Çalışan program hâlâ Rust'ın derlediğidir; Rattle'daki çekirdek aynı
+kaynağın derlenip kanıtlanabilen kısmıdır.
+
+22 Aralık 2026'da iki uygulamada, Rust tarafında ölçüldü (gerçek Rattle'da henüz derlenmedi):
+
+| Uygulama | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
+|---|---|---|
+| brug | 25 / 25 | 6 |
+| Tellforge fabrikası (`factory`) | 37 / 37 | 9 |
+| Tellforge açıcısı (`package/open`) | 2 / 2 | 2 |
+
+Kapanan kısmın çoğu `serde_json`, `toml`, `clap` ve `ureq` Rattle'da olmadığı için. Tellforge'da tarif tipi (`Recipe`)
+bir alanı `toml::Value` olduğu için kapalı; toml Rattle'a girince açılır.
 
 ### Alt modüle taşınınca kayan yazımlar
 

@@ -30,6 +30,45 @@ fn offset(starts: &[usize], t: &str, lc: LineColumn) -> usize {
 /// Açılmış metinde, modül yolu + tür adı → serde blokları (metin olarak).
 type Blocks = HashMap<(Vec<String>, String), Vec<String>>;
 
+/// Öğenin fonksiyon gövdelerinde tanımlanan öğeler, gövdenin adıyla (`fn f`, `impl T for X::f`): türetme orada da
+/// olabilir (`fn oku() { #[derive(Deserialize)] enum Satır { .. } .. }`).
+fn local_items(item: &syn::Item) -> Vec<(String, Vec<syn::Item>)> {
+    struct Local(Vec<syn::Item>);
+    impl<'a> syn::visit::Visit<'a> for Local {
+        fn visit_item(&mut self, i: &'a syn::Item) {
+            self.0.push(i.clone());
+        }
+    }
+    let of = |name: String, b: &syn::Block| {
+        let mut v = Local(vec![]);
+        syn::visit::Visit::visit_block(&mut v, b);
+        (!v.0.is_empty()).then_some((name, v.0))
+    };
+    match item {
+        syn::Item::Fn(f) => of(format!("fn {}", f.sig.ident), &f.block).into_iter().collect(),
+        syn::Item::Impl(i) => {
+            let of_trait = i.trait_.as_ref().map(|(_, p, _)| p.to_token_stream().to_string());
+            let head = format!("impl {} for {}", of_trait.unwrap_or_default(), i.self_ty.to_token_stream());
+            i.items
+                .iter()
+                .filter_map(|x| match x {
+                    syn::ImplItem::Fn(f) => of(format!("{head}::{}", f.sig.ident), &f.block),
+                    _ => None,
+                })
+                .collect()
+        }
+        syn::Item::Trait(tr) => tr
+            .items
+            .iter()
+            .filter_map(|x| match x {
+                syn::TraitItem::Fn(f) => of(format!("trait {}::{}", tr.ident, f.sig.ident), f.default.as_ref()?),
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
 fn collect(
     text: &str,
     items: &[syn::Item],
@@ -39,6 +78,11 @@ fn collect(
 ) {
     let mut last: Option<String> = None;
     for item in items {
+        for (name, inner) in local_items(item) {
+            path.push(name);
+            collect(text, &inner, path, starts, out);
+            path.pop();
+        }
         match item {
             syn::Item::Struct(s) => last = Some(s.ident.to_string()),
             syn::Item::Enum(e) => last = Some(e.ident.to_string()),
@@ -344,9 +388,16 @@ fn drop_unused_imports(text: &str) -> String {
                     && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
         };
+        // Trait'in metodu tip üzerinden çağrılıyorsa (`Satır::deserialize(d)`) adı geçmese de trait gerekli.
+        let method = |n: &str| match n {
+            "Deserialize" => text
+                .match_indices("::deserialize(")
+                .any(|(i, _)| !text[..i].ends_with("Deserialize") && !text[..i].ends_with('>')),
+            _ => text.contains(".serialize("),
+        };
         let keep: Vec<&String> = names
             .iter()
-            .filter(|n| !(matches!(n.as_str(), "Serialize" | "Deserialize") && !elsewhere(n)))
+            .filter(|n| !(matches!(n.as_str(), "Serialize" | "Deserialize") && !elsewhere(n) && !method(n)))
             .collect();
         if keep.len() == names.len() {
             continue;
@@ -400,6 +451,11 @@ fn walk(
 ) {
     let off = |lc| offset(starts, text, lc);
     for item in items {
+        for (name, inner) in local_items(item) {
+            module.push(name);
+            walk(text, starts, &inner, module, blocks, edits, missing, path);
+            module.pop();
+        }
         let (attrs, ident, inner): (&[syn::Attribute], String, Vec<&syn::Attribute>) = match item {
             syn::Item::Struct(s) => (
                 &s.attrs,
@@ -556,5 +612,25 @@ mod tests {
         assert!(module_path(s, Path::new("/p/src/lib.rs")).is_empty());
         assert_eq!(module_path(s, Path::new("/p/src/a/b.rs")), ["a", "b"]);
         assert_eq!(module_path(s, Path::new("/p/src/a/mod.rs")), ["a"]);
+    }
+
+    #[test]
+    fn fonksiyonun_icindeki_turetme_acilir() {
+        let src = "use serde::Deserialize;\nfn f(d: D) -> u8 {\n    #[derive(Deserialize)]\n    enum S { A }\n    S::deserialize(d)\n}\n";
+        let open = "fn f(d: D) -> u8 {\n    enum S { A }\n    const _: () = { extern crate serde as _serde; };\n    S::deserialize(d)\n}\n";
+        let mut blocks = Blocks::new();
+        collect(open, &syn::parse_file(open).unwrap().items, &mut vec![], &line_starts(open), &mut blocks);
+        let dir = std::env::temp_dir().join("r2r-turet-yerel");
+        fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.rs");
+        fs::write(&f, src).unwrap();
+        let mut missing = vec![];
+        assert!(file(&f, &[], &blocks, &mut missing).unwrap());
+        assert!(missing.is_empty(), "{missing:?}");
+        let new = fs::read_to_string(&f).unwrap();
+        assert!(!new.contains("derive"), "{new}");
+        assert!(new.contains("const _: () = { use ::serde as _serde; };\n    S::deserialize(d)"), "{new}");
+        assert!(new.starts_with("use serde::Deserialize;"), "{new}");
+        fs::remove_dir_all(dir).ok();
     }
 }

@@ -831,7 +831,8 @@ pub(crate) fn file(
     };
     let body = pin_mod_paths(&shift(&body), dir, &child).replace(RAISED, "pub(super) ");
     let shell = format!(
-        "//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `rust2rattle kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
+        "{}//! Kabuk: `{}` dosyasının dış kütüphanelere dokunan kısmı. Rattle'da dış kod (FFI) olur;\n//! sözleşmesi kanıtsız kabul edilir. `rust2rattle kabukla` üretti.\n#![allow(unused_imports)]\n\nuse super::*;\n{uses}\n{}",
+        super::license_head(text),
         path.file_name()?.to_string_lossy(),
         body.trim_end()
     ) + "\n";
