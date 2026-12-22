@@ -226,6 +226,10 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
     let failed = Some(Err("göstericiye genel impl tek tek yazılamadı"));
     let h = crate::kuresel::header_end(&trial[li].1);
     trial[li].1.insert_str(h, "extern crate std as __r2r_deneme;\n");
+    // Denemede özgün impl kapalı, onun `use`'ları boşta kalır: uyarı hata sayılmasın (http-body'nin testi).
+    for (_, t) in &mut trial {
+        *t = t.replace("deny(warnings", "warn(warnings");
+    }
     if !attempt(&trial) {
         return failed;
     }

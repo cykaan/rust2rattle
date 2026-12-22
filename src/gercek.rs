@@ -28,6 +28,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(downcast_bounds, "hata tipine geri dönen genel yöntem Rattle'da `NotGeneric` sınırıyla");
     rule(readme_tests, "belge sınaması makrosu Rattle'da kapalı");
     rule(cow_impls, "genel `Cow<T>` impl'i Rattle'da `Cow<str>` için");
+    rule(primitive_str, "`core::primitive::str` yerine düz `str`");
     out.extend(each_crate(root, reflexive_try_from));
     out
 }
@@ -240,6 +241,20 @@ fn readme_tests(text: &str) -> Vec<Edit> {
         .collect()
 }
 
+/// Trait'in `method`'u hazır gövdeli ve bu dosyada `str` için (doğrudan ya da makroyla) ayrıca yazılmamış.
+fn only_default(ast: &syn::File, tr: &str, method: &str) -> bool {
+    let items = all_items(ast);
+    let has_default = items.iter().any(|i| {
+        matches!(i, syn::Item::Trait(t) if t.ident == tr && t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if f.sig.ident == method && f.default.is_some())))
+    });
+    let written = items.iter().any(|i| match i {
+        syn::Item::Impl(i) => toks(&i.self_ty) == "str" && i.items.iter().any(|x| matches!(x, syn::ImplItem::Fn(f) if f.sig.ident == method)),
+        syn::Item::Macro(m) => m.mac.tokens.to_string().contains(&format!("fn {method}")),
+        _ => false,
+    });
+    has_default && !written
+}
+
 /// `impl<T: ?Sized + ToOwned + ToTokens> ToTokens for Cow<'_, T>` (quote): Rattle'ın `Cow`'u iki parametreli, genel
 /// `T` için yazılamıyor. Rattle'da en çok kullanılan `Cow<'_, str>` için yazılır.
 fn cow_impls(text: &str) -> Vec<Edit> {
@@ -278,6 +293,13 @@ fn cow_impls(text: &str) -> Vec<Edit> {
         twin.attrs.clear();
         twin.generics.params = twin.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(_))).collect();
         twin.generics.where_clause = None;
+        // `fn span(&self) { T::span(self) }`, `str`'nin `span`'ı trait'in hazır gövdesiyse: o gövde `Cow` için de aynı;
+        // Rattle `str` impl'indeki hazır yönteme çağrıyı desteklemiyor.
+        let tr = i.trait_.as_ref().and_then(|t| t.1.segments.last()).map(|s| s.ident.to_string()).unwrap_or_default();
+        twin.items.retain(|x| match x {
+            syn::ImplItem::Fn(f) => !(toks(&f.block).starts_with(&format!("{{ {param} :: {} (self", f.sig.ident)) && only_default(&ast, &tr, &f.sig.ident.to_string())),
+            _ => true,
+        });
         Put(param).visit_item_impl_mut(&mut twin);
         let at = start_of(&i.attrs, i.span());
         let end = i.span().byte_range().end;
@@ -289,6 +311,16 @@ fn cow_impls(text: &str) -> Vec<Edit> {
                 twin.to_token_stream()
             ),
         ));
+    }
+    out
+}
+
+/// `pub type str = core::primitive::str;` (syn): Rattle'ın `primitive`'inde `str` yok; adı gölgelenmeyen bir modülden alınır.
+fn primitive_str(text: &str) -> Vec<Edit> {
+    let pat = "core::primitive::str;";
+    let mut out: Vec<Edit> = text.match_indices(pat).map(|(at, _)| (at..at + pat.len(), "r2r_ilkel::Str;".to_string())).collect();
+    if !out.is_empty() {
+        out.push((text.len()..text.len(), "\n#[doc(hidden)]\nmod r2r_ilkel {\n    pub type Str = str;\n}\n".into()));
     }
     out
 }
@@ -320,6 +352,28 @@ fn reflexive_try_from(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bo
     for (_, t) in &mut texts {
         let Some(ast) = parse(t) else { continue };
         let mut edits: Vec<Edit> = vec![];
+        // `impl From<HeaderName> for HeaderValue` → `HeaderValue::try_from(name)`: o da Rust'ta hazır gelir.
+        for i in &ast.items {
+            let syn::Item::Impl(i) = i else { continue };
+            let to = toks(&i.self_ty);
+            if !i.generics.params.is_empty() || !asked.0.contains(&to) || off_in_rattle(&i.attrs) {
+                continue;
+            }
+            let Some(s) = i.trait_.as_ref().and_then(|t| t.1.segments.last()) else { continue };
+            let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
+            if s.ident != "From" {
+                continue;
+            }
+            let from = src(t, a.args.first().unwrap_or_else(|| unreachable!()));
+            let end = i.span().byte_range().end;
+            edits.push((
+                end..end,
+                format!(
+                    "\n\n{RATTLE} // rattle-tr: `From`'dan gelen `TryFrom` Rattle'ın std'sinde yok\nimpl ::core::convert::TryFrom<{from}> for {to} {{\n    type Error = ::core::convert::Infallible;\n    fn try_from(value: {from}) -> ::core::result::Result<{to}, ::core::convert::Infallible> {{\n        Ok(<{to} as ::core::convert::From<{from}>>::from(value))\n    }}\n}}"
+                ),
+            ));
+            n += 1;
+        }
         for i in &ast.items {
             let (id, g) = match i {
                 syn::Item::Struct(s) => (&s.ident, &s.generics),
@@ -346,7 +400,7 @@ fn reflexive_try_from(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bo
     if !attempt(&texts) {
         return Some(Err("tipin kendisinden `TryFrom`'u yazılamadı"));
     }
-    Some(Ok(format!("{n} tipin kendisinden `TryFrom`'u Rattle için yazıldı")))
+    Some(Ok(format!("{n} hazır `TryFrom` (tipin kendisinden ya da `From`'dan) Rattle için yazıldı")))
 }
 
 #[cfg(test)]
@@ -370,6 +424,12 @@ mod tests {
     fn cow_str_ikizi() {
         let t = done(cow_impls, "impl<T> I for Cow<'_, T> where T: I + ToOwned + ?Sized { fn s(&self) -> u8 { T::s(self) } }");
         assert!(t.contains("impl I for Cow < '_ , str >") && t.contains("< str > :: s (self)"), "{t}");
+    }
+
+    #[test]
+    fn cow_hazir_yontem() {
+        let t = done(cow_impls, "trait I { fn s(&self) -> u8 { 0 } fn f(&self); } impl I for str { fn f(&self) {} } impl<T: I + ToOwned + ?Sized> I for Cow<'_, T> { fn s(&self) -> u8 { T::s(self) } fn f(&self) { T::f(self) } }");
+        assert!(!t.contains("< str > :: s (self)") && t.contains("< str > :: f (self)"), "{t}");
     }
 
     #[test]
