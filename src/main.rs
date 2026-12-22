@@ -21,6 +21,7 @@ mod ayikla;
 mod betik;
 mod incelt;
 mod kabukla;
+mod kalici;
 mod kapat;
 mod kismi;
 mod kopru;

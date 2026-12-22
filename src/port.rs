@@ -148,6 +148,7 @@ pub(crate) fn run(
     gated.extend(crate::sabit::trait_consts_to_fns(&root));
     gated.extend(crate::dilim::defaults_into_unsized_impls(&root));
     gated.extend(crate::dilim::slice_size_of_val(&root));
+    gated.extend(crate::kalici::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -713,6 +714,29 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
 /// `port --ozellikler a,b [--varsayilansiz]`: taşınan crate'in (kökün) Rattle'da hangi özelliklerle derleneceği.
 /// Bir kütüphaneyi onu kullananın gördüğü biçimde taşımak için (rand, chacha20'yi `cipher`'sız, `rng` ile kullanır).
 pub(crate) static FEATURES: std::sync::OnceLock<(PathBuf, bool, Vec<String>)> = std::sync::OnceLock::new();
+
+/// `--ozellikler`/`--varsayilansiz` seçildiyse aynı seçimi yapan cargo argümanları (yalnız kök crate). Kuralların
+/// deneme derlemeleri bunları da görmeli: yoksa seçilen özelliğin arkasındaki kod (log'un `std`'li
+/// `set_boxed_logger`'ı) hiç derlenmeden "geçti" sayılır.
+pub(crate) fn chosen_feature_args(root: &Path, pkg: &str) -> Vec<String> {
+    let Some((r, no_default, extra)) = FEATURES.get() else { return vec![] };
+    let root_pkg = fs::read_to_string(root.join("Cargo.toml"))
+        .ok()
+        .and_then(|m| m.parse::<toml::Table>().ok())
+        .and_then(|t| Some(t.get("package")?.get("name")?.as_str()?.to_string()));
+    if !fs::canonicalize(root).is_ok_and(|d| &d == r) || root_pkg.as_deref() != Some(pkg) {
+        return vec![];
+    }
+    let mut v = vec![];
+    if *no_default {
+        v.push("--no-default-features".to_string());
+    }
+    if !extra.is_empty() {
+        v.push("--features".to_string());
+        v.push(extra.join(","));
+    }
+    v
+}
 
 pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
     let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))

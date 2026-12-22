@@ -190,16 +190,5 @@ fn header_end(t: &str) -> usize {
 }
 
 fn checks_ok(root: &Path, pkg: &str) -> bool {
-    let spec = pkg_spec(root, pkg);
-    let run = |extra: &[&str]| {
-        std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args(["check", "-q", "-p", &spec])
-            .args(extra)
-            .current_dir(root)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    run(&[]) && run(&["--features", "rattle"]) && (!run(&["--tests"]) || run(&["--tests", "--features", "rattle"]))
+    crate::sabit::checks_ok(root, pkg)
 }

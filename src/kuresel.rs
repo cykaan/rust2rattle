@@ -228,20 +228,5 @@ pub(crate) fn ensure_std_for_rattle(lib: &Path) {
 }
 
 fn rattle_check_ok(root: &Path, pkg: &str) -> bool {
-    let spec = pkg_spec(root, pkg);
-    let run = |extra: &[&str]| {
-        std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
-            .args(["check", "-q", "-p", &spec])
-            .args(extra)
-            .current_dir(root)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success())
-    };
-    if !run(&["--features", "rattle"]) || !run(&[]) {
-        return false;
-    }
-    // Testler Rattle'sız derleniyorsa Rattle'lı da derlenmeli.
-    !run(&["--tests"]) || run(&["--tests", "--features", "rattle"])
+    crate::sabit::checks_ok(root, pkg)
 }

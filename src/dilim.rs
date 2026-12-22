@@ -6,9 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
-type Texts = Vec<(PathBuf, String)>;
+pub(crate) type Texts = Vec<(PathBuf, String)>;
 
-fn crate_texts(dir: &Path, crate_dirs: &HashSet<PathBuf>) -> Texts {
+pub(crate) fn crate_texts(dir: &Path, crate_dirs: &HashSet<PathBuf>) -> Texts {
     let mut files = Vec::new();
     rust_files(&dir.join("src"), crate_dirs, &mut files);
     files
@@ -18,7 +18,7 @@ fn crate_texts(dir: &Path, crate_dirs: &HashSet<PathBuf>) -> Texts {
         .collect()
 }
 
-fn write_all(texts: &Texts) {
+pub(crate) fn write_all(texts: &Texts) {
     for (f, t) in texts {
         fs::write(f, t).ok();
     }

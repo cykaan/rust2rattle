@@ -197,7 +197,12 @@ pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     };
-    run(&[]) && run(&["--features", "rattle"]) && (!run(&["--tests"]) || run(&["--tests", "--features", "rattle"]))
+    let chosen = crate::port::chosen_feature_args(root, pkg);
+    let chosen: Vec<&str> = chosen.iter().map(String::as_str).collect();
+    run(&[])
+        && run(&["--features", "rattle"])
+        && (chosen.is_empty() || run(&chosen) && run(&[&chosen[..], &["--features", "rattle"]].concat()))
+        && (!run(&["--tests"]) || run(&["--tests", "--features", "rattle"]))
 }
 
 /// Trait'in `Self`'e bağlı varsayılan sabitleri (`const NUM_SIG_BITS: i32 = Self::MANTISSA_DIGITS as i32 - 1;`):
