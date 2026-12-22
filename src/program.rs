@@ -7,9 +7,66 @@ use syn::spanned::Spanned;
 /// Ayrılmış programın `main.rs`'ini tanıtan satır.
 const MARK: &str = "// rust2rattle: programın kodu `src/lib.rs`'te; Rattle'a o girer.";
 
-/// Bu crate bir program mı: `run`'ın ayırdığı ya da zaten hem `lib.rs`'i hem `main.rs`'i olan.
+/// Projenin programlarının (doğrudan ya da dolaylı) `path = ..` ile bağlandığı kendi kütüphaneleri. `port` doldurur.
+static PARTS: std::sync::OnceLock<HashSet<PathBuf>> = std::sync::OnceLock::new();
+
+/// Bu crate bir program ya da onun parçası mı: `run`'ın ayırdığı, zaten hem `lib.rs`'i hem `main.rs`'i olan ya da
+/// projedeki bir programın kendi kütüphanesi (fl0wers-core).
 pub(crate) fn is_program(dir: &Path) -> bool {
-    dir.join("src/lib.rs").exists() && dir.join("src/main.rs").exists()
+    let lib = dir.join("src/lib.rs").exists();
+    lib && (dir.join("src/main.rs").exists() || PARTS.get().is_some_and(|p| p.contains(dir)))
+}
+
+/// Programların kendi kütüphanelerini bulur. Tiplerinde dış kütüphane tipi tutan kütüphane (rapier'li fizik) hariç: onu
+/// köprü taşır, kapı taşıyamaz.
+pub(crate) fn find_parts(root: &Path, available: &HashSet<String>) {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    for c in &mut crates {
+        c.external.retain(|d| !available.contains(d));
+    }
+    let deps = |c: &Crate| -> Vec<PathBuf> {
+        let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml"))
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_default();
+        let paths = doc.get("dependencies").and_then(|d| d.as_table()).into_iter().flatten();
+        paths
+            .filter_map(|(_, s)| s.get("path").and_then(|p| p.as_str()))
+            .filter_map(|p| fs::canonicalize(c.dir.join(p)).ok())
+            .collect()
+    };
+    let same = |p: &PathBuf| crates.iter().find(|c| fs::canonicalize(&c.dir).is_ok_and(|d| d == *p));
+    let mut parts: HashSet<PathBuf> = HashSet::new();
+    let mut todo: Vec<&Crate> = crates.iter().filter(|c| c.dir.join("src/main.rs").exists() && !c.web).collect();
+    while let Some(c) = todo.pop() {
+        for d in deps(c).iter().filter_map(same) {
+            if !d.web && !holds_foreign_types(d) && parts.insert(d.dir.clone()) {
+                todo.push(d);
+            }
+        }
+    }
+    let _ = PARTS.set(parts);
+}
+
+fn holds_foreign_types(c: &Crate) -> bool {
+    let mut files = Vec::new();
+    rust_files_all(&c.dir.join("src"), &HashSet::new(), &mut files);
+    let ctx = CrateCtx {
+        c,
+        local_macros: HashSet::new(),
+        local_types: HashSet::new(),
+        ext_fields: HashMap::new(),
+        enabled: port::default_features(&c.dir).0,
+    };
+    files.iter().filter_map(|f| syn::parse_file(&fs::read_to_string(f).ok()?).ok()).any(|ast| {
+        let (imports, globs) = super::imports(&ast);
+        let globs: Vec<String> = globs.into_iter().filter(|g| c.external.contains(g)).collect();
+        let mut v = FieldVisitor { ctx: &ctx, imports: &imports, globs: &globs, found: vec![] };
+        v.visit_file(&ast);
+        // `*` ile gelen adlardan tahmin edilen sayılmaz: yalnız adıyla bilinen dış tip.
+        v.found.iter().any(|(_, _, why)| why.starts_with("dış kütüphane") && !why.contains("glob"))
+    })
 }
 
 /// Program olan her crate'i ayırır. Döner: rapor satırları.

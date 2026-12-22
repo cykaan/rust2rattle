@@ -3,7 +3,7 @@
 //! göstericisine (`OnceLock<fn(..) -> ..>`) verir. Gösterici her sonucu döndürebilir: çağıran kodun kanıtı kabuğun ne
 //! döndürdüğüne dayanmaz. (Gövdesi `unimplemented!()` olan bir taklit çağrıdan sonrasını ulaşılmaz yapar, kanıt boş olurdu.)
 //!
-//! İmzasında dış tip, tip parametresi ya da `impl Trait` olan fonksiyonun kapısı kurulmaz; o ve ona bağlı olanlar eskisi
+//! İmzadaki dış tip (`ureq::Agent`) numaralı bir karşılığa döner. İmzasında tip parametresi ya da `impl Trait` olan fonksiyonun kapısı kurulmaz; o ve ona bağlı olanlar eskisi
 //! gibi kapanır (`kismi`). Yalnız türetmesi dış olan tipler (clap'in `Parser`'ı) türetmesi olmadan yazılır.
 
 use super::*;
@@ -13,11 +13,11 @@ use syn::punctuated::Punctuated;
 
 /// Aracın yazdığı kapı dosyaları: `x_kabuk.rs`'in yanındaki `x_kapi.rs` ve komut modeli.
 pub(crate) fn is_gate(file: &str) -> bool {
-    file.ends_with("_kapi.rs") || file.ends_with(crate::komut::FILE)
+    file.ends_with("_kapi.rs") || file.ends_with(crate::komut::FILE) || file.ends_with(OPAQUE)
 }
 
 /// Kabuk dosyasının kapısını yazar ve asıl dosyada `mod kabuk`'u Rattle'da ona bağlar. Döner: kapı sayısı.
-pub(crate) fn file(ctx: &CrateCtx, shell: &Path, ast: &syn::File) -> usize {
+pub(crate) fn file(ctx: &CrateCtx, shell: &Path, ast: &syn::File, names: &mut HashSet<String>) -> usize {
     let name = shell.file_name().unwrap_or_default().to_string_lossy().to_string();
     let Some(stem) = name.strip_suffix("_kabuk.rs") else {
         return 0;
@@ -39,7 +39,7 @@ pub(crate) fn file(ctx: &CrateCtx, shell: &Path, ast: &syn::File) -> usize {
     imports.extend(own);
     globs.extend(own_globs);
     globs.retain(|g| ctx.c.external.contains(g));
-    let (items, n) = gates(ctx, ast, &imports, &globs);
+    let (items, n) = gates(ctx, ast, &imports, &globs, names);
     if n == 0 {
         return 0;
     }
@@ -153,7 +153,13 @@ fn lift(text: &str, shell: &str) -> Option<(String, String, Vec<String>)> {
 }
 
 /// Kapı dosyasının öğeleri (metin) ve içindeki fonksiyon + tip sayısı.
-fn gates(ctx: &CrateCtx, ast: &syn::File, imports: &HashMap<String, Vec<String>>, globs: &[String]) -> (String, usize) {
+fn gates(
+    ctx: &CrateCtx,
+    ast: &syn::File,
+    imports: &HashMap<String, Vec<String>>,
+    globs: &[String],
+    names: &mut HashSet<String>,
+) -> (String, usize) {
     let clean = |f: &dyn Fn(&mut BodyVisitor)| {
         let mut b = BodyVisitor::new(ctx, imports, globs, None);
         f(&mut b);
@@ -179,8 +185,11 @@ fn gates(ctx: &CrateCtx, ast: &syn::File, imports: &HashMap<String, Vec<String>>
                     push(u.to_token_stream());
                 }
             }
-            syn::Item::Fn(f) if clean(&|b| b.visit_signature(&f.sig)) => {
-                if let Some((slot, stub)) = gate(&f.attrs, &f.vis, &f.sig, None) {
+            syn::Item::Fn(f) => {
+                let sig = opaque(&f.sig, ctx, imports, names);
+                if clean(&|b| b.visit_signature(&sig))
+                    && let Some((slot, stub)) = gate(&f.attrs, &f.vis, &sig, None)
+                {
                     push(slot);
                     push(stub);
                     n += 1;
@@ -190,9 +199,10 @@ fn gates(ctx: &CrateCtx, ast: &syn::File, imports: &HashMap<String, Vec<String>>
                 let ty = &i.self_ty;
                 let mut stubs = vec![];
                 for m in &i.items {
-                    if let syn::ImplItem::Fn(f) = m
-                        && clean(&|b| b.visit_signature(&f.sig))
-                        && let Some((slot, stub)) = gate(&f.attrs, &f.vis, &f.sig, Some(ty))
+                    let syn::ImplItem::Fn(f) = m else { continue };
+                    let sig = opaque(&f.sig, ctx, imports, names);
+                    if clean(&|b| b.visit_signature(&sig))
+                        && let Some((slot, stub)) = gate(&f.attrs, &f.vis, &sig, Some(ty))
                     {
                         push(slot);
                         stubs.push(stub);
@@ -226,6 +236,87 @@ fn gates(ctx: &CrateCtx, ast: &syn::File, imports: &HashMap<String, Vec<String>>
         }
     }
     (out, n)
+}
+
+/// Dış tiplerin Rattle'daki karşılığı (`ureq::Agent` → `crate::r2r_dis::UreqAgent`): içi bilinmeyen bir numara. Çekirdek
+/// onu yalnız kapıdan alıp kapıya verebilir; içine bakan kod derlenmez, kapanır.
+pub(crate) const OPAQUE: &str = "r2r_dis.rs";
+
+/// İmzadaki dış tipleri numaralı karşılıklarına çevirir; kullanılan adları `names`'e ekler. Tip parametresi alan dış tip
+/// (`Response<Body>`) ve `*`'la gelen ad çevrilmez.
+fn opaque(sig: &syn::Signature, ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, names: &mut HashSet<String>) -> syn::Signature {
+    use syn::visit_mut::VisitMut;
+    struct V<'a>(&'a CrateCtx<'a>, &'a HashMap<String, Vec<String>>, &'a mut HashSet<String>);
+    impl VisitMut for V<'_> {
+        fn visit_type_path_mut(&mut self, t: &mut syn::TypePath) {
+            syn::visit_mut::visit_type_path_mut(self, t);
+            let segs: Vec<String> = t.path.segments.iter().map(|s| s.ident.to_string()).collect();
+            let full: Vec<String> = match self.1.get(&segs[0]) {
+                Some(p) => p.iter().chain(&segs[1..]).cloned().collect(),
+                None => segs,
+            };
+            let plain = t.qself.is_none() && t.path.segments.iter().all(|s| s.arguments.is_none());
+            if plain && full.len() > 1 && self.0.c.external.contains(&full[0]) {
+                let camel = |s: &String| {
+                    s.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect::<String>()
+                };
+                let last = full.last().map(camel).unwrap_or_default();
+                let name = camel(&full[0]) + &last;
+                let id = format_ident!("{name}");
+                *t = syn::parse_quote!(crate::r2r_dis::#id);
+                self.2.insert(name);
+            }
+        }
+    }
+    let mut sig = sig.clone();
+    V(ctx, imports, names).visit_signature_mut(&mut sig);
+    sig
+}
+
+/// Bütün kabuklar bitince: numaralı tiplerin modülü. Kaynağı başka crate'ten `#[path]` ile alan crate'e
+/// (fl0wers-cli, fl0wers-mcp'nin dosyalarını) aynı modül bağlanır.
+pub(crate) fn write_opaque(root: &Path, used: &HashMap<PathBuf, HashSet<String>>) {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let line = |path: &str| {
+        let at = if path.is_empty() { String::new() } else { format!("#[path = \"{path}\"]\n") };
+        format!("\n#[cfg(feature = \"rattle\")]\n{at}mod r2r_dis;\n")
+    };
+    let add = |lib: &Path, text: String| {
+        if let Ok(t) = fs::read_to_string(lib)
+            && !t.contains("mod r2r_dis;")
+        {
+            let _ = fs::write(lib, t.trim_end().to_string() + "\n" + &text);
+        }
+    };
+    for (dir, names) in used.iter().filter(|(_, n)| !n.is_empty()) {
+        let lib = dir.join("src/lib.rs");
+        let mut names: Vec<&String> = names.iter().collect();
+        names.sort();
+        let mut text = license_head(&fs::read_to_string(&lib).unwrap_or_default())
+            + "//! Dış tiplerin Rattle'daki karşılığı (rust2rattle): kapıdan gelen, kapıya verilen bir numara.\n#![allow(dead_code)]\n";
+        for n in names {
+            text.push_str(&format!("\n#[derive(Clone, Debug)]\npub(crate) struct {n} {{\n    pub(crate) no: u64,\n}}\n"));
+        }
+        if fs::write(dir.join("src").join(OPAQUE), text).is_err() {
+            continue;
+        }
+        add(&lib, line(""));
+        let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+        for c in crates.iter().filter(|c| c.dir != *dir && crate::program::is_program(&c.dir)) {
+            let other = c.dir.join("src/lib.rs");
+            let text = fs::read_to_string(&other).unwrap_or_default();
+            // `#[path = "../../fl0wers-mcp/src/osmfetch.rs"]` → aynı klasör.
+            let at = text.lines().find_map(|l| {
+                let p = l.trim().strip_prefix("#[path = \"")?.strip_suffix("\"]")?;
+                let i = p.find(&format!("{name}/src/"))?;
+                Some(p[..i + name.len() + 5].to_string())
+            });
+            if let Some(at) = at {
+                add(&other, line(&format!("{at}{OPAQUE}")));
+            }
+        }
+    }
 }
 
 /// Dış türetmeleri ve yardımcı öznitelikleri (`#[arg(..)]`) çıkarır; std'ninkiler kalır.
@@ -373,13 +464,15 @@ mod tests {
             "use super::*;\nuse clap::Parser;\nimpl Repo { pub fn git(&self, (a, b): (&str, u8)) -> Option<Self> { ureq::x() } }\nfn agent() -> ureq::Agent { x() }\nfn g<F: Fn()>(f: F) { ureq::y(f) }\n#[derive(clap::Args, Clone)]\n#[command(name = \"p\")]\nstruct Cli {\n    /// Ad.\n    #[arg(long)]\n    ad: String,\n}\n",
         )
         .unwrap();
-        let (text, n) = gates(&ctx, &ast, &HashMap::new(), &[]);
-        assert_eq!(n, 2, "{text}");
+        let mut names = HashSet::new();
+        let (text, n) = gates(&ctx, &ast, &HashMap::new(), &[], &mut names);
+        assert_eq!(n, 3, "{text}");
+        assert_eq!(names, HashSet::from(["UreqAgent".to_string()]));
         let flat = text.replace([' ', '\n'], "");
         assert!(flat.contains("staticKAPI_REPO_GIT:std::sync::OnceLock<fn(&Repo,(&str,u8))->Option<Repo>>"), "{text}");
         assert!(flat.contains("pubfngit(&self,a1:(&str,u8))->Option<Self>{matchKAPI_REPO_GIT.get(){Some(f)=>f(self,a1)"), "{text}");
         assert!(flat.contains("#[derive(Clone)]structCli{") && !flat.contains("arg(") && !flat.contains("clap"), "{text}");
-        assert!(!flat.contains("agent") && !flat.contains("fng<"), "{text}");
+        assert!(flat.contains("fnagent()->crate::r2r_dis::UreqAgent{") && !flat.contains("fng<"), "{text}");
         assert!(syn::parse_file(&text).is_ok());
     }
 

@@ -1,4 +1,4 @@
-//! `include_str!("dosya")`: Rattle'da yok. Dosyanın metni bir sabite yazılır; Rust'ta sabit yine dosyayı okur.
+//! `include_str!("dosya")` ve `include_bytes!("dosya")`: Rattle'da yok. Dosyanın metni bir sabite yazılır; Rust'ta sabit yine dosyayı okur.
 
 use super::*;
 use syn::spanned::Spanned;
@@ -21,14 +21,14 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                 continue;
             };
             let dir = f.parent().unwrap_or(&c.dir);
-            let read = |p: &str, from_manifest: bool| {
+            let read = |p: &str, from_manifest: bool| -> Option<Vec<u8>> {
                 let p = if from_manifest {
                     c.dir.join(p.trim_start_matches('/'))
                 } else {
                     dir.join(p)
                 };
                 (fs::metadata(&p).ok()?.len() <= MAX)
-                    .then(|| fs::read_to_string(&p).ok())
+                    .then(|| fs::read(&p).ok())
                     .flatten()
             };
             if let Some((new, k)) = rewrite(&text, &read) {
@@ -39,7 +39,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         if n > 0 {
             kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
             out.push(format!(
-                "`{}`: {n} `include_str!` dosyası Rattle derlemesinde sabit metin (Rust'ta yine dosyadan)",
+                "`{}`: {n} gömülü dosya (`include_str!`/`include_bytes!`) Rattle derlemesinde sabit metin (Rust'ta yine dosyadan)",
                 c.name
             ));
         }
@@ -50,7 +50,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
 struct Finder {
     depth: usize,
     /// Çağrının yeri, makronun içi, kaç iç modülün içinde.
-    found: Vec<(std::ops::Range<usize>, proc_macro2::TokenStream, usize)>,
+    found: Vec<(std::ops::Range<usize>, proc_macro2::TokenStream, usize, bool)>,
 }
 
 impl<'ast> Visit<'ast> for Finder {
@@ -67,19 +67,15 @@ impl<'ast> Visit<'ast> for Finder {
         self.depth -= 1;
     }
     fn visit_expr_macro(&mut self, e: &'ast syn::ExprMacro) {
-        if e.mac
-            .path
-            .segments
-            .last()
-            .is_some_and(|s| s.ident == "include_str")
-        {
+        let name = e.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        if name == "include_str" || name == "include_bytes" {
             let end = match &e.mac.delimiter {
                 syn::MacroDelimiter::Paren(d) => d.span.close(),
                 syn::MacroDelimiter::Brace(d) => d.span.close(),
                 syn::MacroDelimiter::Bracket(d) => d.span.close(),
             };
             let r = e.mac.path.span().byte_range().start..end.byte_range().end;
-            self.found.push((r, e.mac.tokens.clone(), self.depth));
+            self.found.push((r, e.mac.tokens.clone(), self.depth, name == "include_bytes"));
         }
     }
 }
@@ -113,8 +109,8 @@ fn target(args: &proc_macro2::TokenStream) -> Option<(String, bool)> {
 }
 
 /// Yeni metin ve kaç dosyanın yazıldığı.
-fn rewrite(text: &str, read: &dyn Fn(&str, bool) -> Option<String>) -> Option<(String, usize)> {
-    if !text.contains("include_str!") {
+fn rewrite(text: &str, read: &dyn Fn(&str, bool) -> Option<Vec<u8>>) -> Option<(String, usize)> {
+    if !text.contains("include_str!") && !text.contains("include_bytes!") {
         return None;
     }
     let ast = syn::parse_file(text).ok()?;
@@ -125,7 +121,7 @@ fn rewrite(text: &str, read: &dyn Fn(&str, bool) -> Option<String>) -> Option<(S
     v.visit_file(&ast);
     let mut names: Vec<String> = vec![];
     let (mut edits, mut consts) = (vec![], String::new());
-    for (r, args, depth) in v.found {
+    for (r, args, depth, bytes) in v.found {
         let Some((path, from_manifest)) = target(&args) else {
             continue;
         };
@@ -136,9 +132,16 @@ fn rewrite(text: &str, read: &dyn Fn(&str, bool) -> Option<String>) -> Option<(S
                 let Some(body) = read(&path, from_manifest) else {
                     continue;
                 };
+                let (ty, value) = if bytes {
+                    let text: String = body.iter().flat_map(|b| std::ascii::escape_default(*b)).map(char::from).collect();
+                    (format!("&[u8; {}]", body.len()), format!("b\"{text}\""))
+                } else {
+                    let Ok(text) = String::from_utf8(body) else { continue };
+                    ("&str".to_string(), format!("{text:?}"))
+                };
                 let n = names.len();
                 consts.push_str(&format!(
-                    "\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_{n}: &str = {call};\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_{n}: &str = {body:?};\n"
+                    "\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_{n}: {ty} = {call};\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_{n}: {ty} = {value};\n"
                 ));
                 names.push(call);
                 n
@@ -164,7 +167,7 @@ mod tests {
 
     #[test]
     fn dosya_metni_sabit_olur() {
-        let read = |p: &str, m: bool| (p != "yok").then(|| format!("{p} \"{m}\"\n"));
+        let read = |p: &str, m: bool| (p != "yok").then(|| if p == "x.bin" { vec![0, b'"', 255] } else { format!("{p} \"{m}\"\n").into_bytes() });
         let src = "const A: [&str; 2] = [include_str!(\"a.txt\"), include_str!(\"a.txt\")];\nmod ic {\n    pub fn f() -> &'static str { include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/b\")) }\n}\nconst Y: &str = include_str!(\"yok\");\n#[cfg(test)]\nmod t { const T: &str = include_str!(\"t\"); }\n";
         let (new, n) = rewrite(src, &read).unwrap();
         assert_eq!(n, 2);
@@ -178,6 +181,8 @@ mod tests {
         assert!(new.contains("const __R2R_METIN_0: &str = \"a.txt \\\"false\\\"\\n\";"));
         assert!(new.contains("const __R2R_METIN_1: &str = \"/b \\\"true\\\"\\n\";"));
         assert!(syn::parse_file(&new).is_ok());
+        let (new, _) = rewrite("const B: &[u8] = include_bytes!(\"x.bin\");\n", &read).unwrap();
+        assert!(new.contains("const __R2R_METIN_0: &[u8; 3] = b\"\\x00\\\"\\xff\";"), "{new}");
         assert!(rewrite("fn a() {}", &read).is_none());
     }
 }

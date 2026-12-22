@@ -74,6 +74,7 @@ pub(crate) fn run(
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
     let mut gated = crate::program::run(&root);
+    crate::program::find_parts(&root, available);
     gated.extend(crate::komut::run(&root));
     let mut all = Vec::new();
     find_crates(&root, &mut all);

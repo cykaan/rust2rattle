@@ -382,6 +382,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut funcs = Vec::new();
     let mut skipped = Vec::new();
+    let mut opaque: HashMap<PathBuf, HashSet<String>> = HashMap::new();
     for c in &crates {
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
@@ -465,7 +466,8 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
         // Programın kabukları Rattle'da kapıya bağlanır.
         if matches!(mode, Mode::Gate) {
             if program::is_program(&c.dir) {
-                let n: usize = parsed.iter().map(|(_, ast, _, _, path, _)| kapi::file(&ctx, path, ast)).sum();
+                let names = opaque.entry(c.dir.clone()).or_default();
+                let n: usize = parsed.iter().map(|(_, ast, _, _, path, _)| kapi::file(&ctx, path, ast, names)).sum();
                 if n > 0 {
                     skipped.push(format!("`{}`: {n} kapı: kabuğun fonksiyonları Rattle'da dışarıdan bağlanan göstericiyle durur", c.name));
                 }
@@ -485,6 +487,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
             v.visit_file(ast);
         }
     }
+    kapi::write_opaque(root, &opaque);
     propagate(&mut funcs);
     (funcs, skipped)
 }
@@ -1387,7 +1390,10 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
         let in_rattle = KNOWN
             .get()
             .is_some_and(|(library, _)| library.contains(&format!("{name}!")));
-        if !OK_MACROS.contains(&name.as_str())
+        // Programda gömülü dosya Rattle'da sabit bayt dizisi olur (`metin`).
+        let embedded = name == "include_bytes" && program::is_program(&self.c.dir);
+        if !embedded
+            && !OK_MACROS.contains(&name.as_str())
             && !self.ctx.local_macros.contains(&name)
             && !in_rattle
         {
