@@ -227,16 +227,16 @@ Bir tipin tek alanı yabancıysa (`at: toml::Value`) tip değil yalnız o alan k
 (`repr`) tiplere dokunulmaz.
 
 Rapor çekirdeğin payını yazar: programın kendi fonksiyon satırlarından (testler ve serde'nin açılmış kodu hariç) kaçı
-Rattle derlemesinde.
+Rattle derlemesinde; kabuktaki satırlar toplamda sayılır.
 
 22 Aralık 2026'da Rust tarafında ölçüldü (**gerçek Rattle'da henüz derlenmedi**):
 
 | Uygulama | Çekirdeğin payı | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|
-| kımıltı | %68 (17.142 / 25.053 satır) | çevrilmiş hâlinde 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
-| Tellforge fabrikası (`factory`) | %89 | 37 / 37 | 9 |
-| Tellforge açıcısı (`package/open`) | %60 | 2 / 2 | 2 |
-| brug | %73 | 25 / 25 | 6 |
+| kımıltı | %57 (17.142 / 29.870 satır) | çevrilmiş hâlinde 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
+| Tellforge fabrikası (`factory`) | %56 | 37 / 37 | 9 |
+| Tellforge açıcısı (`package/open`) | %45 | 2 / 2 | 2 |
+| brug | %34 | 25 / 25 | 6 |
 
 Kapanan kısmın çoğu `serde_json`, `toml`, `clap` ve `ureq` Rattle'da olmadığı için.
 

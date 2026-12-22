@@ -118,7 +118,12 @@ pub(crate) fn core_lines(dir: &Path) -> (usize, usize) {
         }
     }
     let mut files = Vec::new();
-    rust_files(&dir.join("src"), &HashSet::new(), &mut files);
+    // `rust_files` Rattle'da kapalı modülleri (kabuk!) atlar; pay hesabında onlar da toplamdadır.
+    rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
+    files.retain(|f| {
+        let n = f.file_name().unwrap_or_default().to_string_lossy();
+        !n.ends_with("_kopru.rs") && !n.starts_with("rattle_")
+    });
     let (mut inside, mut total) = (0, 0);
     for f in files.iter().filter(|f| !f.ends_with("src/main.rs")) {
         let Some(ast) = fs::read_to_string(f).ok().and_then(|t| syn::parse_file(&t).ok()) else {
@@ -212,7 +217,7 @@ mod tests {
         let d = std::env::temp_dir().join("r2r-cekirdek");
         fs::create_dir_all(d.join("src")).unwrap();
         fs::write(d.join("src/main.rs"), "fn main() {}\n").unwrap();
-        fs::write(d.join("src/lib.rs"), "fn a() {\n}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\nstruct S;\nimpl S { fn c() {} }\nconst _: () = { fn x() {} };\n#[cfg(test)]\nmod t { fn y() {} }\n").unwrap();
+        fs::write(d.join("src/lib.rs"), "fn a() {\n}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\n#[cfg(not(feature = \"rattle\"))]\n#[path = \"lib_kabuk.rs\"]\nmod kabuk;\nstruct S;\nimpl S { fn c() {} }\nconst _: () = { fn x() {} };\n#[cfg(test)]\nmod t { fn y() {} }\n").unwrap();
         fs::write(d.join("src/lib_kabuk.rs"), "fn k() {\n\n}\n").unwrap();
         assert_eq!(core_lines(&d), (3, 7));
         fs::remove_dir_all(d).ok();
