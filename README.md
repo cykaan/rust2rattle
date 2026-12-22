@@ -176,6 +176,9 @@ undefined behaviour, went through with no hand-written contracts.
 | base64 0.23.1 | yes | yes | not yet | `simd-unsafe` left off |
 | scopeguard | yes | yes | not yet | |
 | hashbrown 0.17.2, anyhow 1.0.105, log 0.4.35, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
+| heck 0.5.0 | yes | yes | yes | ported with no hand edits; measured 22 Dec 2026 |
+| bytes 1.12.2, http 1.6.0, http-body 1.1.0, futures-channel 0.3.34 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. http: 133 tests pass; one that compares the text of a type's name is off |
+| futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
