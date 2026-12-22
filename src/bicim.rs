@@ -629,6 +629,9 @@ pub(crate) fn find_serde(dir: &Path) -> Option<Vec<(String, PathBuf)>> {
     core.join("src/ser/raw.rs").exists().then_some(out)
 }
 
+/// Bağlanmış bağımlılık kopyalarının klasörü.
+pub(crate) const DEPS: &str = "r2r-serde";
+
 /// Kök `Cargo.toml`'a `[patch.crates-io]`: Rust'taki denetim de aynı serde'yle yapılır.
 fn patch_manifest(root: &Path, serde: &[(String, PathBuf)]) -> Result<bool, String> {
     let f = root.join("Cargo.toml");
@@ -641,8 +644,8 @@ fn patch_manifest(root: &Path, serde: &[(String, PathBuf)]) -> Result<bool, Stri
         .enumerate()
         // Aynı crate'in iki sürümü: anahtar farklı, `package` aynı.
         .map(|(i, (n, d))| match serde.iter().filter(|(m, _)| m == n).count() {
-            1 => format!("{n} = {{ path = {:?} }}\n", d.display().to_string()),
-            _ => format!("{n}-{i} = {{ package = \"{n}\", path = {:?} }}\n", d.display().to_string()),
+            1 => format!("{n} = {{ path = {:?} }}\n", d.strip_prefix(root).unwrap_or(d).display().to_string()),
+            _ => format!("{n}-{i} = {{ package = \"{n}\", path = {:?} }}\n", d.strip_prefix(root).unwrap_or(d).display().to_string()),
         })
         .collect();
     if lines.is_empty() {
@@ -656,9 +659,10 @@ fn patch_manifest(root: &Path, serde: &[(String, PathBuf)]) -> Result<bool, Stri
     Ok(true)
 }
 
-/// Kök dışından gelen (crates.io) ve kendi biçimini yazan bağımlılıklar: `target/r2r-serde/` altına kopyalanır, bağlanır.
+/// Kök dışından gelen (crates.io) ve kendi biçimini yazan bağımlılıklar: `r2r-serde/` altına kopyalanır (`target` silinince
+/// proje bozulmasın diye onun dışında), bağlanır. Dönüş: adı, yeri, yeni mi.
 /// Rust'taki denetim içindir; Rattle tarafında `kutuphaneler`'deki çevrilmiş hâlleri kullanılır.
-fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
     let out = std::process::Command::new("cargo")
         .args(["metadata", "--format-version=1"])
         .current_dir(root)
@@ -678,8 +682,9 @@ fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
         if serde_name(Path::new(manifest)).is_empty() || !writes_format(from) {
             continue;
         }
-        let to = root.join("target/r2r-serde").join(format!("{name}-{}", p["version"].as_str().unwrap_or("0")));
-        if !to.exists() {
+        let to = root.join(DEPS).join(format!("{name}-{}", p["version"].as_str().unwrap_or("0")));
+        let new = !to.exists();
+        if new {
             copy_dir(from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
             let m = to.join("Cargo.toml");
             let text = fs::read_to_string(&m).unwrap_or_default();
@@ -688,7 +693,7 @@ fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
             }
             connect(&to, &HashSet::new());
         }
-        done.push((name.to_string(), to));
+        done.push((name.to_string(), to, new));
     }
     Ok(done)
 }
@@ -773,18 +778,29 @@ pub(crate) fn run(root: &Path, serde: &Path) -> Vec<String> {
     find_crates(root, &mut crates);
     let dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
+    let mut fresh = vec![];
     match vendor_deps(root) {
         Ok(deps) => {
             if !deps.is_empty() {
-                let names: Vec<&str> = deps.iter().map(|(n, _)| n.as_str()).collect();
+                let names: Vec<&str> = deps.iter().map(|(n, ..)| n.as_str()).collect();
                 out.push(format!("kendi serde biçimini yazan bağımlılıklar da bağlandı: {}", names.join(", ")));
             }
-            found.extend(deps);
+            found.extend(deps.iter().map(|(n, d, _)| (n.clone(), d.clone())));
+            fresh = deps.into_iter().filter(|d| d.2).collect();
         }
         Err(e) => out.push(format!("bağımlılıklar serde için taranamadı: {e}")),
     }
     if let Err(e) = patch_manifest(root, &found) {
         return vec![format!("serde bağlanmadı: {e}")];
+    }
+    for (name, dir, _) in &fresh {
+        let doc: toml::Table = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+        let version = doc.get("package").and_then(|p| p.get("version")).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let names = serde_name(&dir.join("Cargo.toml"));
+        out.push(format!("bağımlılık `{name}`:"));
+        for line in crate::duz::run(root, dir, &format!("{name}@{version}"), &HashSet::new(), &|t| serde_in(&names, t)) {
+            out.push(format!("  - {line}"));
+        }
     }
     for c in crates.iter().filter(|c| !c.name.starts_with("serde_core") && !c.name.starts_with("serde_derive") && c.name != "serde") {
         let n = connect(&c.dir, &dirs);

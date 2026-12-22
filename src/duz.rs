@@ -362,8 +362,7 @@ impl Def {
     }
 
     /// `Parça__Kalan` ve ayırma/birleştirme.
-    fn split_code(&self, serde: &str) -> Option<String> {
-        let _ = serde;
+    fn split_code(&self) -> Option<String> {
         let (l, x) = self.reborrow()?;
         let less = without(&self.gens, &l);
         let names = param_names(&less);
@@ -397,7 +396,7 @@ impl Def {
             format!("    #[inline]\n    pub fn __ayir(self) -> (&{l} mut {x}, {k}{part}) {{\n        match self {{\n{open}        }}\n    }}\n    #[inline]\n    pub fn __kalan(self) -> {k}{part} {{ self.__ayir().1 }}\n")
         };
         Some(format!(
-            "\n{ALLOW}pub enum {k}{} {} {{\n{arms}    __Bos({}),\n}}\n{ALLOW}impl{} {n}{all} {} {{\n{take}}}\n{ALLOW}impl{} {k}{part} {} {{\n    #[inline]\n    pub fn __al(&mut self) -> Self {{ ::core::mem::replace(self, {k}::__Bos(::core::marker::PhantomData)) }}\n    #[inline]\n    pub fn __birlestir<{l}>(self, __d: &{l} mut {x}) -> {n}{all} {{\n        match self {{\n{join}            {k}::__Bos(_) => ::core::unreachable!(),\n        }}\n    }}\n}}\n",
+            "\n{ALLOW}pub enum {k}{} {} {{\n{arms}    __Bos({}),\n}}\n{ALLOW}impl{} {n}{all} {} {{\n{take}}}\n{ALLOW}impl{} {k}{part} {} {{\n    #[inline]\n    pub fn __al(&mut self) -> Self {{ ::core::mem::replace(self, {k}::__Bos(::core::marker::PhantomData)) }}\n    #[inline]\n    pub fn __bitti(&self) -> bool {{ ::core::matches!(self, {k}::__Bos(_)) }}\n    #[inline]\n    pub fn __birlestir<{l}>(self, __d: &{l} mut {x}) -> {n}{all} {{\n        match self {{\n{join}            {k}::__Bos(_) => ::core::unreachable!(),\n        }}\n    }}\n}}\n",
             decl(&less),
             wheres(&less),
             phantom(&names),
@@ -617,7 +616,7 @@ enum Kind {
 enum Group {
     SerBorrowed { imp: usize, x: String, kinds: Vec<Kind>, gens: syn::Generics },
     SerOwned { imp: usize, kinds: Vec<Kind> },
-    DeBorrowed { imp: usize, x: String, gens: syn::Generics, parts: Vec<Part> },
+    DeBorrowed { imp: usize, x: String, gens: syn::Generics, parts: Vec<Part>, key: Option<(usize, usize)> },
     DeOwned { imps: Vec<usize>, parts: Vec<Part>, life: String },
 }
 
@@ -633,8 +632,9 @@ struct Part {
     loose: bool,
 }
 
-/// Kullanılan bir metodun düz yoldaki hâli için anahtar: dosya, gövdenin yeri, kopya mı.
-type Unit = (usize, usize, bool);
+/// Kullanılan bir metodun düz yoldaki hâli için anahtar: dosya, gövdenin yeri, 1: `__grab_` kopyasında, 2: ikinci deneme
+/// (serde'nin hazır okuyucusu, `Ready::feed`).
+type Unit = (usize, usize, u8);
 
 struct Out {
     edits: Vec<Vec<Edit>>,
@@ -696,6 +696,9 @@ impl World {
                 let lifes = lifetimes(&im.self_ty);
                 let args = param_names(&im.gens);
                 if im.self_ty.trim_start().starts_with('&') || lifes.iter().any(|l| *l != im.life) || args.iter().any(|a| *a != im.life) {
+                    if groups.iter().any(|g| matches!(g, Group::DeBorrowed { key: Some((k, _)), .. } if *k == n)) {
+                        continue;
+                    }
                     notes.push(format!("`{}` (okuma): kendi genel parametresi ya da ek ömrü var", im.self_ty));
                 } else if path_of(&im.self_ty).and_then(|p| self.named(&p.0, im.file)).is_none() {
                     notes.push(format!("`{}` (okuma): tipi başka yerde tanımlı", im.self_ty));
@@ -833,7 +836,19 @@ impl World {
                 None => parts.push(Part { tag: format!("P{}", parts.len()), loose: split.is_none() && split_none_loose(&ty, own, &base, &xargs), ty, split, own, imps: BTreeMap::from([(*tr, k)]) }),
             }
         }
-        Group::DeBorrowed { imp: n, x, gens, parts }
+        let key = (0..self.imps.len()).find_map(|k| Some((k, self.key_of(k)?)).filter(|(_, d)| self.defs[*d].file == im.file && self.defs[*d].reborrow().and_then(|(_, y)| path_of(&y)).is_some_and(|p| p.0 == base)));
+        Group::DeBorrowed { imp: n, x, gens, parts, key }
+    }
+
+    /// `struct MapKey<'a, R> { de: &'a mut X<R> }` gibi, `X`'ten başka bir şey tutmayan okuyucunun tanımı.
+    fn key_of(&self, n: usize) -> Option<usize> {
+        let im = &self.imps[n];
+        if im.name != "Deserializer" || im.gated || im.wraps || im.raw_at.is_none() || borrowed(&im.self_ty).is_some() {
+            return None;
+        }
+        let d = self.named(&path_of(&im.self_ty)?.0, im.file)?;
+        let def = &self.defs[d];
+        (def.arms.len() == 1 && def.arms[0].0.is_empty() && def.arms[0].2.len() == 1 && !def.drops && def.reborrow().is_some()).then_some(d)
     }
 }
 
@@ -844,7 +859,7 @@ fn split_none_loose(ty: &str, own: bool, base: &str, xargs: &[String]) -> bool {
 
 /// Düz yola alınan gövde: işaretler arasında, hata yerini bulmak için.
 fn mark(u: Unit) -> (String, String) {
-    let id = format!("{}.{}.{}", u.0, u.1, u.2 as u8);
+    let id = format!("{}.{}.{}", u.0, u.1, u.2);
     (format!("/*r2r<{id}*/"), format!("/*r2r>{id}*/"))
 }
 
@@ -858,6 +873,9 @@ struct Render<'w> {
 
 /// Okuma gövdelerinde parçalar `Raw`'a nasıl verilir.
 struct DeMode<'a> {
+    /// `visitor.visit_seq(&mut ad)`: parça sonra da kullanılır; (`seq`/`map`, ziyaretçi, ad).
+    lent: &'a dyn Fn(&str, &str, &str) -> String,
+
     /// `visit_seq(E)` → (`Raw`, durum) çifti veren ifade.
     pair: &'a dyn Fn(&str) -> String,
     /// `visit_some(E)`'nin argümanı.
@@ -877,7 +895,7 @@ impl Render<'_> {
             for m in &im.methods {
                 let Some(body) = &m.body else { continue };
                 let (a, z) = inner(body);
-                let u = (im.file, a, false);
+                let u = (im.file, a, 0);
                 let text = &f.text[a..z];
                 if self.seen.contains(&u) || !text.contains(".0") {
                     continue;
@@ -931,8 +949,7 @@ impl Render<'_> {
                     }
                 }
             }
-            let serde = self.w.files[def.file].serde.clone();
-            if let Some(code) = def.split_code(&serde) {
+            if let Some(code) = def.split_code() {
                 self.after(def.file, def.end, &code);
             }
         }
@@ -970,7 +987,7 @@ impl Render<'_> {
         let f = &w.files[im.file];
         for m in &im.methods {
             let Some(body) = &m.body else { continue };
-            let u = (im.file, body.span_open().byte_range().end, false);
+            let u = (im.file, body.span_open().byte_range().end, 0);
             let text = &f.text[u.1..body.span_close().byte_range().start];
             if self.back.contains(&u) || m.name.starts_with("collect_") || !text.contains("::ser::ByRef(") {
                 continue;
@@ -996,7 +1013,7 @@ impl Render<'_> {
     fn de_body(&mut self, file: usize, m: &Method, mode: &DeMode) {
         let f = &self.w.files[file];
         let Some(body) = &m.body else { return };
-        let u = (file, body.span_open().byte_range().end, false);
+        let u = (file, body.span_open().byte_range().end, 0);
         let text = &f.text[u.1..body.span_close().byte_range().start];
         if self.back.contains(&u) {
             return;
@@ -1023,7 +1040,7 @@ impl Render<'_> {
     fn helper(&mut self, h: &Helper, raw: &str, mode: &DeMode) {
         let f = &self.w.files[h.file];
         let Some(body) = &h.m.body else { return };
-        let u = (h.file, body.span_open().byte_range().end, false);
+        let u = (h.file, body.span_open().byte_range().end, 0);
         let mut edits = vec![];
         for (who, b) in bounds(&h.m) {
             let Some((a, z)) = find_bound(b, "Visitor") else { continue };
@@ -1044,12 +1061,12 @@ impl Render<'_> {
     }
 
     /// `next_element_seed` gibi bir metodun `T: Grab` isteyen kopyası (`__grab_..`); tip kendi `impl`'inde.
-    fn grab_copy(&mut self, imp: usize, name: &str, raw: &str, one: &dyn Fn(&str) -> String) -> bool {
+    fn grab_copy(&mut self, imp: usize, name: &str, raw: &str, one: &dyn Fn(&str) -> String, key: Option<&str>) -> bool {
         let im = &self.w.imps[imp];
         let f = &self.w.files[im.file];
         let Some(m) = im.methods.iter().find(|m| m.name == name) else { return false };
         let Some(body) = &m.body else { return false };
-        let u = (im.file, body.span_open().byte_range().end, true);
+        let u = (im.file, body.span_open().byte_range().end, 1);
         if self.back.contains(&u) {
             return false;
         }
@@ -1062,7 +1079,7 @@ impl Render<'_> {
             let e = if b.get(z + 1).is_some_and(|t| is_p(t, '<')) { close_angle(b, z + 1).unwrap_or(z) } else { z };
             edits.push((start(&b[a]), end(&b[e]), format!("{}::de::Grab<{}, {raw}>", f.serde, im.life)));
             for (seed, _) in arg_of(&m.args, &who) {
-                seed_calls(body.stream(), &seed, one, f, &Site { file: im.file, from: u.1, copy: true, back: self.back }, &mut edits);
+                seed_calls(body.stream(), &seed, one, key, f, &Site { file: im.file, from: u.1, copy: true, back: self.back }, &mut edits);
             }
         }
         let args: Vec<TokenTree> = m.args.stream().into_iter().collect();
@@ -1072,7 +1089,9 @@ impl Render<'_> {
             Some((l, x)) => {
                 let k = if args.first().is_some_and(|t| is_i(t, "mut")) { 1 } else { 0 };
                 if !args.get(k).is_some_and(|t| is_i(t, "self")) {
-                    return false;
+                    // `&mut self`, `Self = &mut X`: gövdede `**self` → `*self`.
+                    derefs(body.stream(), &mut edits);
+                    return self.grab_out(imp, m, name, u, (from, to), edits, (without(&im.gens, l), x.clone()), "");
                 }
                 let l2 = if l.is_empty() { "'__a".to_string() } else { l.clone() };
                 edits.push((start(&args[0]), end(&args[k]), format!("&{l2} mut self")));
@@ -1081,6 +1100,13 @@ impl Render<'_> {
             }
             None => (im.gens.clone(), im.self_ty.clone()),
         };
+        self.grab_out(imp, m, name, u, (from, to), edits, (decl_, ty), &gens_open)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn grab_out(&mut self, imp: usize, m: &Method, name: &str, u: Unit, (from, to): (usize, usize), mut edits: Vec<Edit>, (decl_, ty): (syn::Generics, String), gens_open: &str) -> bool {
+        let im = &self.w.imps[imp];
+        let f = &self.w.files[im.file];
         let mut assoc = im.assoc.clone();
         assoc.remove("Raw");
         for v in assoc.values_mut() {
@@ -1165,11 +1191,20 @@ struct Site<'a> {
 impl Site<'_> {
     /// `a..z` arasını işaretler; dönmüş mü.
     fn mark(&self, a: usize, z: usize, edits: &mut Vec<Edit>) -> bool {
-        let u = (self.file, a, self.copy);
+        self.stage(a, z, false, edits) == 2
+    }
+    /// 0: ilk hâli, 1: hazır okuyucu olarak, 2: yedek yol.
+    fn stage(&self, a: usize, z: usize, ready: bool, edits: &mut Vec<Edit>) -> u8 {
+        let mut u = (self.file, a, self.copy as u8);
+        let mut k = if self.back.contains(&u) { 2 } else { 0 };
+        if k == 2 && ready {
+            u.2 |= 2;
+            k = if self.back.contains(&u) { 2 } else { 1 };
+        }
         let (h, t) = mark(u);
         edits.push((a, a, h));
         edits.push((z, z, t));
-        self.back.contains(&u)
+        k
     }
 }
 
@@ -1230,6 +1265,18 @@ fn emit_calls(ts: TokenStream, name: &str, wrap: Option<&str>, serde: &str, site
     }
 }
 
+/// `**self` → `*self`.
+fn derefs(ts: TokenStream, edits: &mut Vec<Edit>) {
+    let t: Vec<TokenTree> = ts.into_iter().collect();
+    for i in 0..t.len() {
+        if let TokenTree::Group(g) = &t[i] {
+            derefs(g.stream(), edits);
+        } else if i > 1 && is_i(&t[i], "self") && is_p(&t[i - 1], '*') && is_p(&t[i - 2], '*') {
+            edits.push((start(&t[i - 2]), end(&t[i - 2]), String::new()));
+        }
+    }
+}
+
 fn wrap_arg(a: usize, z: usize, wrap: Option<&str>, edits: &mut Vec<Edit>) {
     if let Some(w) = wrap {
         edits.push((a, a, format!("&mut {w}::of(")));
@@ -1237,9 +1284,29 @@ fn wrap_arg(a: usize, z: usize, wrap: Option<&str>, edits: &mut Vec<Edit>) {
     }
 }
 
+/// serde'nin tek bir metin, bayt ya da sayı veren okuyucusu olabilir mi.
+fn is_ready(arg: &str) -> bool {
+    arg.ends_with(".into_deserializer()")
+        || arg.ends_with(')')
+            && head_of(arg).and_then(|h| h.strip_suffix("Deserializer").map(str::to_string)).is_some_and(|h| {
+                ["Str", "BorrowedStr", "String", "Bytes", "BorrowedBytes", "U8", "U16", "U32", "U64", "Usize"].contains(&h.as_str())
+            })
+}
+
 /// `seed`'in gövdedeki `deserialize` çağrıları.
-fn seed_calls(ts: TokenStream, name: &str, one: &dyn Fn(&str) -> String, f: &Src, site: &Site, edits: &mut Vec<Edit>) {
+fn seed_calls(ts: TokenStream, name: &str, one: &dyn Fn(&str) -> String, key: Option<&str>, f: &Src, site: &Site, edits: &mut Vec<Edit>) {
     let t: Vec<TokenTree> = ts.into_iter().collect();
+    let grab = |arg: &str| match key {
+        Some(k) if head_of(arg).as_deref() == Some(k) => format!("{}::de::Grab::grab_key({name}, (\u{1}).__anahtar())", f.serde),
+        _ => format!("{}::de::Grab::grab({name}, {})", f.serde, one("\u{1}")),
+    };
+    // Argümanın içindeki düzeltmeler (`Self`, `**self`) kalsın diye yalnız çevresi yazılır.
+    let around = |(from, to): (usize, usize), (a, z): (usize, usize), code: String, edits: &mut Vec<Edit>| {
+        let (pre, post) = code.split_once('\u{1}').unwrap_or((&code, ""));
+        edits.push((from, a, pre.to_string()));
+        edits.push((z, to, post.to_string()));
+    };
+    let feed = || format!("{}::de::Ready::feed(\u{1}, {name})", f.serde);
     for i in 0..t.len() {
         let TokenTree::Group(g) = &t[i] else {
             // Başka bir yere verilen tohum.
@@ -1250,12 +1317,14 @@ fn seed_calls(ts: TokenStream, name: &str, one: &dyn Fn(&str) -> String, f: &Src
         };
         if i > 0 && is_i(&t[i - 1], "deserialize") && g.delimiter() == Delimiter::Parenthesis {
             if i > 2 && is_p(&t[i - 2], '.') && is_i(&t[i - 3], name) {
-                if site.mark(start(&t[i - 3]), end(&t[i]), edits) {
-                    edits.push((start(&t[i - 3]), end(&t[i - 3]), format!("{}::de::Seed({name})", f.serde)));
-                } else {
-                    let (a, z) = inner(g);
-                    edits.push((start(&t[i - 1]), end(&t[i - 1]), "grab".into()));
-                    edits.push((a, z, one(f.text[a..z].trim_end().trim_end_matches(','))));
+                let (a, z) = inner(g);
+                let arg = f.text[a..z].trim_end().trim_end_matches(',');
+                let at = (a, a + arg.len());
+                let (from, to) = (start(&t[i - 3]), end(&t[i]));
+                match site.stage(from, to, is_ready(arg), edits) {
+                    0 => around((from, to), at, grab(arg), edits),
+                    1 => around((from, to), at, feed(), edits),
+                    _ => edits.push((from, end(&t[i - 3]), format!("{}::de::Seed({name})", f.serde))),
                 }
                 continue;
             }
@@ -1263,17 +1332,17 @@ fn seed_calls(ts: TokenStream, name: &str, one: &dyn Fn(&str) -> String, f: &Src
             let parts = split_commas(&args);
             if parts.len() == 2 && parts[0].len() == 1 && is_i(&parts[0][0], name) {
                 let from = start(&t[path_start(&t, i - 1)]);
-                if site.mark(from, end(&t[i]), edits) {
-                    edits.push((start(&parts[0][0]), end(&parts[0][0]), format!("{}::de::Seed({name})", f.serde)));
-                } else {
-                    let (a, z) = (start(&parts[1][0]), end(&parts[1][parts[1].len() - 1]));
-                    edits.push((from, end(&t[i - 1]), format!("{}::de::Grab::grab", f.serde)));
-                    edits.push((a, z, one(&f.text[a..z])));
+                let at = (start(&parts[1][0]), end(&parts[1][parts[1].len() - 1]));
+                let arg = &f.text[at.0..at.1];
+                match site.stage(from, end(&t[i]), is_ready(arg), edits) {
+                    0 => around((from, end(&t[i])), at, grab(arg), edits),
+                    1 => around((from, end(&t[i])), at, feed(), edits),
+                    _ => edits.push((start(&parts[0][0]), end(&parts[0][0]), format!("{}::de::Seed({name})", f.serde))),
                 }
                 continue;
             }
         }
-        seed_calls(g.stream(), name, one, f, site, edits);
+        seed_calls(g.stream(), name, one, key, f, site, edits);
     }
 }
 
@@ -1353,6 +1422,9 @@ fn visitor_uses(ts: TokenStream, name: &str, from: usize, mode: &DeMode, f: &Src
                     host(edits);
                     visitor_uses(g.stream(), name, from, mode, f, site, edits);
                 }
+                "seq" | "map" if lent_name(&arg).is_some() => {
+                    edits.push((start(&t[i]), end(&t[g_at]), (mode.lent)(kind, name, lent_name(&arg).unwrap_or_default())));
+                }
                 "seq" | "map" | "enum" if arg.starts_with('&') || arg.ends_with(".into_deserializer()") || head_of(&arg).is_some_and(|h| h != "Self" && !mode.known.contains(&h)) => {
                     host(edits);
                     visitor_uses(g.stream(), name, from, mode, f, site, edits);
@@ -1382,6 +1454,12 @@ fn visitor_uses(ts: TokenStream, name: &str, from: usize, mode: &DeMode, f: &Src
         }
         i += 1;
     }
+}
+
+/// `&mut ad`: `ad`.
+fn lent_name(arg: &str) -> Option<&str> {
+    let n = arg.strip_prefix("&mut ")?.trim();
+    (!n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_')).then_some(n)
 }
 
 /// `yol::Ad::new(..)` ya da `Ad { .. }`: `Ad`.
@@ -1414,7 +1492,7 @@ impl Render<'_> {
         match g {
             Group::SerBorrowed { imp, x, kinds, gens } => self.ser(id, *imp, Some((x, gens)), kinds),
             Group::SerOwned { imp, kinds } => self.ser(id, *imp, None, kinds),
-            Group::DeBorrowed { imp, x, gens, parts } => self.de_borrowed(id, *imp, x, gens, parts),
+            Group::DeBorrowed { imp, x, gens, parts, key } => self.de_borrowed(id, *imp, x, gens, parts, *key),
             Group::DeOwned { imps, parts, life } => self.de_owned(id, imps, parts, life),
         }
     }
@@ -1559,7 +1637,10 @@ impl Render<'_> {
             let go = |it: &str| format!("{st}::ser::{tr}::{call}({it}, {extra}{})", vals.join(", "));
             match &kinds[k] {
                 Kind::Own => format!("            {state}::{n}(_) => {{ let mut __it = &mut *self; {} }}\n", go("&mut __it")),
-                Kind::Split(..) => format!("            {state}::{n}(__r) => {{ let mut __it = __r.__al().__birlestir(self); let __o = {}; if __o.is_ok() {{ *__r = __it.__kalan(); }} __o }}\n", go("&mut __it")),
+                Kind::Split(d, _) => {
+                    let (h, t) = guard(w.defs[*d].drops, &format!("{st}::ser::Error"));
+                    format!("            {state}::{n}(__r) => {{ {h}let mut __it = __r.__al().__birlestir(self); let __o = {}; {t} __o }}\n", go("&mut __it"))
+                }
                 _ => format!("            {state}::{n}(__r) => {},\n", go("__r")),
             }
         };
@@ -1579,7 +1660,7 @@ impl Render<'_> {
         for ((k, tr, _), kind) in KINDS.iter().zip(kinds) {
             let _ = match kind {
                 Kind::Own => writeln!(ends, "            {state}::{k}(_) => {st}::ser::{tr}::end(&mut *self),"),
-                Kind::Split(..) => writeln!(ends, "            {state}::{k}(__r) => {st}::ser::{tr}::end(__r.__birlestir(self)),"),
+                Kind::Split(d, _) => writeln!(ends, "            {state}::{k}(__r) => {{ {}{st}::ser::{tr}::end(__r.__birlestir(self)) }}", guard(w.defs[*d].drops, &format!("{st}::ser::Error")).0),
                 _ => writeln!(ends, "            {state}::{k}(__r) => {st}::ser::{tr}::end(__r),"),
             };
         }
@@ -1603,7 +1684,7 @@ impl Render<'_> {
         }
     }
 
-    fn de_borrowed(&mut self, id: usize, imp: usize, x: &str, gens: &syn::Generics, parts: &[Part]) {
+    fn de_borrowed(&mut self, id: usize, imp: usize, x: &str, gens: &syn::Generics, parts: &[Part], key: Option<(usize, usize)>) {
         let w = self.w;
         let im = &w.imps[imp];
         let st = w.files[im.file].serde.clone();
@@ -1617,11 +1698,34 @@ impl Render<'_> {
         let (state, bol) = (format!("__Durum{id}"), format!("{}::__Bol{id}", im.module));
         let xargs = path_of(x).map(|p| p.1).unwrap_or_default();
         let helpers: Vec<&Helper> = w.helpers.iter().filter(|h| h.base == base && w.same(&base, h.file, im.file)).collect();
-        let live: HashSet<String> = helpers.iter().filter(|h| h.m.body.as_ref().is_some_and(|b| !self.back.contains(&(h.file, b.span_open().byte_range().end, false)))).map(|h| h.m.name.clone()).collect();
+        let live: HashSet<String> = helpers.iter().filter(|h| h.m.body.as_ref().is_some_and(|b| !self.back.contains(&(h.file, b.span_open().byte_range().end, 0)))).map(|h| h.m.name.clone()).collect();
         let pair = |e: &str| format!("{bol}::__bol({e})");
         let one = |e: &str| e.to_string();
         let known = w.known(parts);
-        let mode = DeMode { pair: &pair, one: &one, helpers: &live, known: &known };
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let (__d, mut __s) = {bol}::__bol({n}); let __o = {v}.take_{k}_lent(&mut *__d, &mut __s); {n} = {bol}::__geri(__d, __s); __o }}");
+        let key = key.filter(|(n, _)| !self.back.contains(&(w.imps[*n].file, w.imps[*n].end, 0)));
+        let key_name = key.map(|(_, d)| w.defs[d].name.as_str());
+        let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
+        // `key_*` anahtar okuyucusundan geçer; kurulamazsa o tip yedek yolda kalır.
+        let mut by_key = None;
+        if let Some((n, d)) = key {
+            let (a, def) = (&w.imps[n], &w.defs[d]);
+            let (q, y) = def.reborrow().unwrap_or_default();
+            let to = arg_map(def, &a.self_ty);
+            self.set_raw(n, &subst(&y, &to));
+            for m in &a.methods {
+                self.de_body(a.file, m, &mode);
+            }
+            let (field, brace) = (&def.arms[0].2[0].0, def.arms[0].3);
+            let (h, t) = mark((a.file, a.end, 0));
+            let pat = |v: &str| if brace { format!("{}{{ {field}: {v} }}", def.name) } else { format!("{}({v})", def.name) };
+            self.after(def.file, def.end, &format!(
+                "\n{ALLOW}impl{} {}{} {} {{ {h}\n    #[inline]\n    pub fn __anahtar(self) -> &{q} mut {y} {{ let {} = self; __d }}\n    #[inline]\n    pub fn __anahtardan(__d: &{q} mut {y}) -> Self {{ {} }}\n{t}}}\n",
+                decl(&def.gens), def.name, angle(&param_names(&def.gens)), wheres(&def.gens), pat("__d"), pat("__d")
+            ));
+            self.open(&def.name, def.file);
+            by_key = Some((format!("{}::__anahtardan(&mut *self)", def.full()), h, t));
+        }
         for m in &im.methods {
             self.de_body(im.file, m, &mode);
         }
@@ -1630,12 +1734,12 @@ impl Render<'_> {
         }
         let mut arms = String::new();
         let mut need = vec![];
-        let mut c = format!("{ALLOW}pub trait __Bol{id} {{ type D; type S; fn __bol(self) -> (Self::D, Self::S); }}\n");
+        let mut c = format!("{ALLOW}pub trait __Bol{id} {{ type D; type S; fn __bol(self) -> (Self::D, Self::S); fn __geri(d: Self::D, s: Self::S) -> Self; }}\n");
         for p in parts {
             let hint = format!("::core::option::Option<usize>");
             if p.own {
                 let _ = writeln!(arms, "    {}({hint}),", p.tag);
-                let _ = writeln!(c, "{ALLOW}impl<'__a, {}> __Bol{id} for &'__a mut {x} {} {{ type D = &'__a mut {x}; type S = {state}{args}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ let __h = {}; (self, {state}::{}(__h)) }} }}", inner_decl(gens), wheres(gens), self.hint(p, "&self", &st), p.tag);
+                let _ = writeln!(c, "{ALLOW}impl<'__a, {}> __Bol{id} for &'__a mut {x} {} {{ type D = &'__a mut {x}; type S = {state}{args}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ let __h = {}; (self, {state}::{}(__h)) }} #[inline] fn __geri(d: Self::D, _: Self::S) -> Self {{ d }} }}", inner_decl(gens), wheres(gens), self.hint(p, "&self", &st), p.tag);
             } else if let Some((d, t)) = &p.split {
                 self.split(*d);
                 let def = &w.defs[*d];
@@ -1655,8 +1759,8 @@ impl Render<'_> {
                 let la = amap.get(&q).cloned().unwrap_or_else(|| "'_".into());
                 let _ = writeln!(arms, "    {}({t}, {hint}),", p.tag);
                 let code = format!(
-                    "\n{ALLOW}impl{} {bol} for {} {} {{ type D = &{la} mut {ya}; type S = {}::{state}{sa}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ let __h = {}; let (__d, __r) = self.__ayir(); (__d, {}::{state}::{}(__r, __h)) }} }}\n",
-                    decl(&a.gens), a.self_ty, wheres(&a.gens), im.module, self.hint(p, "&self", &st), im.module, p.tag
+                    "\n{ALLOW}impl{} {bol} for {} {} {{ type D = &{la} mut {ya}; type S = {}::{state}{sa}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ let __h = {}; let (__d, __r) = self.__ayir(); (__d, {}::{state}::{}(__r, __h)) }} #[inline] fn __geri(d: Self::D, s: Self::S) -> Self {{ match s {{ {}::{state}::{}(__r, _) => __r.__birlestir(d), _ => ::core::unreachable!() }} }} }}\n",
+                    decl(&a.gens), a.self_ty, wheres(&a.gens), im.module, self.hint(p, "&self", &st), im.module, p.tag, im.module, p.tag
                 );
                 self.after(a.file, a.end, &code);
             } else {
@@ -1666,7 +1770,7 @@ impl Render<'_> {
                 }
                 // Durumun parametreleri bu tipte yoksa `raw_variant` kolu doğrudan yazar.
                 if names.is_empty() {
-                    let _ = writeln!(c, "{ALLOW}impl __Bol{id} for {} {{ type D = (); type S = {state}{args}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ ((), {state}::{}(self, ::core::option::Option::None)) }} }}", p.ty, p.tag);
+                    let _ = writeln!(c, "{ALLOW}impl __Bol{id} for {} {{ type D = (); type S = {state}{args}; #[inline] fn __bol(self) -> (Self::D, Self::S) {{ ((), {state}::{}(self, ::core::option::Option::None)) }} fn __geri(_: (), s: Self::S) -> Self {{ match s {{ {state}::{}(it, _) => it, _ => ::core::unreachable!() }} }} }}", p.ty, p.tag, p.tag);
                 }
             }
             for (tr, n) in &p.imps {
@@ -1697,23 +1801,22 @@ impl Render<'_> {
         for (n, a) in DE_RAW {
             let sep = if a.is_empty() { "" } else { ", " };
             for k in ["raw", "key"] {
-                let _ = writeln!(c, "    #[inline]\n    fn {k}_{n}<__V: {st}::de::Accept<{l}, Self>>(&mut self, {a}{sep}visitor: __V) -> ::core::result::Result<__V::Value, {err}> {{ {st}::de::Deserializer::deserialize_{n}(&mut *self, {}visitor) }}", arg_names(a));
+                let (me, h, t) = by_key.as_ref().filter(|_| k == "key").map_or(("&mut *self", "", ""), |b| (&b.0, &b.1, &b.2));
+                let _ = writeln!(c, "    #[inline]\n    fn {k}_{n}<__V: {st}::de::Accept<{l}, Self>>(&mut self, {a}{sep}visitor: __V) -> ::core::result::Result<__V::Value, {err}> {{ {h}{st}::de::Deserializer::deserialize_{n}({me}, {}visitor){t} }}", arg_names(a));
             }
         }
-        if im.methods.iter().any(|m| m.name == "__deserialize_content_v1") {
-            c.push_str(&content(&st, l, &err, "&mut *self"));
-        }
-        let mut arm = |r: &mut Self, p: &Part, tr: &str, call: &str, args: &str| -> Option<String> {
+        let arm = |r: &mut Self, p: &Part, tr: &str, call: &str, args: &str| -> Option<String> {
             let n = *p.imps.get(tr)?;
             let raw = r.raw_of(p, n, x);
-            let copied = r.grab_copy(n, call, &raw, &one);
+            let copied = r.grab_copy(n, call, &raw, &one, key_name);
             let go = |it: &str| if copied { format!("{it}.__grab_{call}({args})") } else { format!("{st}::de::{tr}::{call}({it}, {})", args.replace("seed", &format!("{st}::de::Seed(seed)"))) };
             let h = r.hint(p, "&__it", &st);
             Some(if p.own {
-                format!("            {state}::{}(__h) => {{ let mut __it = &mut *self; let __o = {}; *__h = {h}; __o }}\n", p.tag, format!("{st}::de::{tr}::{call}(&mut __it, {st}::de::Seed(seed))"))
-            } else if p.split.is_some() {
+                format!("            {state}::{}(__h) => {{ let mut __it = &mut *self; let __o = {}; *__h = {h}; __o }}\n", p.tag, if copied { format!("__it.__grab_{call}({args})") } else { format!("{st}::de::{tr}::{call}(&mut __it, {st}::de::Seed(seed))") })
+            } else if let Some((d, _)) = &p.split {
+                let (g, t) = guard(w.defs[*d].drops, &format!("{st}::de::Error"));
                 let it = if copied { "__it" } else { "&mut __it" };
-                format!("            {state}::{}(__r, __h) => {{ let mut __it = __r.__al().__birlestir(self); let __o = {}; *__h = {h}; if __o.is_ok() {{ *__r = __it.__kalan(); }} __o }}\n", p.tag, go(it))
+                format!("            {state}::{}(__r, __h) => {{ {g}let mut __it = __r.__al().__birlestir(self); let __o = {}; *__h = {h}; {t} __o }}\n", p.tag, go(it))
             } else {
                 return None;
             })
@@ -1732,7 +1835,7 @@ impl Render<'_> {
         for p in parts {
             let Some(&n) = p.imps.get("EnumAccess") else { continue };
             let raw = self.raw_of(p, n, x);
-            let copied = self.grab_copy(n, "variant_seed", &raw, &one);
+            let copied = self.grab_copy(n, "variant_seed", &raw, &one, key_name);
             let it = if p.own { "self".to_string() } else if p.split.is_some() { "__r.__al().__birlestir(self)".into() } else { continue };
             let call = if copied { format!("({it}).__grab_variant_seed(seed)") } else { format!("{st}::de::EnumAccess::variant_seed({}, {st}::de::Seed(seed))", if p.own { "&mut *self" } else { &it }) };
             let pat = if p.own { format!("{}(_)", p.tag) } else { format!("{}(__r, _)", p.tag) };
@@ -1765,7 +1868,7 @@ impl Render<'_> {
             let Some(&n) = p.imps.get("VariantAccess") else { continue };
             let (pat, it) = join(p);
             let raw = self.raw_of(p, n, x);
-            let copied = !p.loose && self.grab_copy(n, "newtype_variant_seed", &raw, one);
+            let copied = !p.loose && self.grab_copy(n, "newtype_variant_seed", &raw, one, None);
             let _ = writeln!(b[0], "            {state}::{pat} => {st}::de::VariantAccess::unit_variant({it}),");
             let _ = if copied {
                 writeln!(b[1], "            {state}::{pat} => ({it}).__grab_newtype_variant_seed(seed),")
@@ -1824,11 +1927,13 @@ impl Render<'_> {
             let args = angle(&args.iter().map(|x| if x.starts_with('\'') { l.to_string() } else { x.clone() }).collect::<Vec<_>>());
             members.push((format!("D{}", members.len()), format!("{}{args}", w.defs[d].full()), n));
         }
-        let live: HashSet<String> = w.helpers.iter().filter(|h| members.iter().any(|m| path_of(&m.1).is_some_and(|p| p.0 == h.base && w.same(&h.base, h.file, w.imps[m.2].file))) && h.m.body.as_ref().is_some_and(|b| !self.back.contains(&(h.file, b.span_open().byte_range().end, false)))).map(|h| h.m.name.clone()).collect();
+        let live: HashSet<String> = w.helpers.iter().filter(|h| members.iter().any(|m| path_of(&m.1).is_some_and(|p| p.0 == h.base && w.same(&h.base, h.file, w.imps[m.2].file))) && h.m.body.as_ref().is_some_and(|b| !self.back.contains(&(h.file, b.span_open().byte_range().end, 0)))).map(|h| h.m.name.clone()).collect();
         let pair = |e: &str| format!("(&mut {place}::__bos(), <{state}<'_> as ::core::convert::From<_>>::from({e}))");
         let one = |e: &str| format!("&mut <{place}<'_> as ::core::convert::From<_>>::from({e})");
         let known = w.known(parts);
-        let mode = DeMode { pair: &pair, one: &one, helpers: &live, known: &known };
+        let geri = format!("{}::__Geri{id}", im.module);
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let mut __s = <{state}<'_> as ::core::convert::From<_>>::from({n}); let __o = {v}.take_{k}_lent(&mut {place}::__bos(), &mut __s); {n} = {geri}::__geri(__s); __o }}");
+        let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
         let raw = |life: &str| format!("{place}<{}>", if life.is_empty() { "'_" } else { life });
         for (_, _, n) in &members {
             let a = &w.imps[*n];
@@ -1872,7 +1977,11 @@ impl Render<'_> {
         let _ = write!(c, "    __Bos({ph}),\n}}\n");
         for p in parts {
             let _ = writeln!(c, "{ALLOW}impl<{l}> ::core::convert::From<{0}> for {stn}<{l}> {{ #[inline] fn from(it: {0}) -> Self {{ {stn}::{1}(it) }} }}", p.ty, p.tag);
+            if !p.loose {
+                let _ = writeln!(c, "{ALLOW}impl<{l}> __Geri{id}<{l}> for {} {{ #[inline] fn __geri(s: {stn}<{l}>) -> Self {{ match s {{ {stn}::{}(it) => it, _ => ::core::unreachable!() }} }} }}", p.ty, p.tag);
+            }
         }
+        let _ = writeln!(c, "{ALLOW}pub trait __Geri{id}<{l}>: Sized {{ fn __geri(s: {stn}<{l}>) -> Self; }}");
         let err = unself(&im.assoc["Error"], &im.assoc, &im.self_ty);
         let bad = format!("            _ => ::core::result::Result::Err({st}::de::Error::custom({ORDER:?})),\n");
         let _ = write!(c, "{ALLOW}impl<{l}> {st}::de::Raw<{l}> for {pl}<{l}> {{\n    type Error = {err};\n    type State = {stn}<{l}>;\n");
@@ -1890,7 +1999,7 @@ impl Render<'_> {
             for p in parts {
                 let Some(&n) = p.imps.get(tr) else { continue };
                 let r = raw(&w.imps[n].life);
-                let _ = if self.grab_copy(n, call, &r, &one) { writeln!(body, "            {stn}::{}(it) => it.__grab_{call}(seed),", p.tag) } else { writeln!(body, "            {stn}::{}(it) => {st}::de::{tr}::{call}(it, {st}::de::Seed(seed)),", p.tag) };
+                let _ = if self.grab_copy(n, call, &r, &one, None) { writeln!(body, "            {stn}::{}(it) => it.__grab_{call}(seed),", p.tag) } else { writeln!(body, "            {stn}::{}(it) => {st}::de::{tr}::{call}(it, {st}::de::Seed(seed)),", p.tag) };
             }
             let _ = writeln!(c, "    #[inline]\n    fn {fun}<__T: {st}::de::Grab<{l}, Self>>(&mut self, state: &mut {stn}<{l}>, seed: __T) -> ::core::result::Result<{ret}, {err}> {{\n        match state {{\n{body}{bad}        }}\n    }}");
         }
@@ -1900,7 +2009,7 @@ impl Render<'_> {
         for p in parts {
             let Some(&n) = p.imps.get("EnumAccess") else { continue };
             let r = raw(&w.imps[n].life);
-            let call = if self.grab_copy(n, "variant_seed", &r, &one) { "it.__grab_variant_seed(seed)".to_string() } else { format!("{st}::de::EnumAccess::variant_seed(it, {st}::de::Seed(seed))") };
+            let call = if self.grab_copy(n, "variant_seed", &r, &one, None) { "it.__grab_variant_seed(seed)".to_string() } else { format!("{st}::de::EnumAccess::variant_seed(it, {st}::de::Seed(seed))") };
             let _ = writeln!(var, "            {stn}::{}(it) => {{ let (__v, __w) = {call}?; *state = ::core::convert::From::from(__w); ::core::result::Result::Ok(__v) }}", p.tag);
         }
         let _ = writeln!(c, "    #[inline]\n    fn raw_variant<__T: {st}::de::Grab<{l}, Self>>(&mut self, state: &mut {stn}<{l}>, seed: __T) -> ::core::result::Result<__T::Value, {err}> {{\n        match ::core::mem::replace(state, {stn}::__Bos(::core::marker::PhantomData)) {{\n{var}{bad}        }}\n    }}");
@@ -1914,9 +2023,13 @@ impl Render<'_> {
     }
 }
 
-fn content(st: &str, l: &str, err: &str, me: &str) -> String {
-    let _ = (st, l, err, me);
-    String::new() // gizli metot; öntanımlısı `raw_any`
+/// Bir adımın öncesi ve sonrası. Hatadan sonra da çağrılabildiği için kalan alanlar hep geri konur; `Drop`'lu tipte
+/// düşürme hatada hemen çalışır, sonraki çağrı hata alır.
+fn guard(drops: bool, error: &str) -> (String, &'static str) {
+    if drops {
+        return (format!("if __r.__bitti() {{ return ::core::result::Result::Err({error}::custom({ORDER:?})); }} "), "if __o.is_ok() { *__r = __it.__kalan(); }");
+    }
+    (String::new(), "*__r = __it.__kalan();")
 }
 
 fn inner_decl(g: &syn::Generics) -> String {
@@ -2077,7 +2190,7 @@ fn unit_at(text: &str, at: usize) -> Option<Unit> {
             closed.pop();
         } else {
             let mut n = id.split('.');
-            return Some((n.next()?.parse().ok()?, n.next()?.parse().ok()?, n.next()? == "1"));
+            return Some((n.next()?.parse().ok()?, n.next()?.parse().ok()?, n.next()?.parse().ok()?));
         }
         head = &head[..p];
     }
@@ -2192,7 +2305,7 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
                         let a = texts[i].get(..*b)?.rfind('\n').map_or(0, |x| x + 1);
                         let line = texts[i].get(a..)?.lines().next()?;
                         w.helpers.iter().filter(|h| line.contains("fn ") && h.file == i && has_ident(line, &h.m.name)).find_map(|h| {
-                            let u = (h.file, inner(h.m.body.as_ref()?).0, false);
+                            let u = (h.file, inner(h.m.body.as_ref()?).0, 0);
                             (!back.contains(&u)).then_some(u)
                         })
                     })
@@ -2204,7 +2317,7 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
                         let a = texts[i].get(..*b)?.rfind('\n').map_or(0, |x| x + 1);
                         let line = texts[i].get(a..)?.lines().next()?;
                         w.helpers.iter().filter(|h| has_ident(line, &h.m.name)).find_map(|h| {
-                            let u = (h.file, inner(h.m.body.as_ref()?).0, false);
+                            let u = (h.file, inner(h.m.body.as_ref()?).0, 0);
                             (!back.contains(&u)).then_some(u)
                         })
                     })
@@ -2239,7 +2352,9 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
             }
         }
         if ok {
-            let n = back.len() - saved.len();
+            // İkinci denemede tutan yer düz yoldadır.
+            let texts = render(&ids, &back);
+            let n = back.difference(&saved).filter(|u| u.2 & 2 == 0 && (back.contains(&(u.0, u.1, u.2 | 2)) || !texts[u.0].contains(&mark((u.0, u.1, u.2 | 2)).0))).count();
             notes.push(format!("{what}: düz yolda{}", if n > 0 { format!("; {n} yer yedek yolda") } else { String::new() }));
             good = ids;
         } else {
@@ -2257,4 +2372,35 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
     }
     notes.extend(why.into_iter().map(|n| format!("{n}: yedek yolda")));
     notes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seeds(body: &str, back: &[u8]) -> String {
+        let f = Src { path: PathBuf::new(), serde: "::serde".into(), text: body.into() };
+        let back: HashSet<Unit> = back.iter().map(|k| (0, 0, *k)).collect();
+        let mut edits = vec![];
+        seed_calls(body.parse().unwrap(), "seed", &|e| e.to_string(), Some("MapKey"), &f, &Site { file: 0, from: 0, copy: true, back: &back }, &mut edits);
+        unmark(&apply(body, edits))
+    }
+
+    #[test]
+    fn seed_goes_direct_then_ready_then_back() {
+        let b = "seed.deserialize(BorrowedStrDeserializer::new(s))";
+        assert_eq!(seeds(b, &[]), "::serde::de::Grab::grab(seed, BorrowedStrDeserializer::new(s))");
+        assert_eq!(seeds(b, &[1]), "::serde::de::Ready::feed(BorrowedStrDeserializer::new(s), seed)");
+        assert_eq!(seeds(b, &[1, 3]), "::serde::de::Seed(seed).deserialize(BorrowedStrDeserializer::new(s))");
+        assert_eq!(seeds("seed.deserialize(&mut *self.de)", &[1]), "::serde::de::Seed(seed).deserialize(&mut *self.de)");
+        assert_eq!(seeds("seed.deserialize(MapKey { de: d })", &[]), "::serde::de::Grab::grab_key(seed, (MapKey { de: d }).__anahtar())");
+    }
+
+    #[test]
+    fn error_place_is_the_innermost_open_mark() {
+        let t = "/*r2r<0.5.0*/ a /*r2r<0.9.2*/ b /*r2r>0.9.2*/ c /*r2r>0.5.0*/ d";
+        assert_eq!(unit_at(t, t.find('b').unwrap()), Some((0, 9, 2)));
+        assert_eq!(unit_at(t, t.find('c').unwrap()), Some((0, 5, 0)));
+        assert_eq!(unit_at(t, t.find('d').unwrap()), None);
+    }
 }

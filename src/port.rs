@@ -980,7 +980,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 "{MARK}.\nbuild --@rules_rust//rust/toolchain/channel=nightly\nbuild --incompatible_strict_action_env\nbuild --sandbox_default_allow_network=false\ntest --test_output=errors\ntry-import %workspace%/user.bazelrc\n"
             ),
         ),
-        (".bazelignore", "target\n".into()),
+        (".bazelignore", format!("target\n{}\n", crate::bicim::DEPS)),
     ] {
         if f == ".bazelignore" {
             match fs::read_to_string(root.join(f)) {

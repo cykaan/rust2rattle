@@ -546,6 +546,7 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
             && !name.starts_with('.')
             && !name.starts_with("bazel-")
             && name != "target"
+            && name != bicim::DEPS
         {
             find_crates(&p, out);
         }

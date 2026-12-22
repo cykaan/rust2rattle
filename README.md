@@ -360,6 +360,7 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 | `rust2rattle thin <project>` | Move pure code back out of the shells (uses rust-analyzer) |
 | `rust2rattle bridge <shell.rs>` | The FFI layer between a shell and Rattle |
 | `rust2rattle expand <project>` | Expand `thiserror` / `serde` derives into plain Rust |
+| `rust2rattle bicim --serde <cycle-free serde> <project>` | Connect every crate that writes its own serde format (toml, serde_json, csv, ...), the project's and its dependencies', to a serde without proof cycles. `port --serde <dir>` does the same on the way |
 | `rust2rattle cast <project>` | Write the target type into `as *const _` / `as *mut _` |
 | `rust2rattle pin <project>` | Run `build.rs` once and tie the cfgs it sets to the `rattle` feature |
 
@@ -378,6 +379,9 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 - It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.
+- `bicim` checks its work with rustc: the converted crates pass their own tests and write the same bytes, but nothing
+  of it has been compiled or proved in Rattle yet. Serializers that hold a borrow and are passed by value (toml's
+  `ValueSerializer<'d>`) stay on the slower `dyn` path.
 - Proc macros other than `thiserror`, `serde` and `deprecate-until` are not expanded.
 - Some things are closed under `rattle` rather than ported (listed per crate in the table above),
   so the Rattle build of a crate can have less API than the Rust build.
