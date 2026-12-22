@@ -14,7 +14,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 /// Kısa parçaya fonksiyon açmaya değmez: en az bu kadar satır, ifade ise bu kadar karakter.
 const MIN_LINES: usize = 3;
 const MIN_EXPR_CHARS: usize = 60;
-const FOOTER: &str = "\n// Dış kütüphanelere dokunan kısım";
+pub(crate) const FOOTER: &str = "\n// Dış kütüphanelere dokunan kısım";
 
 /// rust-analyzer ile LSP konuşması.
 pub(crate) struct Ra {
@@ -1070,6 +1070,60 @@ fn fn_at(file: &Path, line: usize) -> Option<String> {
     None
 }
 
+/// Bir dosyanın `use` adları: (ad, yol). `a::b::{self}` ad olarak `b`'dir.
+pub(crate) fn use_names(ast: &syn::File) -> Vec<(String, Vec<String>)> {
+    let mut v: Vec<_> = super::imports(ast)
+        .0
+        .into_iter()
+        .filter_map(|(mut n, mut path)| {
+            if path.last().is_some_and(|l| l == "self") {
+                path.pop();
+                if n == "self" {
+                    n = path.last()?.clone();
+                }
+            }
+            Some((n, path))
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// Kabuktaki `use`'dan, kullanılan ve dosyada olmayan adların satırları. Aynı ad iki kez tanımlanmasın:
+/// kabuktaki satır başka görünürlükte (`pub(super) use ..`) ya da başka gruplanmış olabilir.
+fn missing_use(
+    text: &str,
+    u: &syn::ItemUse,
+    used: &HashSet<String>,
+    have: &HashSet<String>,
+) -> String {
+    let names = use_names(&syn::File {
+        shebang: None,
+        attrs: Vec::new(),
+        items: vec![syn::Item::Use(u.clone())],
+    });
+    let attrs: String = u
+        .attrs
+        .iter()
+        .map(|a| {
+            let end = a.bracket_token.span.close().byte_range().end;
+            format!("{}\n", &text[a.pound_token.span.byte_range().start..end])
+        })
+        .collect();
+    let lead = if u.leading_colon.is_some() { "::" } else { "" };
+    names
+        .into_iter()
+        .filter(|(n, _)| used.contains(n) && !have.contains(n))
+        .map(|(n, path)| {
+            let alias = match path.last() {
+                Some(l) if *l != n => format!(" as {n}"),
+                _ => String::new(),
+            };
+            format!("{attrs}use {lead}{}{alias};\n", path.join("::"))
+        })
+        .collect()
+}
+
 fn thin_files(
     ra: &mut Ra,
     ctx: &CrateCtx,
@@ -1174,6 +1228,9 @@ fn thin_files(
                 idents(f.to_token_stream(), &mut used);
             }
             let mut extra = String::new();
+            let mut have: HashSet<String> = syn::parse_file(&parent)
+                .map(|p| use_names(&p).into_iter().map(|(n, _)| n).collect())
+                .unwrap_or_default();
             for item in &nast.items {
                 if let syn::Item::Use(u) = item {
                     let f = syn::File {
@@ -1181,7 +1238,6 @@ fn thin_files(
                         attrs: Vec::new(),
                         items: vec![item.clone()],
                     };
-                    let (names, gl) = super::imports(&f);
                     let root = u
                         .tree
                         .to_token_stream()
@@ -1189,17 +1245,13 @@ fn thin_files(
                         .next()
                         .map(|t| t.to_string())
                         .unwrap_or_default();
-                    let line = nt.s
-                        [nt.extent(item.to_token_stream()).0..nt.extent(item.to_token_stream()).1]
-                        .to_string();
-                    if gl.is_empty()
+                    if super::imports(&f).1.is_empty()
                         && !ctx.c.external.contains(&root)
                         && root != "super"
                         && root != "self"
-                        && names.keys().any(|k| used.contains(k))
-                        && !parent.contains(line.trim())
                     {
-                        extra.push_str(&line);
+                        extra.push_str(&missing_use(&new, u, &used, &have));
+                        have.extend(use_names(&f).into_iter().map(|(n, _)| n));
                     }
                 }
             }
@@ -1239,6 +1291,23 @@ fn thin_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dosyada_olan_ad_yeniden_yazilmaz() {
+        let src = "#[allow(unused_imports)]\npub(super) use crate::review::{self, Review, Oteki as O};\n";
+        let f = syn::parse_file(src).unwrap();
+        let syn::Item::Use(u) = &f.items[0] else {
+            panic!()
+        };
+        let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
+        let used = set(&["review", "Review", "O"]);
+        assert_eq!(missing_use(src, u, &used, &set(&["review", "Review", "O"])), "");
+        assert_eq!(
+            missing_use(src, u, &used, &set(&["Review"])),
+            "#[allow(unused_imports)]\nuse crate::review::Oteki as O;\n#[allow(unused_imports)]\nuse crate::review;\n"
+        );
+    }
+
 
     #[test]
     fn konum_ve_ad_değiştirme() {

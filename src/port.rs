@@ -73,7 +73,8 @@ pub(crate) fn run(
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
-    let mut gated = vec![];
+    // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
+    let mut gated = crate::program::run(&root);
     let mut all = Vec::new();
     find_crates(&root, &mut all);
     for c in &all {
@@ -142,6 +143,7 @@ pub(crate) fn run(
     }
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
+    gated.extend(crate::metin::run(&root));
     gated.extend(crate::ayikla::utf8_checked(&root));
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
@@ -173,6 +175,8 @@ pub(crate) fn run(
     if crate::kismi::on() {
         gated.extend(crate::kismi::run(&root, &rattle, available));
     }
+    // Programlar: kabuk ve ona bağlı olanlar Rattle'da kapanır, çekirdek köprüsüz girer.
+    gated.extend(crate::kismi::core_only(&root, &rattle, available));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| (n, f.blockers.len()))
@@ -203,7 +207,9 @@ pub(crate) fn run(
     eprintln!("5/6 köprüler ve sınama");
     for i in infos.iter_mut().filter(|i| i.out.is_none()) {
         let mut files = Vec::new();
-        rust_files(&i.dir.join("src"), &HashSet::new(), &mut files);
+        if !crate::program::is_split(&i.dir) {
+            rust_files(&i.dir.join("src"), &HashSet::new(), &mut files);
+        }
         files.sort();
         for f in files.iter().filter(|f| {
             let n = f.file_name().unwrap_or_default().to_string_lossy();
@@ -828,7 +834,7 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
 }
 
 /// `cargo check -q -p <ad@sürüm> <ekler>` geçti mi.
-fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
+pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
     std::process::Command::new(
         std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
     )

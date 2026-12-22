@@ -19,12 +19,94 @@ const MARK: &str = "#[cfg(not(feature = \"rattle\"))] // rattle-tr: kısmi taş�
 
 /// Döner: rapor satırları.
 pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>) -> Vec<String> {
-    let mut report = vec![];
-    let mut touched: HashSet<PathBuf> = HashSet::new();
+    let wanted = |_: &Crate| true;
+    close(root, rattle, available, &wanted, vec![], HashSet::new())
+}
+
+/// Programların çekirdeği (`program`): Rattle'a kabuk girmez, köprü de kurulmaz. Programda kabuk çekirdeği çağırır,
+/// çekirdek kabuğu değil; kabuğa ya da Rattle'da olmayan bir kütüphaneye dokunan öğeler Rattle'da kapanır, kalan
+/// çekirdek Rattle'a kendi başına girer. Rust programı değişmez.
+pub(crate) fn core_only(root: &Path, rattle: &Path, available: &HashSet<String>) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let programs: Vec<&Crate> = crates.iter().filter(|c| crate::program::is_split(&c.dir)).collect();
+    if programs.is_empty() {
+        return vec![];
+    }
+    let (mut report, mut touched) = (vec![], HashSet::new());
+    for c in &programs {
+        let missing: HashSet<String> = c.external.iter().filter(|e| !available.contains(*e)).cloned().collect();
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        files.sort();
+        let mut targets = vec![];
+        for f in files.iter().filter(|f| !is_shell(&f.display().to_string()) && !f.ends_with("src/main.rs")) {
+            let Ok(ast) = fs::read_to_string(f).map_err(|_| ()).and_then(|t| syn::parse_file(&t).map_err(|_| ())) else {
+                continue;
+            };
+            targets.extend(outside_lines(&ast, &missing).into_iter().map(|(l, why)| (f.clone(), l, why)));
+        }
+        gate(root, &targets, &mut report, &mut touched);
+    }
+    let names: HashSet<String> = programs.iter().map(|c| c.name.clone()).collect();
+    let wanted = |c: &Crate| names.contains(&c.name);
+    close(root, rattle, available, &wanted, report, touched)
+}
+
+/// Kabuğu bağlayan satırlar ve Rattle'da olmayan kütüphanelerin (`missing`) anıldığı satırlar.
+fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, String)> {
+    let mut out = vec![];
+    for i in &ast.items {
+        let shell = match i {
+            syn::Item::Mod(m) => m.ident == "kabuk",
+            syn::Item::Use(u) => matches!(&u.tree, syn::UseTree::Path(p) if p.ident == "kabuk"),
+            _ => false,
+        };
+        if shell {
+            out.push((i.span().start().line, "kabuk".to_string()));
+        }
+    }
+    fn walk(ts: proc_macro2::TokenStream, missing: &HashSet<String>, out: &mut Vec<(usize, String)>) {
+        use proc_macro2::TokenTree as T;
+        let v: Vec<T> = ts.into_iter().collect();
+        for (n, t) in v.iter().enumerate() {
+            match t {
+                T::Group(g) => walk(g.stream(), missing, out),
+                // `kök::..`: önünde `::` varsa bile kök odur; `a::kök::..` değil.
+                T::Ident(id) if missing.contains(&id.to_string()) => {
+                    let colon = |k: Option<&T>| matches!(k, Some(T::Punct(p)) if p.as_char() == ':');
+                    let used = matches!(v.get(n.wrapping_sub(1)), Some(T::Ident(k)) if k == "use");
+                    let inner = n >= 3 && colon(v.get(n - 1)) && colon(v.get(n - 2)) && matches!(&v[n - 3], T::Ident(k) if k != "use" && k != "in");
+                    if !inner && (used || (colon(v.get(n + 1)) && colon(v.get(n + 2)))) {
+                        out.push((id.span().start().line, format!("`{id}` Rattle'da yok")));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(quote::ToTokens::to_token_stream(ast), missing, &mut out);
+    out
+}
+
+fn close(
+    root: &Path,
+    rattle: &Path,
+    available: &HashSet<String>,
+    wanted: &dyn Fn(&Crate) -> bool,
+    mut report: Vec<String>,
+    mut touched: HashSet<PathBuf>,
+) -> Vec<String> {
+    let names: HashSet<String> = {
+        let mut crates = Vec::new();
+        find_crates(root, &mut crates);
+        crates.iter().filter(|c| wanted(c)).map(|c| c.name.clone()).collect()
+    };
     // 1. Engeller.
     for _ in 0..8 {
         let mut targets = vec![];
-        for (_, f) in check_results(root, Some(rattle), available) {
+        for (_, f) in check_results(root, Some(rattle), available).into_iter().filter(|(n, _)| names.contains(n)) {
             for (at, what) in f.blockers {
                 if let Some((file, line)) = at.rsplit_once(':')
                     && let Ok(line) = line.parse::<usize>()
@@ -39,7 +121,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>) -> Ve
     }
     // 2. Kapananlara bağlı olanlar: Rust derleyicisinin `rattle` özelliğiyle verdiği hatalar.
     for _ in 0..12 {
-        let errs = rattle_errors(root);
+        let errs = rattle_errors(root, wanted);
         if errs.is_empty() || gate(root, &errs, &mut report, &mut touched) == 0 {
             break;
         }
@@ -56,12 +138,12 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>) -> Ve
 
 /// `cargo check --features rattle` hataları: (dosya, satır, ileti). Kabuk/köprü dosyaları ve bulunamayan
 /// modül dosyaları (köprünün `.rt`'si Rust'ta yok) sayılmaz.
-fn rattle_errors(root: &Path) -> Vec<(PathBuf, usize, String)> {
+fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool) -> Vec<(PathBuf, usize, String)> {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let mut out = vec![];
     let cargo = || std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()));
-    for c in &crates {
+    for c in crates.iter().filter(|c| wanted(c)) {
         crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
         let spec = crate::pkg_spec(root, &c.pkg);
         // Testler Rattle'sız derleniyorsa onlar da denetlenir (port'un son sınaması `--tests` ile).
@@ -128,10 +210,15 @@ fn gate(
         let Ok(ast) = syn::parse_file(&text) else { continue };
         // (öznitelik dahil ilk satır, ad, neden)
         let mut inserts: Vec<(usize, String, String)> = vec![];
+        // Bir `use`'da yalnız bazı adlar bulunamıyorsa: (ilk satır, son satır, kalan adların Rattle'a özel satırları).
+        let mut narrowed: Vec<(usize, usize, Vec<String>)> = vec![];
         for (line, why) in lines {
             if let Some((start, name)) = enclosing(&ast.items, line)
                 && !inserts.iter().any(|(s, _, _)| *s == start)
             {
+                if let Some(u) = use_at(&ast.items, line) {
+                    narrowed.push((start, u.span().end().line, remaining_uses(u, why)));
+                }
                 inserts.push((start, name, why.to_string()));
             }
         }
@@ -142,7 +229,27 @@ fn gate(
         inserts.sort_by_key(|(s, _, _)| std::cmp::Reverse(*s));
         for (start, name, why) in &inserts {
             let indent: String = ls[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+            let own = narrowed.iter().find(|(s, _, _)| s == start);
+            if let Some((_, end, _)) = own
+                && ls[start - 1].trim() == RATTLE_USE
+            {
+                // Bizim yazdığımız satırın adı da kapandı: satır silinir.
+                ls.drain(start - 1..*end);
+                continue;
+            }
+            let rest = own.map_or(&[][..], |(_, _, r)| r);
             ls.insert(start - 1, format!("{indent}{MARK}"));
+            for r in rest.iter().rev() {
+                ls.insert(start - 1, format!("{indent}{r}"));
+                ls.insert(start - 1, format!("{indent}{RATTLE_USE}"));
+            }
+            if !rest.is_empty() {
+                report.push(format!(
+                    "kısmi: {}:{start} `use`'un bir kısmı Rattle'da kapalı ({why})",
+                    f.strip_prefix(root).unwrap_or(f).display()
+                ));
+                continue;
+            }
             report.push(format!(
                 "kısmi: {}:{start} `{name}` Rattle'da kapalı ({why})",
                 f.strip_prefix(root).unwrap_or(f).display()
@@ -153,6 +260,40 @@ fn gate(
         touched.insert(f.clone());
     }
     total
+}
+
+const RATTLE_USE: &str = "#[cfg(feature = \"rattle\")]";
+
+/// `line`'daki `use` (satır içi modüllerin içi dahil).
+fn use_at(items: &[syn::Item], line: usize) -> Option<&syn::ItemUse> {
+    items.iter().find_map(|i| match i {
+        syn::Item::Use(u) if (first_line(&u.attrs, u.span())..=u.span().end().line).contains(&line) => Some(u),
+        syn::Item::Mod(m) => use_at(&m.content.as_ref()?.1, line),
+        _ => None,
+    })
+}
+
+/// "unresolved import(s) `a::b`, `a::c`" iletisinin saymadığı adlar, her biri kendi `use` satırıyla. İleti başka
+/// türdense, `use` koşulluysa ya da `*` taşıyorsa boş: satır bütün kapanır.
+fn remaining_uses(u: &syn::ItemUse, why: &str) -> Vec<String> {
+    if !why.starts_with("Rust: unresolved import") || !u.attrs.is_empty() {
+        return vec![];
+    }
+    let file = syn::File { shebang: None, attrs: vec![], items: vec![syn::Item::Use(u.clone())] };
+    if !super::imports(&file).1.is_empty() {
+        return vec![];
+    }
+    let gone: Vec<&str> = why.split('`').skip(1).step_by(2).collect();
+    let vis = quote::ToTokens::to_token_stream(&u.vis).to_string();
+    let lead = if u.leading_colon.is_some() { "::" } else { "" };
+    crate::incelt::use_names(&file)
+        .into_iter()
+        .filter(|(_, path)| !gone.contains(&path.join("::").as_str()))
+        .map(|(n, path)| {
+            let alias = if path.last() == Some(&n) { String::new() } else { format!(" as {n}") };
+            format!("{vis} use {lead}{}{alias};", path.join("::")).trim_start().to_string()
+        })
+        .collect()
 }
 
 fn attrs_of(item: &syn::Item) -> &[syn::Attribute] {
@@ -420,4 +561,32 @@ fn enclosing_test(items: &[syn::Item], line: usize, in_test: bool) -> Option<(us
         return test.then(|| (start, describe(item)));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_yalniz_eksik_adi_kaybeder() {
+        let ast = syn::parse_file("mod t {\n    use super::{a, b::{self, c as d}, e};\n}\n").unwrap();
+        let u = use_at(&ast.items, 2).unwrap();
+        assert_eq!(
+            remaining_uses(u, "Rust: unresolved imports `super::a`, `super::b::c`"),
+            ["use super::b;", "use super::e;"]
+        );
+        assert!(remaining_uses(u, "kabuk").is_empty());
+    }
+
+    #[test]
+    fn disari_dokunan_satirlar() {
+        let ast = syn::parse_file(
+            "use clap::Parser;\nuse std::fmt;\nfn a() { b::ureq::x(); }\nfn c() { ureq::get(1); }\nfn d(ureq: u8) -> u8 { ureq }\nimpl ::ureq::T for u8 {}\npub use kabuk::*;\nmod kabuk;\nuse ureq;\n",
+        )
+        .unwrap();
+        let missing: HashSet<String> = ["clap", "ureq"].iter().map(|s| s.to_string()).collect();
+        let mut l: Vec<usize> = outside_lines(&ast, &missing).into_iter().map(|(l, _)| l).collect();
+        l.sort();
+        assert_eq!(l, [1, 4, 6, 7, 8, 9]);
+    }
 }
