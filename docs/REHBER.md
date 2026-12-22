@@ -233,7 +233,7 @@ Rattle derlemesinde.
 
 | Uygulama | Çekirdeğin payı | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|
-| kımıltı | %68 (17.142 / 25.053 satır) | 11 / 11; 63 örneğin çıktısı birebir aynı | 8 |
+| kımıltı | %68 (17.142 / 25.053 satır) | çevrilmiş hâlinde 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
 | Tellforge fabrikası (`factory`) | %89 | 37 / 37 | 9 |
 | Tellforge açıcısı (`package/open`) | %60 | 2 / 2 | 2 |
 | brug | %73 | 25 / 25 | 6 |

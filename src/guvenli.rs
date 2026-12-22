@@ -12,13 +12,40 @@ use syn::visit::Visit;
 
 struct Known {
     krate: &'static str,
+    /// Boşsa bütün dosyalar.
     file: &'static str,
     what: &'static str,
     /// (eski, yeni) çiftleri: her eskisi geçmeli, geçtiği her yer değişir.
     swaps: &'static [(&'static str, &'static str)],
 }
 
-const KNOWN: [Known; 4] = [
+const KNOWN: [Known; 7] = [
+    Known {
+        krate: "winnow",
+        file: "",
+        what: "denetimsiz dilim yöntemi Rattle'da kapalı (crate içinde çağıranı yok)",
+        swaps: &[(" unsafe fn next_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn next_slice_unchecked("), (" unsafe fn peek_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn peek_slice_unchecked(")],
+    },
+    Known {
+        krate: "winnow",
+        file: "src/stream/mod.rs",
+        what: "`Bytes` ve `BStr` Rattle'da kapalı: dilimi kendi tipine `transmute` ile çeviriyorlar",
+        swaps: &[
+            ("mod bstr;", "#[cfg(not(feature = \"rattle\"))]\nmod bstr;"),
+            ("mod bytes;", "#[cfg(not(feature = \"rattle\"))]\nmod bytes;"),
+            ("pub use bstr::BStr;", "#[cfg(not(feature = \"rattle\"))]\npub use bstr::BStr;"),
+            ("pub use bytes::Bytes;", "#[cfg(not(feature = \"rattle\"))]\npub use bytes::Bytes;"),
+        ],
+    },
+    Known {
+        krate: "winnow",
+        file: "src/lib.rs",
+        what: "`Bytes` ve `BStr`'ın dışa açılışı Rattle'da kapalı",
+        swaps: &[
+            ("pub use stream::BStr;", "#[cfg(not(feature = \"rattle\"))]\npub use stream::BStr;"),
+            ("pub use stream::Bytes;", "#[cfg(not(feature = \"rattle\"))]\npub use stream::Bytes;"),
+        ],
+    },
     Known {
         krate: "zmij",
         file: "src/lib.rs",
@@ -101,7 +128,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             if n > 0 {
                 notes.push(format!("{n} `unreachable_unchecked` Rattle'da denetimli"));
             }
-            for k in KNOWN.iter().filter(|k| k.krate == c.name && name == Path::new(k.file)) {
+            for k in KNOWN.iter().filter(|k| k.krate == c.name && (k.file.is_empty() || name == Path::new(k.file))) {
                 if k.swaps.iter().all(|(a, _)| new.contains(a)) {
                     for (a, b) in k.swaps {
                         new = new.replace(a, b);
@@ -147,14 +174,14 @@ fn plain(e: &syn::Expr) -> bool {
 }
 
 /// `#[cfg(..)]` Rattle derlemesinde kesin kapalı mı.
-fn off(attrs: &[syn::Attribute]) -> bool {
+fn off(attrs: &[syn::Attribute], on: &[String]) -> bool {
     attrs.iter().filter(|a| a.path().is_ident("cfg")).any(|a| {
-        a.parse_args::<syn::Meta>().is_ok_and(|m| crate::cfg_value(&m, &[crate::FEATURES_UNKNOWN.to_string()]) == Some(false))
+        a.parse_args::<syn::Meta>().is_ok_and(|m| crate::cfg_value(&m, on) == Some(false))
     })
 }
 
-/// Crate'in Rattle derlemesine giren dosyalarında elle kanıt isteyen `unsafe` var mı.
-pub(crate) fn crate_needs_proof(files: &[PathBuf]) -> bool {
+/// `on`: Rattle derlemesinde açık özellikler. Crate'in o derlemeye giren dosyalarında elle kanıt isteyen `unsafe` var mı.
+pub(crate) fn crate_needs_proof(files: &[PathBuf], on: &[String]) -> bool {
     let texts: Vec<(&PathBuf, String)> = files.iter().filter_map(|f| Some((f, fs::read_to_string(f).ok()?))).collect();
     // Kapalı `mod x;`'in dosyası ya da klasörü (zmij'in x86 komutları).
     let mut closed: Vec<PathBuf> = vec![];
@@ -166,7 +193,7 @@ pub(crate) fn crate_needs_proof(files: &[PathBuf]) -> bool {
         for i in &ast.items {
             if let syn::Item::Mod(m) = i
                 && m.content.is_none()
-                && off(&m.attrs)
+                && off(&m.attrs, on)
                 && !m.attrs.iter().any(|a| a.path().is_ident("path"))
             {
                 closed.push(base.join(format!("{}.rs", m.ident)));
@@ -174,14 +201,14 @@ pub(crate) fn crate_needs_proof(files: &[PathBuf]) -> bool {
             }
         }
     }
-    texts.iter().any(|(f, t)| !closed.iter().any(|c| *f == c || f.starts_with(c)) && needs_proof(t))
+    texts.iter().any(|(f, t)| !closed.iter().any(|c| *f == c || f.starts_with(c)) && needs_proof(t, on))
 }
 
 /// Rattle derlemesinde açık kalan ve elle kanıt isteyen `unsafe` var mı. `cfg` ile Rattle'da kapalı kod ve yalnız
 /// denetimli UTF-8 yardımcısını çağıran blok sayılmaz.
-fn needs_proof(text: &str) -> bool {
-    struct V(bool);
-    impl<'a> Visit<'a> for V {
+fn needs_proof(text: &str, on: &[String]) -> bool {
+    struct V<'o>(bool, &'o [String]);
+    impl<'a> Visit<'a> for V<'_> {
         fn visit_item(&mut self, i: &'a syn::Item) {
             let attrs = match i {
                 syn::Item::Fn(x) => &x.attrs,
@@ -193,37 +220,37 @@ fn needs_proof(text: &str) -> bool {
                 syn::Item::Static(x) => &x.attrs,
                 _ => return syn::visit::visit_item(self, i),
             };
-            if !off(attrs) {
+            if !off(attrs, self.1) {
                 syn::visit::visit_item(self, i);
             }
         }
         fn visit_impl_item_fn(&mut self, i: &'a syn::ImplItemFn) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_impl_item_fn(self, i);
             }
         }
         fn visit_trait_item_fn(&mut self, i: &'a syn::TraitItemFn) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_trait_item_fn(self, i);
             }
         }
         fn visit_local(&mut self, i: &'a syn::Local) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_local(self, i);
             }
         }
         fn visit_field_value(&mut self, i: &'a syn::FieldValue) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_field_value(self, i);
             }
         }
         fn visit_stmt_macro(&mut self, i: &'a syn::StmtMacro) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_stmt_macro(self, i);
             }
         }
         fn visit_expr_block(&mut self, i: &'a syn::ExprBlock) {
-            if !off(&i.attrs) {
+            if !off(&i.attrs, self.1) {
                 syn::visit::visit_expr_block(self, i);
             }
         }
@@ -236,7 +263,7 @@ fn needs_proof(text: &str) -> bool {
             syn::visit::visit_signature(self, s);
         }
         fn visit_expr_unsafe(&mut self, e: &'a syn::ExprUnsafe) {
-            if off(&e.attrs) {
+            if off(&e.attrs, self.1) {
                 return;
             }
             let checked = match e.block.stmts.as_slice() {
@@ -262,10 +289,10 @@ fn needs_proof(text: &str) -> bool {
     }
     let Ok(ast) = syn::parse_file(text) else { return text.contains("unsafe") };
     // `#![cfg(..)]` ile kapalı dosya.
-    if off(&ast.attrs) {
+    if off(&ast.attrs, on) {
         return false;
     }
-    let mut v = V(false);
+    let mut v = V(false, on);
     v.visit_file(&ast);
     v.0
 }
@@ -279,20 +306,22 @@ mod tests {
         let (t, n) = unreachable("fn f(x: u8) -> u8 { match x { 0 => 1, _ => unsafe { hint::unreachable_unchecked() }, } }");
         assert_eq!(n, 1);
         assert!(syn::parse_file(&t).is_ok(), "{t}");
-        assert!(!needs_proof(&t), "{t}");
+        assert!(!needs_proof(&t, &[]), "{t}");
     }
 
     #[test]
     fn what_still_needs_a_proof() {
-        assert!(needs_proof("fn f(p: *const u8) -> u8 { unsafe { *p } }"));
-        assert!(needs_proof("unsafe impl Send for A {}"));
-        assert!(needs_proof("macro_rules! m { () => { unsafe { x() } } }"));
-        assert!(!needs_proof("#[cfg(not(feature = \"rattle\"))] unsafe fn f() {} fn g() {}"));
-        assert!(needs_proof("#[cfg(feature = \"rattle\")] unsafe fn f() {}"));
-        assert!(!needs_proof("fn f(b: &[u8]) -> &str { unsafe { crate::__r2r_utf8::str_(b) } }"));
-        assert!(needs_proof("fn f(b: *const [u8]) -> &str { unsafe { crate::__r2r_utf8::str_(&*b); } }"));
+        assert!(needs_proof("fn f(p: *const u8) -> u8 { unsafe { *p } }", &[]));
+        assert!(needs_proof("unsafe impl Send for A {}", &[]));
+        let gated = "fn f() { #[cfg(feature = \"unsafe\")] unsafe { x() } }";
+        assert!(!needs_proof(gated, &[]) && needs_proof(gated, &["unsafe".to_string()]));
+        assert!(needs_proof("macro_rules! m { () => { unsafe { x() } } }", &[]));
+        assert!(!needs_proof("#[cfg(not(feature = \"rattle\"))] unsafe fn f() {} fn g() {}", &[]));
+        assert!(needs_proof("#[cfg(feature = \"rattle\")] unsafe fn f() {}", &[]));
+        assert!(!needs_proof("fn f(b: &[u8]) -> &str { unsafe { crate::__r2r_utf8::str_(b) } }", &[]));
+        assert!(needs_proof("fn f(b: *const [u8]) -> &str { unsafe { crate::__r2r_utf8::str_(&*b); } }", &[]));
         // Argümanı da `unsafe` isteyen çağrı güvenli sayılmaz.
-        assert!(needs_proof("fn f(b: *const [u8]) -> &str { unsafe { crate::__r2r_utf8::str_(&*b) } }"));
-        assert!(!needs_proof("// unsafe {\nfn f() {}"));
+        assert!(needs_proof("fn f(b: *const [u8]) -> &str { unsafe { crate::__r2r_utf8::str_(&*b) } }", &[]));
+        assert!(!needs_proof("// unsafe {\nfn f() {}", &[]));
     }
 }
