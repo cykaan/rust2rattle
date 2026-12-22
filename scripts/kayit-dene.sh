@@ -3,6 +3,8 @@
 #
 # Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
 #   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi) ya da "a,b" (--ozellikler a,b).
+#          "git:sahip/depo commit seçenek": crates.io'da olmayan uygulama; yalnız kanıtsız hedefleri denenir (kanıt bu
+#          boyda belleğe sığmaz, sunucuyu düşürür).
 #          '#' ile başlayan satırlar atlanır. "//paket/...": kayıttaki hedefin kendisi (kutuphaneler/ içinde).
 #   std hedefi: rattle/ içinden ayrıca denenecek Bazel hedefleri (ör. //tests/library/paths:boxed_text_test).
 # Çıktı dizini: simdi (şu an ne yapılıyor), adim ("bitti"), kurulum, <ad>.port, <ad>.bazel, <ad>.hatalar,
@@ -37,6 +39,14 @@ hatalar() {
     | awk '!seen[$0]++' | head -24
 }
 
+# Bir projenin kanıtsız Rattle hedefleri (kütüphane ve testi): `.kanitli`, `_kanitli_test` ve `_rust` hariç.
+kanitsiz() {
+  find "$1" -name BUILD.bazel -not -path '*/target/*' -not -path '*/bazel-*' | sort | while read -r b; do
+    p=$(dirname "${b#"$1"/}"); [ "$p" = . ] && p=""
+    grep -oE '^    name = "[^"]+"' "$b" | cut -d'"' -f2 | grep -vE '\.kanitli$|_kanitli_test$|_rust$' | sed "s|^|//$p:|"
+  done
+}
+
 for hedef in "$@"; do
   ad=std_$(echo "$hedef" | tr '/:' '__' | sed 's/^_*//')
   echo "$hedef" > "$S/simdi"
@@ -57,6 +67,25 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     kok=$(dirname "$(grep -l rattle_kutuphaneler "$D"/*/MODULE.bazel 2>/dev/null | head -1)")
     (cd "$kok" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors "@rattle_kutuphaneler$ad") > "$S/$k.bazel" 2>&1
     echo "bazel çıkış: $?" >> "$S/$k.bazel"
+    hatalar "$S/$k.bazel" > "$S/$k.hatalar"
+    continue ;;
+  esac
+  case "$ad" in git:*)
+    depo=${ad#git:}; k=uygulama_$(basename "$depo"); y=$D/$k
+    rm -rf "${y:?}"
+    if ! { git clone -q "https://github.com/$depo" "$y" && git -C "$y" checkout -q "$v"; }; then
+      echo "indirilemedi" > "$S/$k.port"; continue
+    fi
+    E=""
+    case "$oz" in -|"") ;; *) E="--ozellikler $oz" ;; esac
+    (cd "$y" && timeout 5400 "$RUST2RATTLE" port --rattle "$R" $E .) > "$S/$k.port" 2>&1
+    if [ -f "$y/MODULE.bazel" ]; then
+      kanitsiz "$y" > "$S/$k.hedefler"
+      (cd "$y" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors $(cat "$S/$k.hedefler")) > "$S/$k.bazel" 2>&1
+      echo "bazel çıkış: $?" >> "$S/$k.bazel"
+    else
+      echo "port Bazel dosyası üretmedi" > "$S/$k.bazel"
+    fi
     hatalar "$S/$k.bazel" > "$S/$k.hatalar"
     continue ;;
   esac
