@@ -91,7 +91,7 @@ pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
     walk(&rattle.join("rattle/library"), &mut out);
     // Rattle'a taşıdığımız kütüphaneler (`--var` ile verilenler, örn. glam'ın skaler kopyası).
     walk(&rattle.join("kutuphaneler"), &mut out);
-    // Döngüsü kesilmiş serde: yöntemlerinin bir kısmını makroyla tanımlıyor (`raw_bool`), adları metinden alınır.
+    // Döngüsü kesilmiş serde: yöntemlerinin bir kısmını makroyla tanımlıyor (`take_bool`), adları metinden alınır.
     let given = crate::bicim::SERDE.get().cloned();
     for d in given.into_iter().chain([rattle.join("kutuphaneler")]) {
         if crate::bicim::find_serde(&d).is_none() {
