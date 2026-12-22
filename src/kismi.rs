@@ -67,6 +67,10 @@ fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, Stri
             out.push((i.span().start().line, "kabuk".to_string()));
         }
     }
+    // `impl ::kök::X`'te `impl` yolun parçası değil; `crate::kök::x`'te `crate` öyle.
+    fn path_ident(k: &str) -> bool {
+        ["crate", "self", "super", "Self"].contains(&k) || syn::parse_str::<syn::Ident>(k).is_ok()
+    }
     fn walk(ts: proc_macro2::TokenStream, missing: &HashSet<String>, out: &mut Vec<(usize, String)>) {
         use proc_macro2::TokenTree as T;
         let v: Vec<T> = ts.into_iter().collect();
@@ -77,7 +81,7 @@ fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, Stri
                 T::Ident(id) if missing.contains(&id.to_string()) => {
                     let colon = |k: Option<&T>| matches!(k, Some(T::Punct(p)) if p.as_char() == ':');
                     let used = matches!(v.get(n.wrapping_sub(1)), Some(T::Ident(k)) if k == "use");
-                    let inner = n >= 3 && colon(v.get(n - 1)) && colon(v.get(n - 2)) && matches!(&v[n - 3], T::Ident(k) if k != "use" && k != "in");
+                    let inner = n >= 3 && colon(v.get(n - 1)) && colon(v.get(n - 2)) && matches!(&v[n - 3], T::Ident(k) if path_ident(&k.to_string()));
                     if !inner && (used || (colon(v.get(n + 1)) && colon(v.get(n + 2)))) {
                         out.push((id.span().start().line, format!("`{id}` Rattle'da yok")));
                     }
