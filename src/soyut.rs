@@ -65,11 +65,156 @@ fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool)
 }
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
-    let mut out = each_crate(root, lasting_tables);
+    // Önce sınırlar: tablo kuralı da tipin kimliğini sorar.
+    let mut out = each_crate(root, type_id_bounds);
+    out.extend(each_crate(root, lasting_tables));
     out.extend(each_crate(root, dyn_pointers));
     out.extend(each_crate(root, deref_to_dyn));
     out.extend(each_crate(root, unsized_trait_args));
+    out.extend(each_crate(root, str_keys_in_tests));
     out
+}
+
+// ---------------------------------------------------------------- tipin kimliği
+
+/// `TypeId::of::<E>()` için Rattle'da `E: 'static` yetmez: "Generic code has to ask for `T: Any`". Rust'ta her
+/// `'static` tip `Any`'dir, yani sınır aynı kalır; iki derlemede de yazılır. Yalnız `TypeId::of` kullanan crate.
+fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    struct Bounds(Vec<Edit>);
+    impl Bounds {
+        fn add(&mut self, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>) {
+            let last = bounds.iter().find(|b| matches!(b, syn::TypeParamBound::Lifetime(l) if l.ident == "static"));
+            let has = bounds.iter().any(|b| words(&toks(b)).any(|w| w == "Any"));
+            if let Some(b) = last
+                && !has
+            {
+                let end = b.span().byte_range().end;
+                self.0.push((end..end, " + ::core::any::Any".into()));
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Bounds {
+        fn visit_generics(&mut self, g: &'ast syn::Generics) {
+            for p in g.type_params() {
+                self.add(&p.bounds);
+            }
+            let params = type_params(g);
+            for p in g.where_clause.iter().flat_map(|w| &w.predicates) {
+                if let syn::WherePredicate::Type(t) = p
+                    && params.contains(&toks(&t.bounded_ty))
+                {
+                    self.add(&t.bounds);
+                }
+            }
+        }
+    }
+    if !before.iter().any(|(_, t)| t.contains("TypeId::of::<")) {
+        return None;
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut b = Bounds(vec![]);
+        b.visit_file(&ast);
+        n += b.0.len();
+        *t = apply(t, b.0);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("`'static` tip parametrelerine `Any` eklenemedi"));
+    }
+    Some(Ok(format!("{n} `'static` tip parametresi sınırına `Any` yazıldı (Rust'ta aynı anlam)")))
+}
+
+// ---------------------------------------------------------------- testlerde dize anahtar
+
+/// Testte `let key = "a key"; a[key]`: `Index<&Q>`'da `Q = str` olur, Rattle tip parametresini boyutsuz almaz.
+/// `a[&key]`'de `Q = &str`; `HashMap<&str, _>`'ta aynı girdi. Yalnız `#[cfg(test)]` modülleri; derlenmezse kalır.
+fn str_keys_in_tests(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    #[derive(Default)]
+    struct Keys {
+        text: HashSet<String>,
+        found: Vec<Edit>,
+    }
+    impl Keys {
+        fn key(&mut self, e: &syn::Expr) {
+            if let syn::Expr::Path(p) = e
+                && p.path.get_ident().is_some_and(|i| self.text.contains(&i.to_string()))
+            {
+                let r = e.span().byte_range();
+                self.found.push((r.start..r.start, "&".into()));
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Keys {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            let outer = std::mem::take(&mut self.text);
+            syn::visit::visit_item_fn(self, f);
+            self.text = outer;
+        }
+        fn visit_local(&mut self, l: &'ast syn::Local) {
+            if let syn::Pat::Ident(p) = &l.pat
+                && let Some(i) = &l.init
+            {
+                let is_text = matches!(&*i.expr, syn::Expr::Lit(x) if matches!(x.lit, syn::Lit::Str(_)));
+                if is_text {
+                    self.text.insert(p.ident.to_string());
+                } else {
+                    self.text.remove(&p.ident.to_string());
+                }
+            }
+            syn::visit::visit_local(self, l);
+        }
+        fn visit_expr_index(&mut self, i: &'ast syn::ExprIndex) {
+            self.key(&i.index);
+            syn::visit::visit_expr_index(self, i);
+        }
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            if ["contains_key", "get", "get_mut", "remove", "contains"].iter().any(|n| m.method == n) && m.args.len() == 1 {
+                self.key(&m.args[0]);
+            }
+            syn::visit::visit_expr_method_call(self, m);
+        }
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            // `assert!(!a.contains_key(key))`, `assert_eq!(a[key], v)`
+            if m.path.segments.last().is_some_and(|s| s.ident.to_string().starts_with("assert"))
+                && let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated)
+            {
+                args.iter().for_each(|a| self.visit_expr(a));
+            }
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let mut k = Keys::default();
+        for it in items {
+            if let syn::Item::Mod(m) = it
+                && m.content.is_some()
+                && m.attrs.iter().any(|a| toks(a) == "# [cfg (test)]")
+                && !off_in_rattle(&m.attrs)
+            {
+                k.visit_item_mod(m);
+            }
+        }
+        k.found.sort_by_key(|(r, _)| r.start);
+        k.found.dedup();
+        n += k.found.len();
+        *t = apply(t, k.found);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("testlerdeki dize anahtarlar"));
+    }
+    Some(Ok(format!("testlerde {n} dize anahtar başvuruyla (`a[&key]`)")))
 }
 
 // ---------------------------------------------------------------- genel tipli kalıcı tablo
@@ -380,7 +525,9 @@ fn dyn_pointers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) ->
             let Ok(ast) = syn::parse_file(t) else { continue };
             let mut u = Uses { types: &w.types, found: vec![], calls: vec![] };
             u.visit_file(&ast);
+            let twins = sized_twins(&w, &ast, t, rust, rattle);
             if u.found.is_empty() {
+                *t = apply(t, twins);
                 continue;
             }
             *n += u.found.len();
@@ -397,6 +544,7 @@ fn dyn_pointers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) ->
                 .filter_map(|(r, wr, d, _)| Some((r.clone(), format!("{}<'_>", name(wr, d)?))))
                 .collect();
             edits.extend(u.calls.iter().filter_map(|(r, wr, d)| Some((r.clone(), name(wr, d)?))));
+            edits.extend(twins);
             let mut nt = apply(t, edits);
             for ((wr, d), (nm, b)) in &names {
                 nt.push_str(&dyn_struct(&w, rust, rattle, wr, d, nm, b));
@@ -419,6 +567,56 @@ fn dyn_pointers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) ->
         return failed;
     }
     Some(Ok(format!("{count} yerde `dyn` gösterici saran tip Rattle'da veri + dönüştüren fonksiyonlar")))
+}
+
+/// `dyn` biçimi ayrı yapıya geçince sarmalayıcının `T: ?Sized`'ı Rattle'da gereksizdir, üstelik `Box::leak`/`NonNull::from`
+/// onu kabul etmez ("the address, the size and the type's name of a `?Sized` value"). Tanım ve impl'lerin
+/// `?Sized`'sız ikizi yazılır. `rust` yoksa (deneme) yalnız ikiz kalır.
+fn sized_twins(w: &Wrappers, ast: &syn::File, t: &str, rust: Option<&str>, rattle: &str) -> Vec<Edit> {
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut edits = vec![];
+    for it in items {
+        let (generics, attrs) = match it {
+            syn::Item::Struct(s) if w.types.contains_key(&s.ident.to_string()) => (&s.generics, &s.attrs),
+            syn::Item::Impl(i) => {
+                let syn::Type::Path(p) = &*i.self_ty else { continue };
+                if !p.path.segments.last().is_some_and(|s| w.types.contains_key(&s.ident.to_string())) {
+                    continue;
+                }
+                (&i.generics, &i.attrs)
+            }
+            _ => continue,
+        };
+        let relaxed = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(x) if matches!(x.modifier, syn::TraitBoundModifier::Maybe(_)));
+        let whole = it.span().byte_range();
+        let start = attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(whole.start).min(whole.start);
+        let mut cuts: Vec<Edit> = vec![];
+        let shift = |r: Range<usize>| r.start - start..r.end - start;
+        for p in generics.type_params() {
+            if !p.bounds.is_empty() && p.bounds.iter().all(relaxed) {
+                cuts.push((shift(p.ident.span().byte_range().end..p.bounds.span().byte_range().end), String::new()));
+            }
+        }
+        if let Some(wh) = &generics.where_clause {
+            let only = |p: &syn::WherePredicate| matches!(p, syn::WherePredicate::Type(x) if x.bounds.iter().all(relaxed));
+            if wh.predicates.iter().all(only) {
+                cuts.push((shift(wh.span().byte_range()), String::new()));
+            }
+        }
+        if cuts.is_empty() {
+            continue;
+        }
+        let twin = apply(&t[start..whole.end], cuts);
+        match rust {
+            Some(cfg) => {
+                edits.push((start..start, format!("{cfg}\n")));
+                edits.push((whole.end..whole.end, format!("\n{rattle}\n{twin}")));
+            }
+            None => edits.push((start..whole.end, twin)),
+        }
+    }
+    edits
 }
 
 fn dyn_struct(w: &Wrappers, rust: Option<&str>, rattle: &str, wr: &str, d: &str, nm: &str, b: &str) -> String {
@@ -722,5 +920,30 @@ mod tests {
         // Tipin zaten `as_ref`'i varsa yalnız kapanır.
         let own = format!("{t}impl A {{ fn as_ref(&self) {{}} }}");
         assert!(unsized_trait_args(&one(&own), 0, &|_| true).unwrap().unwrap().starts_with("Rattle'da yok"));
+    }
+
+    #[test]
+    fn any_siniri() {
+        let t = "fn a<E>() where E: 'static { TypeId::of::<E>(); } fn b<C: X + 'static>(d: Box<dyn X + 'static>) {} fn c<T: 'static + Any>() {} impl<T: 'static> Y for T {}";
+        let got = std::cell::RefCell::new(String::new());
+        type_id_bounds(&one(t), 0, &|x| {
+            *got.borrow_mut() = x[0].1.clone();
+            true
+        });
+        let g = got.borrow();
+        assert_eq!(g.matches("'static + ::core::any::Any").count(), 3, "{g}");
+        assert!(g.contains("dyn X + 'static>)"));
+    }
+
+    #[test]
+    fn dize_anahtar() {
+        let t = "#[cfg(test)] mod t { #[test] fn a() { let key = \"k\"; let n = 1; assert_eq!(a[key], v[n]); assert!(!a.contains_key(key)); a.insert(key, 1); } }\nfn b() { let key = \"k\"; a[key]; }";
+        let got = std::cell::RefCell::new(String::new());
+        str_keys_in_tests(&one(t), 0, &|x| {
+            *got.borrow_mut() = x[0].1.clone();
+            true
+        });
+        let g = got.borrow();
+        assert!(g.contains("a[&key], v[n]") && g.contains("contains_key(&key)") && g.contains("insert(key") && g.ends_with("a[key]; }"), "{g}");
     }
 }
