@@ -62,7 +62,7 @@ pub(crate) fn deny_only_in_rust(root: &Path) -> Vec<String> {
 }
 
 /// Önce hepsini birden dener; olmazsa tek tek, derlenenler kalır.
-fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>, what: &str) -> Outcome {
+pub(crate) fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>, what: &str) -> Outcome {
     let found: Vec<Vec<Edit>> = before.iter().map(|(_, t)| find(t)).collect();
     let total: usize = found.iter().map(Vec::len).sum();
     if total == 0 {

@@ -72,6 +72,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = each_crate(root, type_id_bounds);
     out.extend(each_crate(root, const_tables));
     out.extend(each_crate(root, lasting_tables));
+    // Tablo da tipin kimliğini sorar: onu kullanan `'static` parametreler (bytes'ın `from_owner<T>`'si).
+    out.extend(each_crate(root, type_id_bounds));
     out.extend(each_crate(root, drop_bounds));
     out.extend(each_crate(root, borrowed_bounds));
     out.extend(each_crate(root, missing_os_modules));
@@ -330,7 +332,7 @@ fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
             }
         }
     }
-    if !before.iter().any(|(_, t)| t.contains("TypeId::of::<")) {
+    if !before.iter().any(|(_, t)| t.contains("TypeId::of::<") || t.contains("__r2r_tablo!(")) {
         return None;
     }
     let mut texts = before.clone();

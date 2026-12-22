@@ -174,6 +174,7 @@ pub(crate) fn run(
     gated.extend(crate::dilim::slice_size_of_val(&root));
     gated.extend(crate::kalici::run(&root));
     gated.extend(crate::soyut::run(&root));
+    gated.extend(crate::gercek::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));

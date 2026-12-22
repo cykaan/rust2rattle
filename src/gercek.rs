@@ -1,0 +1,381 @@
+//! Gerçek Rattle'ın derlerken bulduğu, rustc'nin göremediği küçük kalıplar (ölçüm 7: bytes, http, quote, futures-core).
+//! Çoğu iki dilde de geçerli tek yazıma döner; Rattle'ın std'sinde karşılığı olmayan yalnız Rattle'da ayrılır.
+
+use crate::kalici::{RATTLE, RUST};
+use crate::sargi::start_of;
+use crate::dilim::{Texts, items_deep};
+use crate::soyut::{Edit, apply, each_crate, toks};
+use crate::uyum::off_in_rattle;
+use quote::ToTokens;
+use std::collections::BTreeSet;
+use std::path::Path;
+use syn::spanned::Spanned;
+use syn::visit::{self, Visit};
+use syn::visit_mut::{self, VisitMut};
+
+pub(crate) fn run(root: &Path) -> Vec<String> {
+    let mut out = vec![];
+    let mut rule = |find: fn(&str) -> Vec<Edit>, what: &'static str| {
+        out.extend(each_crate(root, |b, _, a| crate::esit::each_edit(b, a, find, what)));
+    };
+    rule(slice_order, "dilim karşılaştırması dilimin kendi yöntemiyle");
+    rule(boxed_slice_pointers, "kutulu dilimin göstericisi `Vec` üzerinden");
+    rule(function_pointers, "fonksiyon göstericisi veri göstericisine kopyalanarak");
+    rule(named_deref, "`into_inner(..).deref()` yerine `&*`");
+    rule(array_pointers, "dilimden dizi göstericisi `as_ptr` ile");
+    rule(ordered_through_slices, "sarmalanan değerin sırası dilimi üzerinden");
+    rule(futures_of_unwind_safe, "`AssertUnwindSafe` için `Future` isteyen impl Rattle'da kapalı");
+    rule(downcast_bounds, "hata tipine geri dönen genel yöntem Rattle'da `NotGeneric` sınırıyla");
+    rule(readme_tests, "belge sınaması makrosu Rattle'da kapalı");
+    rule(cow_impls, "genel `Cow<T>` impl'i Rattle'da `Cow<str>` için");
+    out.extend(each_crate(root, reflexive_try_from));
+    out
+}
+
+fn parse(text: &str) -> Option<syn::File> {
+    syn::parse_file(text).ok()
+}
+
+fn src<'a>(text: &'a str, x: &impl Spanned) -> &'a str {
+    text.get(x.span().byte_range()).unwrap_or("")
+}
+
+/// Bir ifade biçimini bulan küçük gezgin.
+struct Exprs<'a, F: FnMut(&syn::Expr, &'a str) -> Option<String>>(&'a str, F, Vec<Edit>);
+impl<'ast, 'a, F: FnMut(&syn::Expr, &'a str) -> Option<String>> Visit<'ast> for Exprs<'a, F> {
+    fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        match (self.1)(e, self.0) {
+            Some(new) => self.2.push((e.span().byte_range(), new)),
+            None => visit::visit_expr(self, e),
+        }
+    }
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        if !off_in_rattle(&i.attrs) {
+            visit::visit_item_impl(self, i);
+        }
+    }
+}
+
+fn exprs<'a>(text: &'a str, f: impl FnMut(&syn::Expr, &'a str) -> Option<String>) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = Exprs(text, f, vec![]);
+    v.visit_file(&ast);
+    v.2
+}
+
+/// `<[u8] as PartialOrd<[u8]>>::partial_cmp(a, b)` (bytes): Rattle'da `[T]` trait argümanı olamaz.
+fn slice_order(text: &str) -> Vec<Edit> {
+    exprs(text, |e, t| {
+        let syn::Expr::Call(c) = e else { return None };
+        let f = toks(&c.func).replace(' ', "");
+        let rest = f.strip_prefix("<[")?;
+        let (item, rest) = rest.split_once("]asPartialOrd<[")?;
+        if rest != format!("{item}]>>::partial_cmp") || c.args.len() != 2 {
+            return None;
+        }
+        let (a, b) = (src(t, &c.args[0]), src(t, &c.args[1]));
+        Some(format!("{{ let r2r_a: &[{item}] = {a}; let r2r_b: &[{item}] = {b}; r2r_a.partial_cmp(r2r_b) }}"))
+    })
+}
+
+/// `Box::into_raw(slice) as *mut u8` (`slice: Box<[u8]>`): Rattle'da kutulu dilim ayrı bir tip, `into_raw`'ı yok.
+/// Kutunun bloğu tam dolu bir `Vec`'inkiyle aynıdır.
+fn boxed_slice_pointers(text: &str) -> Vec<Edit> {
+    exprs(text, |e, t| {
+        let syn::Expr::Cast(c) = e else { return None };
+        let (syn::Expr::Call(f), syn::Type::Ptr(p)) = (&*c.expr, &*c.ty) else { return None };
+        if toks(&f.func) != "Box :: into_raw" || f.args.len() != 1 || p.mutability.is_none() || toks(&p.elem) == "_" {
+            return None;
+        }
+        Some(format!("{}.into_vec().leak().as_mut_ptr()", src(t, &f.args[0])))
+    })
+}
+
+/// `self.clone as *const ()` (alanı fonksiyon göstericisi olan tablo, bytes'ın `Debug`'ı).
+fn function_pointers(text: &str) -> Vec<Edit> {
+    struct Fields(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Fields {
+        fn visit_field(&mut self, f: &'ast syn::Field) {
+            if let (syn::Type::BareFn(_), Some(n)) = (&f.ty, &f.ident) {
+                self.0.insert(n.to_string());
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut fields = Fields(BTreeSet::new());
+    fields.visit_file(&ast);
+    exprs(text, |e, t| {
+        let syn::Expr::Cast(c) = e else { return None };
+        let syn::Expr::Field(f) = &*c.expr else { return None };
+        let syn::Member::Named(n) = &f.member else { return None };
+        if toks(&c.ty) != "* const ()" || !fields.0.contains(&n.to_string()) {
+            return None;
+        }
+        Some(format!("unsafe {{ ::core::mem::transmute_copy::<_, *const ()>(&{}) }}", src(t, &c.expr)))
+    })
+}
+
+/// `ManuallyDrop::into_inner(bytes).deref().to_vec()`: `Deref::deref`'in adıyla çağrılması Rattle'da yok.
+fn named_deref(text: &str) -> Vec<Edit> {
+    exprs(text, |e, t| {
+        let syn::Expr::MethodCall(m) = e else { return None };
+        let syn::Expr::Call(c) = &*m.receiver else { return None };
+        (m.method == "deref" && m.args.is_empty() && toks(&c.func).ends_with("into_inner")).then(|| format!("(&*{})", src(t, &m.receiver)))
+    })
+}
+
+/// `src as *const _ as *const [_; SIZE]` (`src: &[u8]`), çoğu kez bir `macro_rules!` gövdesinde: metin üzerinde.
+fn array_pointers(text: &str) -> Vec<Edit> {
+    let pat = " as *const _ as *const [";
+    text.match_indices(pat)
+        .filter_map(|(at, _)| {
+            let from = text[..at].rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+            let var = &text[from..at];
+            let end = at + pat.len();
+            let close = end + text[end..].find(']')?;
+            (!var.is_empty() && text[end..close].contains(';')).then(|| (from..end - 1, format!("{var}.as_ptr() as *const ")))
+        })
+        .collect()
+}
+
+/// `self.inner.partial_cmp(other.as_bytes())` (`inner: Bytes`, http): `PartialOrd<[u8]>` Rattle'da yok; `inner`'ın dilimi.
+fn ordered_through_slices(text: &str) -> Vec<Edit> {
+    exprs(text, |e, t| {
+        let syn::Expr::MethodCall(m) = e else { return None };
+        let [arg] = &m.args.iter().collect::<Vec<_>>()[..] else { return None };
+        let to_bytes = matches!(arg, syn::Expr::MethodCall(a) if a.method == "as_bytes");
+        (m.method == "partial_cmp" && to_bytes && matches!(&*m.receiver, syn::Expr::Field(_))).then(|| format!("{}[..].partial_cmp({})", src(t, &m.receiver), src(t, arg)))
+    })
+}
+
+fn all_items<'a>(ast: &'a syn::File) -> Vec<&'a syn::Item> {
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    items
+}
+
+/// `impl<F: FusedFuture> FusedFuture for AssertUnwindSafe<F>` (futures-core), `FusedFuture: Future`: Rattle'ın
+/// std'sinde `AssertUnwindSafe<F>` `Future` değil.
+fn futures_of_unwind_safe(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    let items = all_items(&ast);
+    let futures: BTreeSet<String> = items
+        .iter()
+        .filter_map(|i| match i {
+            syn::Item::Trait(t) if t.supertraits.iter().any(|b| toks(b).split(' ').next_back() == Some("Future")) => Some(t.ident.to_string()),
+            _ => None,
+        })
+        .collect();
+    items
+        .iter()
+        .filter_map(|i| {
+            let syn::Item::Impl(i) = i else { return None };
+            let name = i.trait_.as_ref()?.1.segments.last()?.ident.to_string();
+            if off_in_rattle(&i.attrs) || !futures.contains(&name) || !toks(&i.self_ty).contains("AssertUnwindSafe <") {
+                return None;
+            }
+            let at = start_of(&i.attrs, i.span());
+            Some((at..at, "#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `AssertUnwindSafe` `Future` değil\n    ".to_string()))
+        })
+        .collect()
+}
+
+/// `fn is<T: Error + 'static>(&self) -> bool { self.get_ref().is::<T>() }` (http): Rattle, `dyn Error`'dan geri dönülecek
+/// tipin ömür taşımadığını `NotGeneric` ile ister.
+fn downcast_bounds(text: &str) -> Vec<Edit> {
+    struct V<'a>(&'a str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if off_in_rattle(&f.attrs) {
+                return;
+            }
+            let body = toks(&f.block);
+            for p in f.sig.generics.type_params() {
+                let error = p.bounds.iter().any(|b| toks(b).split(' ').next_back() == Some("Error"));
+                let asks = ["is", "downcast_ref", "downcast_mut", "downcast"].iter().any(|m| body.contains(&format!(". {m} :: < {} >", p.ident)));
+                if !error || !asks {
+                    continue;
+                }
+                let last = p.bounds.last().unwrap().span().byte_range().end;
+                let at = start_of(&f.attrs, f.span());
+                let code = f.span().byte_range();
+                let start = f.vis.span().byte_range().start.min(f.sig.span().byte_range().start).max(at);
+                let head = &self.0[at..start];
+                let twin = format!("{} + ::core::any::NotGeneric{}", &self.0[start..last], &self.0[last..code.end]);
+                self.1.push((at..at, format!("{RUST}\n    ")));
+                self.1.push((code.end..code.end, format!("\n\n    {RATTLE} // rattle-tr: geri dönülen tip ömür taşımaz\n    {head}{twin}")));
+                break;
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, vec![]);
+    v.visit_file(&ast);
+    v.1
+}
+
+/// `#[cfg(test)] extern crate doc_comment; #[cfg(test)] doctest!("../README.md");` (http): belgeyi yalnız Cargo sınar.
+fn readme_tests(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    let ours = |i: &syn::Item| match i {
+        syn::Item::ExternCrate(c) => c.ident == "doc_comment",
+        syn::Item::Macro(m) => m.mac.path.segments.last().is_some_and(|s| s.ident == "doctest" || s.ident == "doc_comment"),
+        _ => false,
+    };
+    if !ast.items.iter().any(|i| matches!(i, syn::Item::ExternCrate(c) if c.ident == "doc_comment")) {
+        return vec![];
+    }
+    ast.items
+        .iter()
+        .filter(|i| ours(i))
+        .filter_map(|i| {
+            let attrs = match i {
+                syn::Item::ExternCrate(c) => &c.attrs,
+                syn::Item::Macro(m) => &m.attrs,
+                _ => return None,
+            };
+            let at = start_of(attrs, i.span());
+            (!off_in_rattle(attrs)).then(|| (at..at, "#[cfg(not(feature = \"rattle\"))]\n".to_string()))
+        })
+        .collect()
+}
+
+/// `impl<T: ?Sized + ToOwned + ToTokens> ToTokens for Cow<'_, T>` (quote): Rattle'ın `Cow`'u iki parametreli, genel
+/// `T` için yazılamıyor. Rattle'da en çok kullanılan `Cow<'_, str>` için yazılır.
+fn cow_impls(text: &str) -> Vec<Edit> {
+    struct Put(String);
+    impl VisitMut for Put {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            if toks(t) == self.0 {
+                *t = syn::parse_quote!(str);
+                return;
+            }
+            visit_mut::visit_type_mut(self, t);
+        }
+        fn visit_expr_path_mut(&mut self, p: &mut syn::ExprPath) {
+            let s = &p.path.segments;
+            if p.qself.is_none() && s.len() == 2 && s[0].ident == self.0 {
+                let m = &s[1];
+                *p = syn::parse_quote!(<str>::#m);
+                return;
+            }
+            visit_mut::visit_expr_path_mut(self, p);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut out = vec![];
+    for i in all_items(&ast) {
+        let syn::Item::Impl(i) = i else { continue };
+        let syn::Type::Path(p) = &*i.self_ty else { continue };
+        let Some(last) = p.path.segments.last() else { continue };
+        let syn::PathArguments::AngleBracketed(a) = &last.arguments else { continue };
+        let Some(param) = a.args.iter().find_map(|a| if let syn::GenericArgument::Type(t) = a { Some(toks(t)) } else { None }) else { continue };
+        let params: Vec<String> = i.generics.type_params().map(|p| p.ident.to_string()).collect();
+        if last.ident != "Cow" || i.trait_.is_none() || off_in_rattle(&i.attrs) || params != [param.clone()] {
+            continue;
+        }
+        let mut twin = i.clone();
+        twin.attrs.clear();
+        twin.generics.params = twin.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(_))).collect();
+        twin.generics.where_clause = None;
+        Put(param).visit_item_impl_mut(&mut twin);
+        let at = start_of(&i.attrs, i.span());
+        let end = i.span().byte_range().end;
+        out.push((
+            at..end,
+            format!(
+                "#[cfg(not(feature = \"rattle\"))]\n{}\n\n// rattle-tr: Rattle'ın `Cow`'u genel tiple yazılamıyor; `str` için\n#[cfg(feature = \"rattle\")]\n{}",
+                &text[at..end],
+                twin.to_token_stream()
+            ),
+        ));
+    }
+    out
+}
+
+/// `T: TryInto<Method>` isteyen yönteme `Method`'un kendisi verilir (http): Rust'ta `TryFrom<T> for T` hazırdır, Rattle'da
+/// yok; crate'in kendi tipleri için yazılır.
+fn reflexive_try_from(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    struct Asked(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Asked {
+        fn visit_trait_bound(&mut self, b: &'ast syn::TraitBound) {
+            if let Some(s) = b.path.segments.last()
+                && s.ident == "TryInto"
+                && let syn::PathArguments::AngleBracketed(a) = &s.arguments
+                && let Some(syn::GenericArgument::Type(syn::Type::Path(p))) = a.args.first()
+                && let Some(n) = p.path.get_ident()
+            {
+                self.0.insert(n.to_string());
+            }
+        }
+    }
+    let mut asked = Asked(BTreeSet::new());
+    for (_, t) in before {
+        if let Some(ast) = parse(t) {
+            asked.visit_file(&ast);
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Some(ast) = parse(t) else { continue };
+        let mut edits: Vec<Edit> = vec![];
+        for i in &ast.items {
+            let (id, g) = match i {
+                syn::Item::Struct(s) => (&s.ident, &s.generics),
+                syn::Item::Enum(e) => (&e.ident, &e.generics),
+                _ => continue,
+            };
+            if !g.params.is_empty() || !asked.0.contains(&id.to_string()) {
+                continue;
+            }
+            let end = i.span().byte_range().end;
+            edits.push((
+                end..end,
+                format!(
+                    "\n\n{RATTLE} // rattle-tr: Rust'ta hazır gelen dönüşüm Rattle'ın std'sinde yok\nimpl ::core::convert::TryFrom<{id}> for {id} {{\n    type Error = ::core::convert::Infallible;\n    fn try_from(value: {id}) -> ::core::result::Result<{id}, ::core::convert::Infallible> {{\n        Ok(value)\n    }}\n}}"
+                ),
+            ));
+            n += 1;
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("tipin kendisinden `TryFrom`'u yazılamadı"));
+    }
+    Some(Ok(format!("{n} tipin kendisinden `TryFrom`'u Rattle için yazıldı")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn done(f: fn(&str) -> Vec<Edit>, t: &str) -> String {
+        apply(t, f(t))
+    }
+
+    #[test]
+    fn gosterici_ve_dilim() {
+        assert_eq!(done(array_pointers, "*(src as *const _ as *const [_; SIZE])"), "*(src.as_ptr() as *const [_; SIZE])");
+        assert!(done(slice_order, "fn f() { <[u8] as PartialOrd<[u8]>>::partial_cmp(self, other) }").contains("r2r_a.partial_cmp(r2r_b)"));
+        assert!(done(boxed_slice_pointers, "fn f() { let p = Box::into_raw(s) as *mut u8; let q = Box::into_raw(b).cast::<X>(); }").contains("s.into_vec().leak().as_mut_ptr(); let q = Box::into_raw(b)"));
+        let t = done(function_pointers, "struct V { clone: unsafe fn(u8), n: *mut u8 } fn f(s: V) { g(s.clone as *const (), s.n as *const ()) }");
+        assert!(t.contains("transmute_copy::<_, *const ()>(&s.clone)") && t.contains("s.n as *const ()"), "{t}");
+    }
+
+    #[test]
+    fn cow_str_ikizi() {
+        let t = done(cow_impls, "impl<T> I for Cow<'_, T> where T: I + ToOwned + ?Sized { fn s(&self) -> u8 { T::s(self) } }");
+        assert!(t.contains("impl I for Cow < '_ , str >") && t.contains("< str > :: s (self)"), "{t}");
+    }
+
+    #[test]
+    fn hata_tipine_donus() {
+        let t = done(downcast_bounds, "impl E { /// x\n pub fn is<T: error::Error + 'static>(&self) -> bool { self.r().is::<T>() } }");
+        assert!(t.contains("'static + ::core::any::NotGeneric>(&self)"), "{t}");
+        syn::parse_file(&t).unwrap();
+    }
+}
