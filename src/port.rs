@@ -70,7 +70,6 @@ pub(crate) fn run(
         .map(|e| e.file_name().to_string_lossy().replace('-', "_"))
         .collect();
     let available: &HashSet<String> = &available.union(&ported).cloned().collect();
-    let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
@@ -106,6 +105,8 @@ pub(crate) fn run(
     if crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some() {
         gated.extend(crate::bicim::run(&root, &serde));
     }
+    // Bağlanan biçimlerin yeni yöntemleri (`take_*`, `__grab_*`) projenin kendi adlarıdır.
+    let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
     // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
@@ -144,6 +145,8 @@ pub(crate) fn run(
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
     gated.extend(crate::metin::run(&root));
+    // `utf8_checked`'ten önce: metni hazır olan yerde denetim hiç gerekmez.
+    gated.extend(crate::guvenli::run(&root));
     gated.extend(crate::ayikla::utf8_checked(&root));
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
@@ -1236,9 +1239,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             let needs_hand_proof = !i.dir.join("proofs").is_dir() && {
                 let mut fs_ = Vec::new();
                 crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
-                fs_.iter().filter(|f| !crate::is_shell(&f.display().to_string())).any(|f| {
-                    fs::read_to_string(f).is_ok_and(|t| t.contains("unsafe {") || t.contains("unsafe impl") || t.contains("unsafe fn"))
-                })
+                fs_.retain(|f| !crate::is_shell(&f.display().to_string()));
+                crate::guvenli::crate_needs_proof(&fs_)
             };
             if needs_hand_proof {
                 b.push_str("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n");
