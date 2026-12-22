@@ -693,7 +693,12 @@ pub(crate) fn file(
                 })
                 .map(|g| format!("#[{}] ", g.stream()))
                 .collect();
-            let mut put = |n: String| drop(kept.insert(n, cfg.clone()));
+            // Adsız öğe (`const _`: açılmış serde türetmesi) ve adsız aktarma (`Write as _`) adıyla alınamaz.
+            let mut put = |n: String| {
+                if n != "_" {
+                    kept.insert(n, cfg.clone());
+                }
+            };
             match it {
                 syn::Item::Use(u) => {
                     let f = syn::File {
@@ -701,7 +706,7 @@ pub(crate) fn file(
                         attrs: Vec::new(),
                         items: vec![syn::Item::Use(u.clone())],
                     };
-                    for n in super::imports(&f).0.into_keys().filter(|n| n != "self" && n != "_") {
+                    for n in super::imports(&f).0.into_keys().filter(|n| n != "self") {
                         put(n);
                     }
                 }
@@ -892,7 +897,7 @@ mod tests {
             enabled: vec![],
         };
         // Üst modülde de bir `Doing` olabilir; burada dosyanınki geçerli.
-        let src = "use super::*;\nuse std::fmt::Write as _;\nenum Doing { A }\nfn f(d: Doing) { ureq::get(d) }\n";
+        let src = "use super::*;\nenum Doing { A }\nconst _: () = ();\nfn f(d: Doing) { ureq::get(d) }\n";
         let ast = syn::parse_file(src).unwrap();
         let (_, shell, _) = file(&ctx, Path::new("src/a.rs"), src, &ast, &HashMap::new(), &[]).unwrap();
         assert!(shell.contains("use super::*;\nuse super::super::*;\nuse super::{Doing};"), "{shell}");
