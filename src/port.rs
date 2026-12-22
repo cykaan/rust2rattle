@@ -1333,11 +1333,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 }
             }
         }
-        // Rust tarafı da varsayılan özellikleriyle (http, `std`'siz derlenmiyor); isteğe bağlı bağımlılık açanlar hariç.
+        // Rust tarafı da varsayılan özellikleriyle (http, `std`'siz derlenmiyor); kayıtta olmayan isteğe bağlı bağımlılığı açanlar hariç (flate2, `miniz_oxide`).
         let rust_features = if i.bridged {
             "    crate_features = [\"kopru\"],\n".to_string()
         } else {
-            let on: Vec<String> = rattle_feature_names(i, Path::new("/yok")).into_iter().filter(|f| f != "rattle").collect();
+            let on: Vec<String> = rattle_feature_names(i, kutuphaneler.as_deref().unwrap_or(Path::new("/yok"))).into_iter().filter(|f| f != "rattle").collect();
             if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
         let alias_text = if aliases.is_empty() {
