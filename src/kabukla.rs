@@ -701,7 +701,7 @@ pub(crate) fn file(
                         attrs: Vec::new(),
                         items: vec![syn::Item::Use(u.clone())],
                     };
-                    for n in super::imports(&f).0.into_keys().filter(|n| n != "self") {
+                    for n in super::imports(&f).0.into_keys().filter(|n| n != "self" && n != "_") {
                         put(n);
                     }
                 }
@@ -892,7 +892,7 @@ mod tests {
             enabled: vec![],
         };
         // Üst modülde de bir `Doing` olabilir; burada dosyanınki geçerli.
-        let src = "use super::*;\nenum Doing { A }\nfn f(d: Doing) { ureq::get(d) }\n";
+        let src = "use super::*;\nuse std::fmt::Write as _;\nenum Doing { A }\nfn f(d: Doing) { ureq::get(d) }\n";
         let ast = syn::parse_file(src).unwrap();
         let (_, shell, _) = file(&ctx, Path::new("src/a.rs"), src, &ast, &HashMap::new(), &[]).unwrap();
         assert!(shell.contains("use super::*;\nuse super::super::*;\nuse super::{Doing};"), "{shell}");
