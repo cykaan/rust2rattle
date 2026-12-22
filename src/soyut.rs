@@ -1,0 +1,623 @@
+//! `dyn` göstericileri ve genel tipli kalıcı tablolar (anyhow'un silinmiş hata tipi). Rattle'da boyutsuz tip yok:
+//! `&dyn X` bir yapı, `NonNull<dyn X>` ya da tip parametresinde `dyn X` hiç yok.
+
+use crate::dilim::{Texts, crate_texts, items_deep, write_all};
+use crate::kalici::{RATTLE, RUST};
+use crate::{find_crates, uyum::off_in_rattle};
+use quote::ToTokens;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use syn::spanned::Spanned;
+use syn::visit::Visit;
+
+type Edit = (Range<usize>, String);
+
+fn toks(t: &impl ToTokens) -> String {
+    t.to_token_stream().to_string()
+}
+
+fn apply(text: &str, mut edits: Vec<Edit>) -> String {
+    edits.sort_by_key(|(r, _)| std::cmp::Reverse((r.start, r.end)));
+    let mut t = text.to_string();
+    for (r, new) in edits {
+        t.replace_range(r, &new);
+    }
+    t
+}
+
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty())
+}
+
+/// Her crate için `rule`'u dener; `None`: yapılacak iş yok. Derlenmezse her şey geri alınır.
+fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let before = crate_texts(&c.dir, &dirs);
+        let lib = c.dir.join("src/lib.rs");
+        let Some(li) = before.iter().position(|(f, _)| *f == lib) else { continue };
+        let toml = c.dir.join("Cargo.toml");
+        let manifest = fs::read_to_string(&toml).ok();
+        let attempt = |texts: &Texts| {
+            crate::kapat::ensure_rattle_feature(&toml);
+            crate::sistem::ensure_check_cfg(&toml);
+            write_all(texts);
+            crate::sabit::checks_ok(root, &c.pkg)
+        };
+        match rule(&before, li, &attempt) {
+            Some(Ok(m)) => out.push(format!("{}: {m}", c.name)),
+            Some(Err(m)) => {
+                write_all(&before);
+                if let Some(m) = manifest {
+                    fs::write(&toml, m).ok();
+                }
+                out.push(format!("{}: {m} (derlenmedi), dokunulmadı", c.name));
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+pub(crate) fn run(root: &Path) -> Vec<String> {
+    let mut out = each_crate(root, lasting_tables);
+    out.extend(each_crate(root, dyn_pointers));
+    out.extend(each_crate(root, deref_to_dyn));
+    out.extend(each_crate(root, unsized_trait_args));
+    out
+}
+
+// ---------------------------------------------------------------- genel tipli kalıcı tablo
+
+/// `($t; (tipler); ifade)`: Rattle'da "a lasting borrow of a generic value" geçicidir. Tablo her tip için bir kez
+/// kurulup saklanır (adresi hep aynı, sayısı programdaki tip sayısı kadar).
+const TABLE_ARM: &str = "($t:ty, ($($g:ty),*), $e:expr) => {{
+        static TABLOLAR: ::__r2r_std::sync::Mutex<Option<::__r2r_std::collections::BTreeMap<::__r2r_std::any::TypeId, &'static $t>>> =
+            ::__r2r_std::sync::Mutex::new(None);
+        let tip = ::__r2r_std::any::TypeId::of::<($($g,)*)>();
+        let mut kilit = match TABLOLAR.lock() {
+            Ok(k) => k,
+            Err(e) => e.into_inner(),
+        };
+        let mut tablolar = kilit.take().unwrap_or_default();
+        let bulunan = tablolar.get(&tip).copied();
+        let tablo: &'static $t = match bulunan {
+            Some(x) => x,
+            None => {
+                let x: &'static $t = ::__r2r_std::boxed::Box::leak(::__r2r_std::boxed::Box::new($e));
+                tablolar.insert(tip, x);
+                x
+            }
+        };
+        *kilit = Some(tablolar);
+        tablo
+    }};";
+
+/// Genel bir fonksiyonda, alanları yalnız yol olan ve o fonksiyonun tip parametresini anan `&Yapi { a: f::<E> }`.
+struct Tables {
+    params: Vec<HashSet<String>>,
+    found: Vec<(Range<usize>, Range<usize>, String, Vec<String>)>,
+}
+
+fn type_params(g: &syn::Generics) -> HashSet<String> {
+    g.type_params().map(|p| p.ident.to_string()).collect()
+}
+
+impl<'ast> Visit<'ast> for Tables {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        if !off_in_rattle(&f.attrs) {
+            // Gövdedeki öğe dıştaki parametreleri göremez: yalnız kendisininkiler.
+            let outer = std::mem::replace(&mut self.params, vec![type_params(&f.sig.generics)]);
+            syn::visit::visit_item_fn(self, f);
+            self.params = outer;
+        }
+    }
+    fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+        if !off_in_rattle(&i.attrs) {
+            let outer = std::mem::replace(&mut self.params, vec![type_params(&i.generics)]);
+            syn::visit::visit_item_impl(self, i);
+            self.params = outer;
+        }
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        if !off_in_rattle(&f.attrs) {
+            self.params.push(type_params(&f.sig.generics));
+            syn::visit::visit_impl_item_fn(self, f);
+            self.params.pop();
+        }
+    }
+    fn visit_expr_reference(&mut self, r: &'ast syn::ExprReference) {
+        if r.mutability.is_none()
+            && let syn::Expr::Struct(s) = &*r.expr
+            && s.rest.is_none()
+            && !s.fields.is_empty()
+            && s.fields.iter().all(|f| matches!(f.expr, syn::Expr::Path(_)))
+        {
+            let used: BTreeSet<String> = s
+                .fields
+                .iter()
+                .filter(|f| toks(&f.expr).contains(":: <"))
+                .flat_map(|f| words(&toks(&f.expr)).map(String::from).collect::<Vec<_>>())
+                .filter(|w| self.params.iter().any(|p| p.contains(w)))
+                .collect();
+            if !used.is_empty() {
+                self.found.push((
+                    r.span().byte_range(),
+                    s.span().byte_range(),
+                    toks(&s.path),
+                    used.into_iter().collect(),
+                ));
+                return;
+            }
+        }
+        syn::visit::visit_expr_reference(self, r);
+    }
+}
+
+fn lasting_tables(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    if before[li].1.contains("macro_rules! __r2r_tablo") {
+        return None;
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut v = Tables { params: vec![], found: vec![] };
+        v.visit_file(&ast);
+        n += v.found.len();
+        let edits = v
+            .found
+            .into_iter()
+            .map(|(whole, value, ty, gs)| (whole, format!("__r2r_tablo!({ty}, ({}), {})", gs.join(", "), &t[value])))
+            .collect();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    let with = |head: String| {
+        let mut x = texts.clone();
+        let h = crate::kuresel::header_end(&x[li].1);
+        x[li].1.insert_str(h, &head);
+        x
+    };
+    let mac = |cfg: &str, arm: &str| format!("{cfg}\nmacro_rules! __r2r_tablo {{\n    {arm}\n}}\n");
+    // Önce Rattle biçimi Rust'ta denenir (`'static` tip parametresi, `Sync` tablo).
+    let trial = format!("extern crate std as __r2r_deneme;\n{}", mac("", &TABLE_ARM.replace("__r2r_std", "__r2r_deneme")));
+    let failed = Some(Err("genel tipli kalıcı tablo saklanan biçime çevrilemedi"));
+    if !attempt(&with(trial)) {
+        return failed;
+    }
+    let head = format!(
+        "// rust2rattle: Rattle genel tipli değeri `'static` ödünç veremiyor; tablo her tip için bir kez kurulup saklanır.\n{}{}",
+        mac(RUST, "($t:ty, ($($g:ty),*), $e:expr) => { &$e };"),
+        mac(RATTLE, TABLE_ARM)
+    );
+    let done = with(head);
+    write_all(&done);
+    crate::kuresel::ensure_std_for_rattle(&done[li].0);
+    let last: Texts = done.iter().map(|(f, _)| (f.clone(), fs::read_to_string(f).unwrap_or_default())).collect();
+    if !attempt(&last) {
+        return failed;
+    }
+    Some(Ok(format!("{n} genel tipli `'static` tablo Rattle'da tip başına bir kez kurulup saklanır")))
+}
+
+// ---------------------------------------------------------------- dyn gösterici saran tipler
+
+/// `struct Ref<'a, T: ?Sized> { ptr: NonNull<T>, .. }` gibi sarmalayıcı ve yöntemlerinin ne yaptığı.
+#[derive(Default)]
+struct Wrappers {
+    /// ad → (işaretçi alanı, ömür parametresi var mı)
+    types: BTreeMap<String, (String, bool)>,
+    /// `dyn` biçiminde yazılacak yöntemler
+    methods: BTreeMap<String, String>,
+}
+
+fn wrappers(texts: &Texts) -> Wrappers {
+    let mut w = Wrappers::default();
+    let asts: Vec<syn::File> = texts.iter().filter_map(|(_, t)| syn::parse_file(t).ok()).collect();
+    let mut items = vec![];
+    for a in &asts {
+        items_deep(&a.items, &mut items);
+    }
+    for it in &items {
+        let syn::Item::Struct(s) = it else { continue };
+        let Some(t) = s.generics.type_params().next() else { continue };
+        let (gen_, wh) = (toks(&s.generics), toks(&s.generics.where_clause));
+        if s.generics.type_params().count() != 1 || !(gen_.contains("? Sized") || wh.contains("? Sized")) {
+            continue;
+        }
+        let want = format!("NonNull < {} >", t.ident);
+        let field = s.fields.iter().find(|f| toks(&f.ty).ends_with(&want)).and_then(|f| f.ident.as_ref());
+        if let Some(f) = field {
+            w.types.insert(s.ident.to_string(), (f.to_string(), s.generics.lifetimes().count() == 1));
+        }
+    }
+    for it in &items {
+        let syn::Item::Impl(i) = it else { continue };
+        if i.trait_.is_some() {
+            continue;
+        }
+        let syn::Type::Path(p) = &*i.self_ty else { continue };
+        let Some((field, _)) = p.path.segments.last().and_then(|s| w.types.get(&s.ident.to_string())).cloned() else {
+            continue;
+        };
+        for f in &i.items {
+            let syn::ImplItem::Fn(f) = f else { continue };
+            if let Some(code) = dyn_method(f, &field) {
+                w.methods.insert(f.sig.ident.to_string(), code);
+            }
+        }
+    }
+    w
+}
+
+/// Yöntemin gövdesi bilinen dört biçimden biriyse `dyn` yapısındaki karşılığı; değilse yazılmaz (kullanılıyorsa
+/// derleme bozulur, kural geri alınır).
+fn dyn_method(f: &syn::ImplItemFn, field: &str) -> Option<String> {
+    if !f.sig.generics.params.is_empty() || f.block.stmts.len() != 1 {
+        return None;
+    }
+    let mut body = match &f.block.stmts[0] {
+        syn::Stmt::Expr(e, None) => e,
+        _ => return None,
+    };
+    if let syn::Expr::Unsafe(u) = body
+        && let [syn::Stmt::Expr(e, None)] = &u.block.stmts[..]
+    {
+        body = e;
+    }
+    let name = &f.sig.ident;
+    let un = if f.sig.unsafety.is_some() { "unsafe " } else { "" };
+    let b = toks(body);
+    if f.sig.receiver().is_some_and(|r| r.reference.is_none()) && f.sig.inputs.len() == 1 {
+        if let syn::Expr::Struct(s) = body
+            && s.fields.iter().any(|x| toks(&x.member) == field && toks(&x.expr) == format!("self . {field}"))
+        {
+            return Some(format!("pub(crate) {un}fn {name}(self) -> Self {{ self }}"));
+        }
+        if b == format!("& * self . {field} . as_ptr ()") {
+            return Some(format!("pub(crate) {un}fn {name}(self) -> &'r2r (@D) {{ unsafe {{ (self.oku)(self.veri) }} }}"));
+        }
+        if b == format!("& mut * self . {field} . as_ptr ()") {
+            return Some(format!("pub(crate) {un}fn {name}(self) -> &'r2r mut (@D) {{ unsafe {{ (self.yaz)(self.veri) }} }}"));
+        }
+        return None;
+    }
+    if f.sig.receiver().is_none()
+        && let [syn::FnArg::Typed(a)] = &f.sig.inputs.iter().collect::<Vec<_>>()[..]
+        && toks(&a.ty).starts_with("NonNull <")
+        && let syn::Expr::Struct(s) = body
+        && s.fields.iter().any(|x| toks(&x.member) == field && toks(&x.expr) == toks(&a.pat))
+    {
+        return Some(format!(
+            "pub(crate) {un}fn {name}<R2rE: @B>(isaretci: ::core::ptr::NonNull<R2rE>) -> Self {{\n        \
+             @N {{ veri: isaretci.cast::<()>(), oku: Self::r2r_oku::<R2rE>, yaz: Self::r2r_yaz::<R2rE> }}\n    }}"
+        ));
+    }
+    None
+}
+
+/// `Ref<dyn X>` yazılan yerler; imzasında geçen fonksiyonun içindeki `Ref::yöntem` çağrıları da yönlenir.
+struct Uses<'a> {
+    types: &'a BTreeMap<String, (String, bool)>,
+    /// (yer, sarmalayıcı, `dyn` metni, sınırlar)
+    found: Vec<(Range<usize>, String, String, String)>,
+    /// (yer, sarmalayıcı, `dyn` metni)
+    calls: Vec<(Range<usize>, String, String)>,
+}
+
+impl Uses<'_> {
+    fn of_signature(&self, sig: &syn::Signature) -> Vec<(String, String)> {
+        let mut u = Uses { types: self.types, found: vec![], calls: vec![] };
+        u.visit_signature(sig);
+        u.found.into_iter().map(|(_, w, d, _)| (w, d)).collect()
+    }
+    fn body(&mut self, sig: &syn::Signature, block: &syn::Block) {
+        struct Calls<'b>(&'b [(String, String)], Vec<(Range<usize>, String, String)>);
+        impl<'ast> Visit<'ast> for Calls<'_> {
+            fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+                let n = p.path.segments.len();
+                if n >= 2 && p.qself.is_none() {
+                    let s = &p.path.segments[n - 2];
+                    if let Some((w, d)) = self.0.iter().find(|(w, _)| s.ident == w && s.arguments.is_none()) {
+                        self.1.push((s.span().byte_range(), w.clone(), d.clone()));
+                    }
+                }
+            }
+        }
+        let known = self.of_signature(sig);
+        if !known.is_empty() {
+            let mut c = Calls(&known, vec![]);
+            c.visit_block(block);
+            self.calls.extend(c.1);
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Uses<'_> {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        self.body(&f.sig, &f.block);
+        syn::visit::visit_item_fn(self, f);
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        self.body(&f.sig, &f.block);
+        syn::visit::visit_impl_item_fn(self, f);
+    }
+    fn visit_type_path(&mut self, p: &'ast syn::TypePath) {
+        if let Some(s) = p.path.segments.last()
+            && self.types.get(&s.ident.to_string()).is_some_and(|(_, lt)| *lt)
+            && let syn::PathArguments::AngleBracketed(a) = &s.arguments
+            && let [syn::GenericArgument::Type(syn::Type::TraitObject(d))] = &a.args.iter().collect::<Vec<_>>()[..]
+        {
+            self.found.push((p.span().byte_range(), s.ident.to_string(), toks(d), toks(&d.bounds)));
+            return;
+        }
+        syn::visit::visit_type_path(self, p);
+    }
+}
+
+/// `Ref<dyn X>` (anyhow): veri işaretçisi ile onu `&dyn X`/`&mut dyn X` yapan iki fonksiyonu taşıyan yapı. Kaynak
+/// tip (`R2rE`), işaretçinin `dyn`'e dönüştüğü yerde bilinir; yani şişman işaretçinin güvenli karşılığı.
+fn dyn_pointers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    if before.iter().any(|(_, t)| t.contains("struct __R2rDyn")) {
+        return None;
+    }
+    let w = wrappers(before);
+    if w.types.is_empty() {
+        return None;
+    }
+    let mut n = 0;
+    let build = |rust: Option<&str>, rattle: &str, n: &mut usize| {
+        let mut texts = before.clone();
+        for (_, t) in &mut texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            let mut u = Uses { types: &w.types, found: vec![], calls: vec![] };
+            u.visit_file(&ast);
+            if u.found.is_empty() {
+                continue;
+            }
+            *n += u.found.len();
+            // (sarmalayıcı, dyn) → ad
+            let mut names: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
+            for (_, wr, d, b) in &u.found {
+                let k = names.len();
+                names.entry((wr.clone(), d.clone())).or_insert_with(|| (format!("__R2rDyn{wr}{k}"), b.clone()));
+            }
+            let name = |wr: &str, d: &str| names.get(&(wr.to_string(), d.to_string())).map(|x| x.0.clone());
+            let mut edits: Vec<Edit> = u
+                .found
+                .iter()
+                .filter_map(|(r, wr, d, _)| Some((r.clone(), format!("{}<'_>", name(wr, d)?))))
+                .collect();
+            edits.extend(u.calls.iter().filter_map(|(r, wr, d)| Some((r.clone(), name(wr, d)?))));
+            let mut nt = apply(t, edits);
+            for ((wr, d), (nm, b)) in &names {
+                nt.push_str(&dyn_struct(&w, rust, rattle, wr, d, nm, b));
+            }
+            *t = nt;
+        }
+        texts
+    };
+    // Rattle biçimi önce Rust'ta denenir; sonra Rust asıl tipe döner.
+    let trial = build(None, "", &mut n);
+    if n == 0 {
+        return None;
+    }
+    let failed = Some(Err("`dyn` gösterici saran tip Rattle biçimine çevrilemedi"));
+    if !attempt(&trial) {
+        return failed;
+    }
+    let count = n;
+    if !attempt(&build(Some(RUST), RATTLE, &mut n)) {
+        return failed;
+    }
+    Some(Ok(format!("{count} yerde `dyn` gösterici saran tip Rattle'da veri + dönüştüren fonksiyonlar")))
+}
+
+fn dyn_struct(w: &Wrappers, rust: Option<&str>, rattle: &str, wr: &str, d: &str, nm: &str, b: &str) -> String {
+    let mut s = String::from("\n// rust2rattle: Rattle'da `dyn`'e ham gösterici yok; veri ve onu `dyn` yapan fonksiyonlar birlikte taşınır.\n");
+    if let Some(cfg) = rust {
+        s.push_str(&format!("{cfg}\ntype {nm}<'r2r> = {wr}<'r2r, {d}>;\n"));
+    }
+    s.push_str(&format!(
+        "{rattle}\n#[derive(Clone, Copy)]\npub(crate) struct {nm}<'r2r> {{\n    \
+         veri: ::core::ptr::NonNull<()>,\n    \
+         oku: unsafe fn(::core::ptr::NonNull<()>) -> &'r2r ({d}),\n    \
+         yaz: unsafe fn(::core::ptr::NonNull<()>) -> &'r2r mut ({d}),\n}}\n\
+         {rattle}\n#[allow(dead_code)]\nimpl<'r2r> {nm}<'r2r> {{\n    \
+         unsafe fn r2r_oku<R2rE: {b}>(p: ::core::ptr::NonNull<()>) -> &'r2r ({d}) {{ unsafe {{ &*p.cast::<R2rE>().as_ptr() }} }}\n    \
+         unsafe fn r2r_yaz<R2rE: {b}>(p: ::core::ptr::NonNull<()>) -> &'r2r mut ({d}) {{ unsafe {{ &mut *p.cast::<R2rE>().as_ptr() }} }}\n"
+    ));
+    for m in w.methods.values() {
+        s.push_str(&format!("    {}\n", m.replace("@D", d).replace("@B", b).replace("@N", nm)));
+    }
+    s.push_str("}\n");
+    s
+}
+
+// ---------------------------------------------------------------- hedefi dyn olan Deref
+
+/// `impl Deref for Error { type Target = dyn StdError .. }` → Rattle'da `DerefUnsized` (`DerefMut` → `..Mut`).
+fn deref_to_dyn(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let impls: Vec<(&syn::ItemImpl, String)> = items
+            .iter()
+            .filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None })
+            .filter(|i| !off_in_rattle(&i.attrs) && !t[..i.span().byte_range().end].ends_with("DerefUnsized"))
+            .filter_map(|i| Some((i, i.trait_.as_ref()?.1.segments.last()?.ident.to_string())))
+            .collect();
+        let target = |ty: &syn::Type| {
+            impls.iter().filter(|(i, n)| n == "Deref" && toks(&i.self_ty) == toks(ty)).find_map(|(i, _)| {
+                i.items.iter().find_map(|x| match x {
+                    syn::ImplItem::Type(a) if matches!(a.ty, syn::Type::TraitObject(_)) => Some(toks(&a.ty)),
+                    _ => None,
+                })
+            })
+        };
+        let mut edits: Vec<Edit> = vec![];
+        for (i, name) in &impls {
+            let (tr, assoc, method, m) = match name.as_str() {
+                "Deref" => ("DerefUnsized", "Ref", "deref", ""),
+                "DerefMut" => ("DerefUnsizedMut", "Mut", "deref_mut", "mut "),
+                _ => continue,
+            };
+            let Some(d) = target(&i.self_ty) else { continue };
+            let Some(body) = i.items.iter().find_map(|x| match x {
+                syn::ImplItem::Fn(f) if f.sig.ident == method => t.get(f.block.span().byte_range()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let gens: String = i.generics.params.iter().map(|p| format!(", {}", toks(p))).collect();
+            let r = i.span().byte_range();
+            let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
+            let first = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r.start).min(r.start);
+            edits.push((first..first, format!("{RUST}\n")));
+            edits.push((
+                r.end..r.end,
+                format!(
+                    "\n\n// rust2rattle: Rattle'da boyutsuz `Target` yok; aynı gövde `{tr}` ile.\n{RATTLE}\n{attrs}\n\
+                     impl<'r2r{gens}> ::__r2r_std::ops::{tr}<'r2r> for {} {} {{\n    type {assoc} = &'r2r {m}({d});\n\n    \
+                     fn {method}(&'r2r {m}self) -> &'r2r {m}({d}) {body}\n}}",
+                    toks(&i.self_ty),
+                    toks(&i.generics.where_clause)
+                ),
+            ));
+            n += 1;
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    write_all(&texts);
+    crate::kuresel::ensure_std_for_rattle(&texts[li].0);
+    let last: Texts = texts.iter().map(|(f, _)| (f.clone(), fs::read_to_string(f).unwrap_or_default())).collect();
+    if !attempt(&last) {
+        return Some(Err("hedefi `dyn` olan `Deref` Rattle biçimine çevrilemedi"));
+    }
+    Some(Ok(format!("hedefi `dyn` olan {n} `Deref`/`DerefMut` Rattle'da `DerefUnsized`")))
+}
+
+// ---------------------------------------------------------------- boyutsuz trait argümanı
+
+/// `impl AsRef<dyn StdError> for Error`, `impl PartialEq<str> for Value`: "`str`, a slice or a `dyn` as an argument
+/// of this trait". Karşılığı yok; impl Rattle derlemesinde kapanır. `AsRef<str>`/`AsRef<[T]>` Rattle'da var.
+fn unsized_trait_args(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let mut what = BTreeSet::new();
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let mut edits: Vec<Edit> = vec![];
+        for it in items {
+            let syn::Item::Impl(i) = it else { continue };
+            let Some(s) = i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()) else { continue };
+            let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
+            let compares = s.ident == "PartialEq" || s.ident == "PartialOrd";
+            let refused = a.args.iter().any(|x| match x {
+                syn::GenericArgument::Type(syn::Type::TraitObject(_)) => true,
+                syn::GenericArgument::Type(syn::Type::Slice(_)) => compares,
+                syn::GenericArgument::Type(syn::Type::Path(p)) => compares && p.path.is_ident("str"),
+                _ => false,
+            });
+            if !refused || off_in_rattle(&i.attrs) {
+                continue;
+            }
+            what.insert(format!("`{}` for `{}`", toks(s).replace(" < ", "<").replace(" >", ">"), toks(&i.self_ty)));
+            let r = i.span().byte_range().start;
+            let first = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
+            edits.push((first..first, format!("{RUST} // rattle-tr: Rattle boyutsuz tipi bu trait'in argümanı olarak almıyor\n")));
+        }
+        *t = apply(t, edits);
+    }
+    if what.is_empty() {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("boyutsuz tip alan trait impl'leri kapatılamadı"));
+    }
+    Some(Ok(format!("Rattle'da yok, kapalı: {}", what.into_iter().collect::<Vec<_>>().join(", "))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(t: &str) -> Texts {
+        vec![("src/lib.rs".into(), t.to_string())]
+    }
+
+    const REF: &str = "use core::{marker::PhantomData, ptr::NonNull};\n\
+        pub struct Ref<'a, T> where T: ?Sized { pub ptr: NonNull<T>, lifetime: PhantomData<&'a T> }\n\
+        impl<'a, T> Ref<'a, T> where T: ?Sized {\n\
+        pub fn from_raw(ptr: NonNull<T>) -> Self { Ref { ptr, lifetime: PhantomData } }\n\
+        pub fn by_mut(self) -> Ref<'a, T> { Ref { ptr: self.ptr, lifetime: PhantomData } }\n\
+        pub unsafe fn deref(self) -> &'a T { unsafe { &*self.ptr.as_ptr() } }\n\
+        pub unsafe fn deref_mut(self) -> &'a mut T { unsafe { &mut *self.ptr.as_ptr() } }\n\
+        pub fn as_ptr(self) -> *const T { self.ptr.as_ptr().cast_const() } }\n\
+        fn r<'k, E: std::fmt::Debug + 'static>(e: NonNull<E>, _k: &'k u8) -> Ref<dyn std::fmt::Debug + 'static> { Ref::from_raw(e) }\n";
+
+    #[test]
+    fn dyn_gosterici_yapisi_calisir() {
+        let before = one(REF);
+        let w = wrappers(&before);
+        assert_eq!(w.methods.keys().map(String::as_str).collect::<Vec<_>>(), ["by_mut", "deref", "deref_mut", "from_raw"]);
+        let seen = std::cell::RefCell::new(vec![]);
+        let r = dyn_pointers(&before, 0, &|t| {
+            seen.borrow_mut().push(t[0].1.clone());
+            true
+        });
+        assert!(r.unwrap().is_ok());
+        // İlk deneme Rattle biçiminin kendisi: derle ve çalıştır.
+        let src = format!(
+            "#![allow(warnings)]\n{}\nfn main() {{ let mut x = 7u8; let d = r(NonNull::from(&mut x), &0); \
+             assert_eq!(format!(\"{{:?}}\", unsafe {{ d.deref() }}), \"7\"); \
+             assert_eq!(format!(\"{{:?}}\", unsafe {{ d.by_mut().deref_mut() }}), \"7\"); }}",
+            seen.borrow()[0]
+        );
+        let d = std::env::temp_dir().join(format!("r2r-dyn-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.rs"), src).unwrap();
+        let o = std::process::Command::new("rustc").args(["--edition", "2021", "a.rs", "-o", "a"]).current_dir(&d).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        assert!(std::process::Command::new(d.join("a")).status().unwrap().success());
+        std::fs::remove_dir_all(&d).ok();
+        // İkinci metin Rust'ta asıl tipi kullanır.
+        assert!(seen.borrow()[1].contains("type __R2rDynRef0<'r2r> = Ref<'r2r, dyn"));
+    }
+
+    #[test]
+    fn yalniz_genel_tipli_tablo() {
+        let t = "fn a<E>() { let t = &T { f: g::<E>, h: k }; let u = &T { f: g::<u8>, h: k }; let v = &T { f: x(), h: g::<E> }; }";
+        let mut v = Tables { params: vec![], found: vec![] };
+        v.visit_file(&syn::parse_file(t).unwrap());
+        assert_eq!(v.found.len(), 1);
+        assert_eq!(v.found[0].3, ["E"]);
+    }
+
+    #[test]
+    fn boyutsuz_arguman() {
+        let t = "/// x\nimpl AsRef<dyn E> for A {}\nimpl AsRef<str> for A {}\nimpl PartialEq<str> for A {}\nimpl PartialEq<&str> for A {}\n";
+        let got = std::cell::RefCell::new(String::new());
+        unsized_trait_args(&one(t), 0, &|x| {
+            *got.borrow_mut() = x[0].1.clone();
+            true
+        });
+        assert_eq!(got.borrow().matches("r2r_rustc").count(), 2);
+        assert!(got.borrow().contains("argümanı olarak almıyor\nimpl PartialEq<str>"));
+    }
+}

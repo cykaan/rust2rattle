@@ -25,7 +25,7 @@ pub(crate) fn write_all(texts: &Texts) {
 }
 
 /// Dosyadaki öğeler, satır içi modüllerin içindekiler dahil.
-fn items_deep<'a>(items: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
+pub(crate) fn items_deep<'a>(items: &'a [syn::Item], out: &mut Vec<&'a syn::Item>) {
     for it in items {
         out.push(it);
         if let syn::Item::Mod(m) = it

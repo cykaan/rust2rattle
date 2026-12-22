@@ -35,6 +35,7 @@ mod sabit;
 mod sistem;
 mod tipyaz;
 mod turet;
+mod soyut;
 mod uyum;
 mod yuva;
 

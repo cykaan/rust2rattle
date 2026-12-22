@@ -49,8 +49,8 @@ fn all_calls(texts: &Texts, path: &str, bare: bool) -> Vec<(usize, (usize, usize
         .collect()
 }
 
-const RUST: &str = "#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]";
-const RATTLE: &str = "#[cfg(all(feature = \"rattle\", not(r2r_rustc)))]";
+pub(crate) const RUST: &str = "#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]";
+pub(crate) const RATTLE: &str = "#[cfg(all(feature = \"rattle\", not(r2r_rustc)))]";
 /// `dyn` kutusunun kendisi kutulanıp bırakılır; içindeki değere ulaşan `&'static mut dyn ..` aynı.
 const LEAK: &str = "($e:expr) => { &mut **Box::leak(Box::new($e)) };";
 
