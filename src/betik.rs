@@ -272,7 +272,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let mut places = 0;
         for (f, text) in &originals {
             let mut t = text.clone();
-            for cfg in &o.cfgs {
+            // Derleyiciye bağlanan kol (`wrap_proc_macro`): Rattle'da `proc_macro` yok, orada kapalı kalır.
+            for cfg in o.cfgs.iter().filter(|c| !c.contains("proc_macro")) {
                 let (nt, n) = rewrite(&t, cfg);
                 t = nt;
                 places += n;

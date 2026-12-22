@@ -866,7 +866,8 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
             }
             continue;
         }
-        if arch.contains(&f) {
+        // Derleyici eklentisi olmak (`extern crate proc_macro`) Rattle'da yok: proc-macro2, quote ve syn onsuz da çalışır.
+        if arch.contains(&f) || f == "proc-macro" {
             continue;
         }
         if let Some(vals) = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array()) {

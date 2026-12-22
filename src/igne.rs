@@ -34,6 +34,10 @@ pub(crate) mod __r2r_pin {
             unsafe { pinned.get_unchecked_mut() }
         }
         #[inline(always)]
+        pub(crate) fn get_unpin<T: ?Sized + Unpin>(pinned: Pin<&mut T>) -> &mut T {
+            pinned.get_mut()
+        }
+        #[inline(always)]
         pub(crate) fn get_ref<T: ?Sized>(pinned: Pin<&T>) -> &T {
             pinned.get_ref()
         }
@@ -60,6 +64,10 @@ pub(crate) mod __r2r_pin {
         use super::{Make, Pin};
         #[inline(always)]
         pub(crate) unsafe fn get_mut<'a, T>(pinned: Pin<&'a mut T>) -> &'a mut T {
+            unsafe { ::core::mem::transmute::<Pin<&'a mut T>, &'a mut T>(pinned) }
+        }
+        #[inline(always)]
+        pub(crate) fn get_unpin<'a, T: Unpin>(pinned: Pin<&'a mut T>) -> &'a mut T {
             unsafe { ::core::mem::transmute::<Pin<&'a mut T>, &'a mut T>(pinned) }
         }
         #[inline(always)]
@@ -90,7 +98,7 @@ pub(crate) mod __r2r_pin {
         }
     }
     #[allow(unused_imports)]
-    pub(crate) use with::{get_mut, get_ref, map, map_mut};
+    pub(crate) use with::{get_mut, get_ref, get_unpin, map, map_mut};
 }
 "#;
 
@@ -129,6 +137,7 @@ fn paths(text: &str) -> String {
                 "new_unchecked" => "Make::make",
                 "get_unchecked_mut" => "get_mut",
                 "get_ref" => "get_ref",
+                "get_mut" => "get_unpin",
                 "map_unchecked_mut" => "map_mut",
                 "map_unchecked" => "map",
                 _ => continue,
@@ -167,8 +176,14 @@ pub(crate) fn unchecked_new(c: &syn::ExprCall) -> bool {
 fn calls(text: &str) -> String {
     let text = &paths(text);
     // İçten dışa: iç içe çağrılar (`Pin::new_unchecked(&mut x.get_unchecked_mut().y)`) tur tur.
-    struct V<'a>(&'a str, Option<Edit>);
+    // Üçüncü alan: alıcısı `self: Pin<&mut Self>` olan yöntemin içinde miyiz (`self.get_mut()` orada `Pin`'inki).
+    struct V<'a>(&'a str, Option<Edit>, bool);
     impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            let outer = std::mem::replace(&mut self.2, f.sig.receiver().is_some_and(|r| toks(&r.ty).replace(' ', "").contains("Pin<&mutSelf>")));
+            visit::visit_impl_item_fn(self, f);
+            self.2 = outer;
+        }
         fn visit_expr(&mut self, e: &'ast syn::Expr) {
             visit::visit_expr(self, e);
             if self.1.is_some() {
@@ -181,6 +196,7 @@ fn calls(text: &str) -> String {
                         let rest: String = m.args.iter().map(|a| format!(", {}", of(a))).collect();
                         format!("crate::__r2r_pin::{f}({}{rest})", of(&m.receiver))
                     }
+                    None if self.2 && m.method == "get_mut" && m.args.is_empty() && toks(&m.receiver) == "self" => "crate::__r2r_pin::get_unpin(self)".into(),
                     None => return,
                 },
                 syn::Expr::Call(c) if unchecked_new(c) => format!("crate::__r2r_pin::Make::make({})", of(&c.args[0])),
@@ -198,7 +214,7 @@ fn calls(text: &str) -> String {
     let mut t = text.to_string();
     loop {
         let Ok(ast) = syn::parse_file(&t) else { return text.to_string() };
-        let mut v = V(&t, None);
+        let mut v = V(&t, None, false);
         v.visit_file(&ast);
         let Some(e) = v.1 else { return t };
         t = apply(&t, vec![e]);
