@@ -1419,6 +1419,11 @@ fn rattle_only_twins(text: &str) -> String {
     ls.join("\n") + "\n"
 }
 
+/// Yorumsuz metin (belgedeki `struct Path` sayılmasın).
+fn code_only(text: &str) -> String {
+    text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n")
+}
+
 /// Tek crate (`dir`) için; `dyn_mode`: yalnız `dyn` impl'leri, değilse yalnız `OsStr/Path/CStr`.
 fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
     let mut crates = Vec::new();
@@ -1429,6 +1434,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let mut touched = false;
+        let own: HashSet<String> = files.iter().filter_map(|f| fs::read_to_string(f).ok()).flat_map(|t| crate::uyum::own_unsized_names(&code_only(&t))).collect();
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
             let Ok(text) = fs::read_to_string(f) else { continue };
             if !["OsStr", "Path", "CStr", "dyn"].iter().any(|t| text.contains(&format!("for {t}")) || text.contains(&format!("::{t} "))) {
@@ -1438,6 +1444,10 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
             let mut found = UnsizedImpls(vec![]);
             syn::visit::Visit::visit_file(&mut found, &ast);
             found.0.retain(|(_, _, ty)| (ty == "dyn") == dyn_mode);
+            // Crate'in kendi `Path`'i (syn): std'ninki değil, boyutu var, impl'i olduğu gibi kalır.
+            if !crate::uyum::names_std_unsized(&text) {
+                found.0.retain(|(_, _, ty)| !own.contains(ty.rsplit("::").next().unwrap_or(ty)));
+            }
             if found.0.is_empty() {
                 continue;
             }

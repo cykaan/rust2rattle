@@ -141,6 +141,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
     gated.extend(crate::ayikla::slice_ptr_casts(&root));
+    gated.extend(crate::esit::run(&root));
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));
@@ -514,7 +515,10 @@ fn gate_slice_impls(root: &Path) -> (Vec<String>, HashMap<String, String>) {
         let mut touched = false;
         for (f, text, ast) in &parsed {
             let mut lines: Vec<usize> = vec![];
-            for item in &ast.items {
+            // Satır içi modüllerdekiler de (quote'un `pub mod ext`'i).
+            let mut items = vec![];
+            crate::dilim::items_deep(&ast.items, &mut items);
+            for item in items {
                 let syn::Item::Impl(i) = item else { continue };
                 let on_slice = match &*i.self_ty {
                     syn::Type::Slice(_) => true,

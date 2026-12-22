@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 
-type Edit = (Range<usize>, String);
+pub(crate) type Edit = (Range<usize>, String);
 
-fn toks(t: &impl ToTokens) -> String {
+pub(crate) fn toks(t: &impl ToTokens) -> String {
     t.to_token_stream().to_string()
 }
 
-fn apply(text: &str, mut edits: Vec<Edit>) -> String {
+pub(crate) fn apply(text: &str, mut edits: Vec<Edit>) -> String {
     edits.sort_by_key(|(r, _)| std::cmp::Reverse((r.start, r.end)));
     let mut t = text.to_string();
     for (r, new) in edits {
@@ -32,7 +32,7 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Her crate için `rule`'u dener; `None`: yapılacak iş yok. Derlenmezse her şey geri alınır.
-fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
+pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
