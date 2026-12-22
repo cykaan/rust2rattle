@@ -19,7 +19,7 @@ struct Known {
     swaps: &'static [(&'static str, &'static str)],
 }
 
-const KNOWN: [Known; 7] = [
+const KNOWN: [Known; 19] = [
     Known {
         krate: "winnow",
         file: "",
@@ -36,6 +36,12 @@ const KNOWN: [Known; 7] = [
             ("pub use bstr::BStr;", "#[cfg(not(feature = \"rattle\"))]\npub use bstr::BStr;"),
             ("pub use bytes::Bytes;", "#[cfg(not(feature = \"rattle\"))]\npub use bytes::Bytes;"),
         ],
+    },
+    Known {
+        krate: "winnow",
+        file: "src/ascii/mod.rs",
+        what: "`HexUint for u128` Rattle'da kapalı: `u128`'in kendisi kadar kaydırması (`Shl<u128>`) Rattle'da yok",
+        swaps: &[("impl HexUint for u128 {", "#[cfg(not(feature = \"rattle\"))]\nimpl HexUint for u128 {")],
     },
     Known {
         krate: "winnow",
@@ -86,6 +92,83 @@ const KNOWN: [Known; 7] = [
                 "    let string_run = unsafe { str::from_utf8_unchecked(bytes) };\n    if",
                 "    #[cfg(not(feature = \"rattle\"))]\n    let string_run = unsafe { str::from_utf8_unchecked(bytes) };\n    #[cfg(feature = \"rattle\")]\n    let string_run = text;\n    if",
             ),
+        ],
+    },
+    Known {
+        krate: "zmij",
+        file: "src/lib.rs",
+        what: "32 bitten büyük sabit argümanı alandan çıktı (Rattle'ın kanıtı alanda desteklemiyor), değeri aynı",
+        swaps: &[
+            ("    threshold: AArch64Mem<1_000_000_000_000_000>,", "    #[cfg(not(feature = \"rattle\"))]\n    threshold: AArch64Mem<1_000_000_000_000_000>,"),
+            ("    biased_half: AArch64Mem<{ (1 << 63) + 6 }>,", "    #[cfg(not(feature = \"rattle\"))]\n    biased_half: AArch64Mem<{ (1 << 63) + 6 }>,"),
+            ("    threshold: AArch64Mem::new(),", "    #[cfg(not(feature = \"rattle\"))]\n    threshold: AArch64Mem::new(),"),
+            ("    biased_half: AArch64Mem::new(),", "    #[cfg(not(feature = \"rattle\"))]\n    biased_half: AArch64Mem::new(),"),
+            ("d.biased_half.get()", "biased_half(d)"),
+            ("d.threshold.get()", "threshold(d)"),
+            ("struct AArch64Mem<const VALUE: u64> {", "#[cfg(not(feature = \"rattle\"))]\nfn threshold(d: &Data) -> u64 {\n    d.threshold.get()\n}\n#[cfg(not(feature = \"rattle\"))]\nfn biased_half(d: &Data) -> u64 {\n    d.biased_half.get()\n}\n#[cfg(feature = \"rattle\")]\nfn threshold(_: &Data) -> u64 {\n    1_000_000_000_000_000\n}\n#[cfg(feature = \"rattle\")]\nfn biased_half(_: &Data) -> u64 {\n    (1 << 63) + 6\n}\n\n#[cfg(not(feature = \"rattle\"))]\nstruct AArch64Mem<const VALUE: u64> {"),
+            ("impl<const VALUE: u64> AArch64Mem<VALUE> {", "#[cfg(not(feature = \"rattle\"))]\nimpl<const VALUE: u64> AArch64Mem<VALUE> {"),
+        ],
+    },
+    Known {
+        krate: "toml_writer",
+        file: "src/write.rs",
+        what: "yazma trait'lerinin sınırı Rattle'da `core::fmt::Write`: `TomlWrite` zaten her `Write` için, ama ikisi birbirine dönüyor",
+        swaps: &[(
+            "impl<W> TomlWrite for W where W: core::fmt::Write {}",
+            "#[cfg(not(feature = \"rattle\"))]\nimpl<W> TomlWrite for W where W: core::fmt::Write {}\n#[cfg(feature = \"rattle\")]\nimpl<W> TomlWrite for W where W: core::fmt::Write + ?Sized {}\n\n#[cfg(not(feature = \"rattle\"))]\npub(crate) use self::TomlWrite as Out;\n#[cfg(feature = \"rattle\")]\npub(crate) use core::fmt::Write as Out;",
+        )],
+    },
+    Known { krate: "toml_writer", file: "src/key.rs", what: "sınır `write::Out`", swaps: &[("W: TomlWrite + ?Sized", "W: crate::write::Out + ?Sized")] },
+    Known { krate: "toml_writer", file: "src/value.rs", what: "sınır `write::Out`", swaps: &[("W: TomlWrite + ?Sized", "W: crate::write::Out + ?Sized")] },
+    Known { krate: "toml_writer", file: "src/integer.rs", what: "sınır `write::Out`", swaps: &[("W: crate::TomlWrite + ?Sized", "W: crate::write::Out + ?Sized")] },
+    Known { krate: "toml_writer", file: "src/string.rs", what: "sınır `write::Out`", swaps: &[("W: crate::TomlWrite + ?Sized", "W: crate::write::Out + ?Sized")] },
+    Known {
+        krate: "serde_json",
+        file: "src/read.rs",
+        what: "`Reference` boyutlu tiplerle; metin okuma Rattle'da yer bildirir (tip parametresi `str`/dilim olamaz)",
+        swaps: &[
+            ("pub enum Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    Borrowed(&'b T),\n    Copied(&'c T),\n}", "pub enum Reference<B, C> {\n    Borrowed(B),\n    Copied(C),\n}"),
+            ("impl<'b, 'c, T> Deref for Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    type Target = T;\n\n    fn deref(&self) -> &Self::Target {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}", "impl<'b, 'c> Reference<&'b str, &'c str> {\n    pub fn as_str(&self) -> &str {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}"),
+            ("use core::ops::Deref;\n", ""),
+            ("    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<'a, 's, T>>\n", "#[cfg(feature = \"rattle\")]\n    /// Where the string is: a range of the input, or `None` if it had escapes and is in the scratch space.\n    fn find_str(&mut self, scratch: &mut Vec<u8>, validate: bool) -> Result<Option<(usize, usize)>> {\n        let mut start = self.index;\n        loop {\n            self.skip_to_escape(validate);\n            if self.index == self.slice.len() {\n                return error(self, ErrorCode::EofWhileParsingString);\n            }\n            match self.slice[self.index] {\n                b'\"' => {\n                    let end = self.index;\n                    self.index += 1;\n                    if scratch.is_empty() {\n                        return Ok(Some((start, end)));\n                    }\n                    scratch.extend_from_slice(&self.slice[start..end]);\n                    return Ok(None);\n                }\n                b'\\\\' => {\n                    scratch.extend_from_slice(&self.slice[start..self.index]);\n                    self.index += 1;\n                    tri!(parse_escape(self, validate, scratch));\n                    start = self.index;\n                }\n                _ => {\n                    self.index += 1;\n                    return error(self, ErrorCode::ControlCharacterWhileParsingString);\n                }\n            }\n        }\n    }\n\n    #[cfg(not(feature = \"rattle\"))]\n    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<&'a T, &'s T>>\n"),
+            ("        self.parse_str_bytes(scratch, true, as_str)\n    }", "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, true, as_str);\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, true)) {\n            Some((start, end)) => as_str(self, &self.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(self, scratch).map(Reference::Copied),\n        }\n    }"),
+            ("        self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes))\n    }", "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes));\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, false)) {\n            Some((start, end)) => Ok(Reference::Borrowed(&self.slice[start..end])),\n            None => Ok(Reference::Copied(scratch)),\n        }\n    }"),
+            ("        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {", "        #[cfg(feature = \"rattle\")]\n        return match tri!(self.delegate.find_str(scratch, true)) {\n            Some((start, end)) => as_str(&self.delegate, &self.delegate.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(&self.delegate, scratch).map(Reference::Copied),\n        };\n        #[cfg(not(feature = \"rattle\"))]\n        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {"),
+            ("Reference<'de, 's, str>", "Reference<&'de str, &'s str>"),
+            ("Reference<'de, 's, [u8]>", "Reference<&'de [u8], &'s [u8]>"),
+            ("Reference<'a, 's, str>", "Reference<&'a str, &'s str>"),
+            ("Reference<'a, 's, [u8]>", "Reference<&'a [u8], &'s [u8]>"),
+        ],
+    },
+    Known {
+        krate: "serde_json",
+        file: "src/de.rs",
+        what: "`Reference`'ın metni `as_str` ile",
+        swaps: &[
+            ("Unexpected::Str(&s)", "Unexpected::Str(s.as_str())"),
+        ],
+    },
+    Known {
+        krate: "serde_json",
+        file: "src/error.rs",
+        what: "io hatası tek dalda taşınır (koşullu taşımayı Rattle izlemiyor)",
+        swaps: &[(
+            "        if let ErrorCode::Io(err) = j.err.code {\n            err\n        } else {\n            match j.classify() {\n                Category::Io => unreachable!(),\n                Category::Syntax | Category::Data => io::Error::new(ErrorKind::InvalidData, j),\n                Category::Eof => io::Error::new(ErrorKind::UnexpectedEof, j),\n            }\n        }",
+            "        match j.classify() {\n            Category::Io => match j.err.code {\n                ErrorCode::Io(err) => err,\n                _ => unreachable!(),\n            },\n            Category::Syntax | Category::Data => io::Error::new(ErrorKind::InvalidData, j),\n            Category::Eof => io::Error::new(ErrorKind::UnexpectedEof, j),\n        }",
+        )],
+    },
+    Known {
+        krate: "serde_json",
+        file: "src/value/mod.rs",
+        what: "ödünç verilen varsayılan `const` yerine `static`",
+        swaps: &[("const DEFAULT: Value = Value::Null;", "static DEFAULT: Value = Value::Null;")],
+    },
+    Known {
+        krate: "toml_writer",
+        file: "src/string.rs",
+        what: "`newline` trait yoluyla",
+        swaps: &[
+            ("writer.newline()", "crate::TomlWrite::newline(writer)"),
         ],
     },
     Known {

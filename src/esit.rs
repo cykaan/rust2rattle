@@ -4,6 +4,14 @@
 //!   imzasında ilişkili tip istemiyor (heck).
 //! - iki `ManuallyDrop` alanlı yerel `union` ile dönüştürme → `mem::transmute_copy` (crossbeam-utils, zerocopy).
 //! - `drop_in_place(dilim as *mut [A] as *mut [T])` → öğe öğe (Rattle'da boyutsuz işaretçi yok; generic-array).
+//! - `Self::Output { .. }` (yapı ilişkili tip adıyla kuruluyor) → impl'de yazılı tipin adıyla (toml_parser).
+//! - `map.serialize_entry(ad, ..)` (`ad: &str` ya da sabit metin) → `&ad`: genel `&T`'de `T = str` Rattle'da olmaz.
+//!
+//! İkizli kurallar:
+//! - `fn get<Q: ?Sized + Ord>(&self, key: &Q) where K: Borrow<Q>` → Rattle'da `key: Q`, `Q: LooseComparable<K>` (`Q` orada
+//!   `&str` olur; tip parametresi `str` olamaz). `Ord` yoksa `LooseEquivalent` (HashMap). Çağıran kod değişmez.
+//! - `impl<I: SliceIndex<[X]>> Index<I> for S` → Rattle'da `Index<usize>` (`Output` boyutlu olmalı; aralıkla
+//! dizinleme orada kapanır; toml'un `DeArray`'i, smallvec).
 
 use crate::dilim::{Texts, items_deep, write_all};
 use crate::soyut::{Edit, apply, each_crate, toks};
@@ -19,6 +27,10 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, owned_in_unsized_impls, "`str`/dilim impl'inde `Self::Owned` açık tipiyle yazıldı")));
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, union_transmutes, "`union` ile dönüştürme `mem::transmute_copy` ile yazıldı")));
     out.extend(each_crate(root, |b, _, a| each_edit(b, a, slice_drops, "dilimin yerinde bırakılması öğe öğe yazıldı")));
+    out.extend(each_crate(root, |b, _, a| each_edit(b, a, named_by_associated_type, "ilişkili tip adıyla kurulan yapı kendi adıyla yazıldı")));
+    out.extend(each_crate(root, |b, _, a| each_edit(b, a, text_as_value, "serde'ye doğrudan verilen metin `&` ile")));
+    out.extend(each_crate(root, |b, _, a| each_edit(b, a, looked_up_by_reference, "sözlük araması Rattle'da başvuru tipiyle")));
+    out.extend(each_crate(root, |b, _, a| each_edit(b, a, index_by_position, "`SliceIndex` ile genel dizinleme Rattle'da yalnız `usize` ile")));
     out
 }
 
@@ -150,6 +162,242 @@ fn owned_in_unsized_impls(text: &str) -> Vec<Edit> {
     out
 }
 
+// ---------------------------------------------------------------- Self::Output { .. }
+
+fn named_by_associated_type(text: &str) -> Vec<Edit> {
+    struct V<'a>(Vec<(String, &'a syn::Type)>, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_struct(&mut self, e: &'ast syn::ExprStruct) {
+            if let Some((_, syn::Type::Path(t))) = self.0.iter().find(|(name, _)| toks(&e.path) == format!("Self :: {name}")) {
+                // Tip bağımsız değişkenleri düşer: yapı kurarken çıkarılırlar.
+                let mut path = t.path.clone();
+                for s in &mut path.segments {
+                    s.arguments = syn::PathArguments::None;
+                }
+                self.1.push((e.path.span().byte_range(), toks(&path).replace(' ', "")));
+            }
+            visit::visit_expr_struct(self, e);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        let named = i.items.iter().filter_map(|x| if let syn::ImplItem::Type(t) = x { Some((t.ident.to_string(), &t.ty)) } else { None });
+        let mut v = V(named.collect(), vec![]);
+        for x in &i.items {
+            v.visit_impl_item(x);
+        }
+        out.extend(v.1);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- serialize_entry(ad, ..)
+
+fn text_as_value(text: &str) -> Vec<Edit> {
+    /// Kapsamdaki `&str` parametreler ve bulunan yerler.
+    struct V(Vec<String>, Vec<Edit>);
+    impl V {
+        fn within(&mut self, sig: &syn::Signature, go: impl FnOnce(&mut Self)) {
+            let is_text = |t: &syn::Type| matches!(t, syn::Type::Reference(r) if r.mutability.is_none() && matches!(&*r.elem, syn::Type::Path(p) if p.path.is_ident("str")));
+            let names = sig.inputs.iter().filter_map(|a| match a {
+                syn::FnArg::Typed(a) if is_text(&a.ty) => Some(toks(&a.pat)),
+                _ => None,
+            });
+            let before = std::mem::replace(&mut self.0, names.collect());
+            go(self);
+            self.0 = before;
+        }
+        fn call<'a>(&mut self, name: &str, args: impl ExactSizeIterator<Item = &'a syn::Expr>) {
+            // Kaçıncı değerden sonrası genel `&T`.
+            let from = match (name, args.len()) {
+                ("serialize_entry", 2) | ("serialize_key" | "serialize_value" | "serialize_element" | "serialize_some" | "serialize_field", 1) => 0,
+                ("serialize_field" | "serialize_newtype_struct", 2) => 1,
+                ("serialize_newtype_variant", 4) => 3,
+                _ => return,
+            };
+            for e in args.skip(from) {
+                let is_text = match e {
+                    syn::Expr::Lit(l) => matches!(l.lit, syn::Lit::Str(_)),
+                    syn::Expr::Path(p) => self.0.contains(&toks(p)),
+                    _ => false,
+                };
+                if is_text {
+                    let at = e.span().byte_range().start;
+                    self.1.push((at..at, "&".into()));
+                }
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for V {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            self.within(&f.sig, |v| visit::visit_item_fn(v, f));
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            self.within(&f.sig, |v| visit::visit_impl_item_fn(v, f));
+        }
+        fn visit_trait_item_fn(&mut self, f: &'ast syn::TraitItemFn) {
+            self.within(&f.sig, |v| visit::visit_trait_item_fn(v, f));
+        }
+        fn visit_expr_method_call(&mut self, c: &'ast syn::ExprMethodCall) {
+            self.call(&c.method.to_string(), c.args.iter());
+            visit::visit_expr_method_call(self, c);
+        }
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            // `SerializeMap::serialize_entry(&mut map, ad, ..)`
+            if let syn::Expr::Path(p) = &*c.func
+                && p.path.segments.len() > 1
+                && let Some(l) = p.path.segments.last()
+            {
+                self.call(&l.ident.to_string(), c.args.iter().skip(1).collect::<Vec<_>>().into_iter());
+            }
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![], vec![]);
+    v.visit_file(&ast);
+    v.1
+}
+
+// ---------------------------------------------------------------- K: Borrow<Q>, key: &Q
+
+/// `Q` bir arama tipi ise (`?Sized`, `X: Borrow<Q>`), sınırları Rattle'ınkiyle değişir.
+fn as_query(g: &mut syn::Generics) -> Option<String> {
+    let maybe = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if matches!(t.modifier, syn::TraitBoundModifier::Maybe(_)));
+    let last = |b: &syn::TypeParamBound| if let syn::TypeParamBound::Trait(t) = b { t.path.segments.last().map(|s| s.ident.to_string()) } else { None };
+    let names: Vec<String> = g.type_params().map(|p| p.ident.to_string()).collect();
+    let (name, key) = g.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| {
+        let syn::WherePredicate::Type(t) = p else { return None };
+        t.bounds.iter().find_map(|b| {
+            let s = toks(b).replace(' ', "");
+            let q = s.rsplit("::").next()?.strip_prefix("Borrow<")?.strip_suffix('>')?;
+            names.iter().any(|n| n == q).then(|| (q.to_string(), toks(&t.bounded_ty)))
+        })
+    })?;
+    let mut bounds: Vec<syn::TypeParamBound> = vec![];
+    for p in g.type_params_mut().filter(|p| p.ident == name) {
+        bounds.extend(std::mem::take(&mut p.bounds));
+    }
+    let w = g.where_clause.as_mut()?;
+    let old = std::mem::take(&mut w.predicates);
+    for mut p in old {
+        if let syn::WherePredicate::Type(t) = &mut p {
+            if toks(&t.bounded_ty) == name {
+                bounds.extend(t.bounds.iter().cloned());
+                continue;
+            }
+            let kept = t.bounds.iter().filter(|b| !toks(*b).replace(' ', "").ends_with(&format!("Borrow<{name}>"))).cloned().collect();
+            t.bounds = kept;
+            if t.bounds.is_empty() {
+                continue;
+            }
+        }
+        w.predicates.push(p);
+    }
+    if !bounds.iter().any(maybe) {
+        return None;
+    }
+    let by = match bounds.iter().filter_map(last).collect::<Vec<_>>() {
+        l if l.iter().any(|b| b == "Ord") => "LooseComparable",
+        l if l.iter().any(|b| b == "Hash") => "LooseEquivalent",
+        _ => return None,
+    };
+    w.predicates.push(syn::parse_str(&format!("{name}: ::std::lang::rust::collections::{by}<{key}>")).ok()?);
+    Some(name)
+}
+
+fn looked_up_by_reference(text: &str) -> Vec<Edit> {
+    struct Bare(String);
+    impl syn::visit_mut::VisitMut for Bare {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            if let syn::Type::Reference(r) = t
+                && toks(&r.elem) == self.0
+            {
+                *t = (*r.elem).clone();
+            }
+            syn::visit_mut::visit_type_mut(self, t);
+        }
+    }
+    let twin = |r: std::ops::Range<usize>, new: String| (r.clone(), format!("{}\n{}\n{}\n{new}", crate::kalici::RUST, &text[r], crate::kalici::RATTLE));
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        if crate::uyum::off_in_rattle(&i.attrs) {
+            continue;
+        }
+        let mut whole = i.clone();
+        if let Some(q) = as_query(&mut whole.generics) {
+            syn::visit_mut::VisitMut::visit_item_impl_mut(&mut Bare(q), &mut whole);
+            out.push(twin(i.span().byte_range(), toks(&whole)));
+            continue;
+        }
+        for x in &i.items {
+            let syn::ImplItem::Fn(f) = x else { continue };
+            let mut new = f.clone();
+            if let Some(q) = as_query(&mut new.sig.generics)
+                && !crate::uyum::off_in_rattle(&f.attrs)
+            {
+                syn::visit_mut::VisitMut::visit_signature_mut(&mut Bare(q), &mut new.sig);
+                new.attrs.retain(|a| !a.path().is_ident("doc"));
+                out.push(twin(f.span().byte_range(), toks(&new)));
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------- Index<I: SliceIndex<[X]>>
+
+fn index_by_position(text: &str) -> Vec<Edit> {
+    struct At(String, syn::Type);
+    impl syn::visit_mut::VisitMut for At {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            let now = toks(t);
+            if now == self.0 {
+                *t = syn::parse_quote!(usize);
+            } else if now == format!("{} :: Output", self.0) {
+                *t = self.1.clone();
+            } else {
+                syn::visit_mut::visit_type_mut(self, t);
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        let Some((_, tr, _)) = &i.trait_ else { continue };
+        if !tr.segments.last().is_some_and(|s| s.ident == "Index" || s.ident == "IndexMut") || crate::uyum::off_in_rattle(&i.attrs) {
+            continue;
+        }
+        // Tek sınırı `SliceIndex<[X]>` olan tip parametresi.
+        let found = i.generics.type_params().find_map(|p| {
+            let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().collect::<Vec<_>>()[..] else { return None };
+            let last = b.path.segments.last().filter(|s| s.ident == "SliceIndex")?;
+            let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
+            let Some(syn::GenericArgument::Type(syn::Type::Slice(x))) = a.args.first() else { return None };
+            Some((p.ident.to_string(), (*x.elem).clone()))
+        });
+        let Some((name, elem)) = found else { continue };
+        let mut twin = i.clone();
+        twin.generics.params = twin.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == name)).collect();
+        let mut at = At(name, elem);
+        syn::visit_mut::VisitMut::visit_item_impl_mut(&mut at, &mut twin);
+        let r = i.span().byte_range();
+        out.push((r.clone(), format!("#[cfg(not(feature = \"rattle\"))]\n{}\n#[cfg(feature = \"rattle\")]\n{}", &text[r], toks(&twin))));
+    }
+    out
+}
+
 // ---------------------------------------------------------------- union ile dönüştürme
 
 fn union_transmutes(text: &str) -> Vec<Edit> {
@@ -276,6 +524,34 @@ mod tests {
     fn acik_donusum() {
         let t = done(open_casts, "fn f(p: *const u8) { g(p.add(1) as *const _); h(&x as *mut _); k(p as *const u8); }");
         assert!(t.contains("g(p.add(1).cast())") && t.contains("h((&x).cast())") && t.contains("p as *const u8"), "{t}");
+    }
+
+    #[test]
+    fn text_given_to_serde() {
+        let t = done(text_as_value, "fn f(m: &mut M, k: &'static str, n: u8) { m.serialize_entry(k, n); S::serialize_field(m, k, \"x\"); m.serialize_field(k, &n); m.serialize_key(\"a\") }");
+        assert_eq!(t, "fn f(m: &mut M, k: &'static str, n: u8) { m.serialize_entry(&k, n); S::serialize_field(m, k, &\"x\"); m.serialize_field(k, &n); m.serialize_key(&\"a\") }");
+    }
+
+    #[test]
+    fn lookup_takes_the_reference_itself() {
+        let t = done(looked_up_by_reference, "impl<K, V> Map<K, V> { pub fn get<Q>(&self, key: &Q) -> Option<&V> where K: Borrow<Q>, Q: ?Sized + Ord + Hash { self.map.get(key) } }");
+        assert!(t.contains("pub fn get < Q > (& self , key : Q) -> Option < & V > where Q : :: std :: lang :: rust :: collections :: LooseComparable < K >"), "{t}");
+        let t = done(looked_up_by_reference, "impl<K, V, Q> Index<&Q> for Map<K, V> where K: Borrow<Q> + Ord, Q: ?Sized + Ord { type Output = V; fn index(&self, i: &Q) -> &V { self.map.index(i) } }");
+        assert!(t.contains("Index < Q > for Map < K , V > where K : Ord , Q : ") && t.contains("i : Q)"), "{t}");
+        assert_eq!(done(looked_up_by_reference, "impl M { fn f<Q>(&self, q: &Q) where K: Borrow<Q>, Q: Ord {} }").matches("fn f").count(), 1);
+    }
+
+    #[test]
+    fn index_only_by_position() {
+        let t = done(index_by_position, "impl<'i, I: SliceIndex<[V<'i>]>> Index<I> for A<'i> { type Output = I::Output; fn index(&self, index: I) -> &I::Output { &self.0[index] } }");
+        assert!(t.contains("impl < 'i > Index < usize > for A < 'i > { type Output = V < 'i > ; fn index (& self , index : usize) -> & V < 'i > "), "{t}");
+        assert!(t.starts_with("#[cfg(not(feature = \"rattle\"))]"), "{t}");
+    }
+
+    #[test]
+    fn struct_named_by_associated_type() {
+        let t = done(named_by_associated_type, "impl Add for S { type Output = a::B<u8>; fn add(self) -> Self::Output { Self::Output { x: 1 } } }");
+        assert!(t.contains("-> Self::Output { a::B { x: 1 } }"), "{t}");
     }
 
     #[test]

@@ -3,6 +3,9 @@
 //! `Box` için de aynı: Rattle'da `Box<str>` (`BoxStr`), `Box<[U]>` (`BoxSlice`), `Box<Path>`/`OsStr`/`CStr`
 //! ayrı tipler; genel `impl<T: ?Sized> Tr for Box<T>` yalnız boyutlu `T`'yi kapsar.
 //!
+//! `&'a T` için de: `T: ?Sized` olsa bile Rattle'da tip parametresi `str` ya da dilim olamaz, o yüzden `&str` ve `&[U]`
+//! kendi impl'ini alır (serde'nin `Serialize for &T`'si).
+//!
 //! Rattle'da `Cow` tek genel tip değil: `T`'nin biçimine göre ayrı (`Cow<'a, str>` → `CowStr`, `Cow<'a, [U]>` →
 //! `CowSlice`, boyutlu `T` → `CowSized`, `Cow<'a, Path>` → `CowPath`, `OsStr`, `CStr` aynı yolla). Bu yüzden
 //! `impl<'a, T: ?Sized + ToOwned + ..> Tr for Cow<'a, T>` Rattle'da yazılamaz. Kural: asıl impl Rattle derlemesinde
@@ -36,7 +39,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             .iter()
             .filter(|f| !is_shell(&f.display().to_string()))
             .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-            .filter(|(_, t)| t.contains("Cow<") || t.contains("Box<"))
+            .filter(|(_, t)| t.contains("Cow<") || t.contains("Box<") || t.contains("?Sized"))
             .collect();
         if originals.is_empty() {
             continue;
@@ -51,6 +54,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let macros = crate::acici::crate_macros(&files);
         let crate_text: String = files.iter().filter_map(|f| fs::read_to_string(f).ok()).collect::<Vec<_>>().join("\n");
         let mut done = None;
+        let mut tried = false;
         for forms in tries {
             let mut n = 0;
             for (f, text) in &originals {
@@ -64,6 +68,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             if n == 0 {
                 break;
             }
+            tried = true;
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
             if std::env::var("R2R_GERI_ALMA").is_ok() || crate::sabit::checks_ok(root, &c.pkg) {
                 done = Some((n, forms.len()));
@@ -79,9 +84,9 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             fs::write(&lib, t).ok();
         }
         match done {
-            Some((n, k)) => out.push(format!("{}: {n} genel `Cow`/`Box` impl'i (`T: ?Sized`) Rattle'da {k} biçime ayrıldı", c.name)),
-            None if originals.iter().any(|(_, t)| !impls(t).is_empty()) => {
-                out.push(format!("{}: genel `Cow`/`Box` impl'i biçimlere ayrılamadı (derlenmedi), dokunulmadı", c.name))
+            Some((n, k)) => out.push(format!("{}: {n} genel `Cow`/`Box`/`&T` impl'i (`T: ?Sized`) Rattle'da {k} biçime ayrıldı", c.name)),
+            None if tried => {
+                out.push(format!("{}: genel `Cow`/`Box`/`&T` impl'i biçimlere ayrılamadı (derlenmedi), dokunulmadı", c.name))
             }
             None => {}
         }
@@ -89,10 +94,10 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out
 }
 
-/// Öğe yerindeki, genel `Cow`/`Box` impl'i üreten yerel makro çağrılarını açar.
+/// Öğe yerindeki, genel `Cow`/`Box`/`&T` impl'i üreten yerel makro çağrılarını açar.
 fn open_cow_macros(text: &str, macros: &HashMap<String, crate::acici::Macro>) -> (String, usize) {
     crate::acici::open_calls(text, macros, "Rattle'ın `Cow`/`Box` biçimleri için", &|tokens, file| {
-        (tokens.contains("forCow<") || tokens.contains("forBox<"))
+        (tokens.contains("forCow<") || tokens.contains("forBox<") || tokens.contains("for&"))
             && !impls(&quote::ToTokens::to_token_stream(file).to_string()).is_empty()
     })
 }
@@ -123,15 +128,20 @@ fn collect(items: &[syn::Item], v: &mut Vec<(syn::ItemImpl, String)>) {
     }
 }
 
-/// `Cow<'a, T>` (T impl'in tip parametresi, `?Sized`) ise `T`.
+/// `Cow<'a, T>`, `Box<T>` ya da `&'a T` (T impl'in tip parametresi, `?Sized`) ise `T`.
 fn cow_param(i: &syn::ItemImpl) -> Option<String> {
-    let syn::Type::Path(p) = &*i.self_ty else { return None };
-    let last = p.path.segments.last()?;
-    if last.ident != "Cow" && last.ident != "Box" {
-        return None;
-    }
-    let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
-    let ty = a.args.iter().find_map(|g| if let syn::GenericArgument::Type(t) = g { Some(t) } else { None })?;
+    let ty = match &*i.self_ty {
+        syn::Type::Path(p) => {
+            let last = p.path.segments.last()?;
+            if last.ident != "Cow" && last.ident != "Box" {
+                return None;
+            }
+            let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
+            a.args.iter().find_map(|g| if let syn::GenericArgument::Type(t) = g { Some(t) } else { None })?
+        }
+        syn::Type::Reference(r) => &*r.elem,
+        _ => return None,
+    };
     let syn::Type::Path(tp) = ty else { return None };
     let name = tp.path.get_ident()?.to_string();
     let param = i.generics.type_params().find(|t| t.ident == name)?;
@@ -155,8 +165,18 @@ fn rewrite(text: &str, forms: &[usize], crate_text: &str) -> (String, usize) {
     for (imp, t) in &found {
         let mut twins = vec![];
         let traits = bound_traits(imp, t);
+        // `&T`: tip parametresi Rattle'da `str` ya da dilim olamaz, `&str` ve `&[U]` ayrı yazılır. `&Path`, `&OsStr` ve
+        // `&CStr`'ı `rewrite_unsized_impls` yazar. Crate'te ikisinden birinin impl'i yoksa asıl impl yeter.
+        let by_ref = matches!(&*imp.self_ty, syn::Type::Reference(_));
+        if by_ref && !["str", "["].iter().any(|tok| !traits.is_empty() && traits.iter().all(|tr| has_impl(crate_text, tr, tok))) {
+            continue;
+        }
         for &k in forms {
-            let (name, form, owned, _) = FORMS[k];
+            let (name, form, owned, ref_only) = FORMS[k];
+            // `&mut str` Rattle'da yok.
+            if by_ref && (ref_only || name == "str" && matches!(&*imp.self_ty, syn::Type::Reference(r) if r.mutability.is_some())) {
+                continue;
+            }
             // Somut biçim yalnız `T`'nin sınırları o biçim için crate'te gerçekten uygulanmışsa (log'un
             // `impl<T: ?Sized + Log> Log for Box<T>`'i: `str: Log` yok → `Box<str>` biçimi yazılmaz).
             let tok = match name { "str" => Some("str"), "dilim" => Some("["), "Path" => Some("Path"), "OsStr" => Some("OsStr"), "CStr" => Some("CStr"), _ => None };
@@ -354,7 +374,13 @@ fn instance(imp: &syn::ItemImpl, t: &str, name: &str, form: &str, owned: &str, c
     if FORMS.iter().any(|f| f.0 == name && f.3) {
         // Rattle'da `Path`/`OsStr`/`CStr` tip değil, impl'leri referansta (`rewrite_unsized_impls`):
         // `(**self).m()` → `(&**self).m()` (Rust'ta da `&T` impl'iyle aynı sonuç).
-        body = body.replace("(* * self) .", "(& * * self) .");
+        // Rattle'da `Cow<OsStr>`'ın `Deref`'i yok: iki hâli ayrı ayrı açılır.
+        let form = if cow && name == "OsStr" {
+            "(& match self { Cow :: Borrowed (it) => * it , Cow :: Owned (it) => it . as_os_str () , }) ."
+        } else {
+            "(& * * self) ."
+        };
+        body = body.replace("(* * self) .", form);
     }
     Some(format!("// rattle-tr: Rattle'da `Cow`/`Box` biçim biçim ayrı tip; asıl genel impl'in `{name}` biçimi (rust2rattle).\n{body}"))
 }
@@ -362,6 +388,19 @@ fn instance(imp: &syn::ItemImpl, t: &str, name: &str, form: &str, owned: &str, c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_impl_is_split_for_str_and_slices() {
+        let base = "impl Tr for str {}\nimpl<U: Tr> Tr for [U] {}\n";
+        let src = "impl<'a, T> Tr for &'a T where T: ?Sized + Tr { fn go(&self) { (**self).go() } }\n";
+        let (out, n) = rewrite(src, &[0, 1, 2, 3, 4, 5], &format!("{base}{src}"));
+        assert_eq!(n, 1);
+        for form in ["& 'a str", "& 'a [__R2rU]", "& 'a __R2rT"] {
+            assert!(out.contains(&format!("Tr for {form} ")), "{form}: {out}");
+        }
+        assert!(!out.contains("Path"), "{out}");
+        assert_eq!(rewrite(src, &[0, 1, 2], src).1, 0); // `str`'ın kendi impl'i yok: ayırmaya gerek yok
+    }
 
     #[test]
     fn serde_cow() {
