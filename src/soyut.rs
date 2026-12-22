@@ -193,6 +193,8 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
                 let body = target_paths(&raw, &param)
                     .replace("self.deref_mut()", "(&mut **self)")
                     .replace("self.deref()", "(&**self)");
+                // `Pin::as_ref` Rattle'ın `PinBox`'ında yok; `Deref` ikisinde de var (http-body).
+                let body = if pinned { body.replace("self.as_ref().", "(**self).") } else { body };
                 let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
                 let tr = target_paths(&toks(&i.trait_.as_ref().unwrap().1), &param);
                 let un = if i.unsafety.is_some() { "unsafe " } else { "" };

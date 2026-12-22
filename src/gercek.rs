@@ -28,7 +28,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(downcast_bounds, "hata tipine geri dönen genel yöntem Rattle'da `NotGeneric` sınırıyla");
     rule(readme_tests, "belge sınaması makrosu Rattle'da kapalı");
     rule(cow_impls, "genel `Cow<T>` impl'i Rattle'da `Cow<str>` için");
-    rule(primitive_str, "`core::primitive::str` yerine düz `str`");
+    rule(primitive_str, "`core::primitive::str` takma adı yerine düz `str`");
+    rule(type_name_tests, "tip adının metnini karşılaştıran test Rattle'da kapalı (`type_name`'in biçimi garanti değil)");
     out.extend(each_crate(root, reflexive_try_from));
     out
 }
@@ -315,13 +316,34 @@ fn cow_impls(text: &str) -> Vec<Edit> {
     out
 }
 
-/// `pub type str = core::primitive::str;` (syn): Rattle'ın `primitive`'inde `str` yok; adı gölgelenmeyen bir modülden alınır.
+/// `fn test_extensions() { struct MyType; .. dbg == "{http::extensions::test_extensions::MyType, i32}" }` (http):
+/// fonksiyon içindeki tipin adı Rattle'da fonksiyonun adını taşımıyor.
+fn type_name_tests(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    all_items(&ast)
+        .iter()
+        .filter_map(|i| {
+            let syn::Item::Fn(f) = i else { return None };
+            let test = f.attrs.iter().any(|a| a.path().is_ident("test"));
+            let body = src(text, &f.block);
+            let named = body.split('"').skip(1).step_by(2).any(|lit| lit.contains(&format!("::{}::", f.sig.ident)));
+            let at = start_of(&f.attrs, f.span());
+            (test && named && !off_in_rattle(&f.attrs)).then(|| (at..at, "#[cfg(not(feature = \"rattle\"))]\n".to_string()))
+        })
+        .collect()
+}
+
+/// `pub type str = core::primitive::str;` ve makrolarda `&'static $crate::__private::str` (syn): Rattle'da boyutsuz
+/// tipe takma ad verilemez. Takma ad orada kapanır, makrolar `str`'yi doğrudan yazar.
 fn primitive_str(text: &str) -> Vec<Edit> {
-    let pat = "core::primitive::str;";
-    let mut out: Vec<Edit> = text.match_indices(pat).map(|(at, _)| (at..at + pat.len(), "r2r_ilkel::Str;".to_string())).collect();
-    if !out.is_empty() {
-        out.push((text.len()..text.len(), "\n#[doc(hidden)]\nmod r2r_ilkel {\n    pub type Str = str;\n}\n".into()));
-    }
+    let alias = "pub type str = core::primitive::str;";
+    let mut out: Vec<Edit> = text.match_indices(alias).map(|(at, _)| (at..at, "#[cfg(not(feature = \"rattle\"))]\n".to_string())).collect();
+    let used = "$crate::__private::str";
+    out.extend(
+        text.match_indices(used)
+            .filter(|(at, _)| !text[at + used.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':'))
+            .map(|(at, _)| (at..at + used.len(), "str".to_string())),
+    );
     out
 }
 
