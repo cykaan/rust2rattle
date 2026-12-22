@@ -22,6 +22,33 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out
 }
 
+/// `#![deny(warnings)]` (http): Rattle biçiminde kalan zararsız bir uyarı (gereksiz `unsafe`) hataya dönmesin.
+/// Rust'taki denetim aynen kalır.
+pub(crate) fn deny_only_in_rust(root: &Path) -> Vec<String> {
+    each_crate(root, |before, li, attempt| {
+        let ast = parse(&before[li].1)?;
+        let edits: Vec<Edit> = ast
+            .attrs
+            .iter()
+            .filter(|a| a.path().is_ident("deny") && toks(a).split(|c: char| !c.is_alphanumeric()).any(|w| w == "warnings"))
+            .filter_map(|a| {
+                let r = a.meta.span().byte_range();
+                let meta = before[li].1.get(r.clone())?;
+                Some((r, format!("cfg_attr(not(feature = \"rattle\"), {meta})")))
+            })
+            .collect();
+        if edits.is_empty() {
+            return None;
+        }
+        let mut texts = before.clone();
+        texts[li].1 = apply(&before[li].1, edits);
+        if !attempt(&texts) {
+            return Some(Err("`deny(warnings)` Rust'a ayrılamadı"));
+        }
+        Some(Ok("`deny(warnings)` yalnız Rust derlemesinde (Rattle biçiminde zararsız uyarılar kalabilir)".into()))
+    })
+}
+
 /// Önce hepsini birden dener; olmazsa tek tek, derlenenler kalır.
 fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>, what: &str) -> Outcome {
     let found: Vec<Vec<Edit>> = before.iter().map(|(_, t)| find(t)).collect();

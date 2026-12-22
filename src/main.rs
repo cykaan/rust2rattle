@@ -7,6 +7,7 @@
 //! Her komutun İngilizce adı da var: shell (kabukla), thin (incelt), check (uyum), bridge (kopru);
 //! seçenekler: --target (--hedef), --ported (--var).
 //! `rust2rattle port --rattle <rattle-tr> <proje>`: hepsi bir arada; sonunda Rattle'da (Bazel) derlenmeye hazır proje.
+//! `rust2rattle sargi <proje>`: yalnız `struct X([T])` kuralını dener (geliştirirken).
 //! `rust2rattle tipyaz [--hedef <hedef>] <proje>`: `as *const _` / `as *mut _` dönüşümlerine hedef tipi yazar, `fork()`/`try_fork()` çağrılarını `from_rng` yapar (rust-analyzer).
 //! `rust2rattle betik <proje>`: derleme betiğini bir kez çalıştırır, açtığı `cfg`'leri `rattle` özelliğine bağlar.
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
@@ -28,6 +29,7 @@ mod kapat;
 mod kapi;
 mod kismi;
 mod komut;
+mod kiyas;
 mod kopru;
 mod kuresel;
 mod makro;
@@ -38,6 +40,7 @@ mod acici;
 mod dilim;
 mod duz;
 mod esit;
+mod sargi;
 mod inek;
 mod sabit;
 mod sistem;
@@ -220,6 +223,17 @@ fn main() {
     if args.first().is_some_and(|a| a == "betik") {
         let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
         for line in betik::run(&root) {
+            println!("{line}");
+        }
+        return;
+    }
+    // Tek kuralı, port'un geri kalanı olmadan dener (geliştirirken).
+    if args.first().is_some_and(|a| a == "sargi") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)) {
             println!("{line}");
         }
         return;
