@@ -170,14 +170,16 @@ undefined behaviour, went through with no hand-written contracts.
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
 | serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
-| rand_core | yes | — | yes | `SeedableRng::fork`/`try_fork` are left out of the Rattle build: the prover can't yet pass on a bound that may outlive its type |
+| rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type |
 | rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
 | regex-syntax 0.8.12 (the real regex chain) | yes | yes | not yet | aho-corasick, regex-automata and regex 1.x port too; their Rattle builds wait for the next compiler build |
 | base64 0.23.1 | yes | yes | not yet | `simd-unsafe` left off |
 | scopeguard | yes | yes | not yet | |
-| foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21 Dec 2026 |
+| hashbrown 0.17.2, anyhow 1.0.105, log 0.4.35, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
+| rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
+| thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 49 crates so far, live in
+The ported libraries, 51 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).

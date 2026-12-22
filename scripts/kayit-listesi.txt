@@ -13,3 +13,4 @@ hashbrown 0.17.2 -
 rand 0.10.5 -
 serde 1.0.230 std
 base64 0.23.1 -
+rand_core 0.10.1 -
