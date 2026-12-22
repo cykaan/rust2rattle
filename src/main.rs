@@ -19,6 +19,7 @@ use syn::visit::{self, Visit};
 
 mod ayikla;
 mod betik;
+mod bicim;
 mod incelt;
 mod kabukla;
 mod kalici;
@@ -30,6 +31,7 @@ mod makro;
 mod port;
 mod acici;
 mod dilim;
+mod duz;
 mod inek;
 mod sabit;
 mod sistem;
@@ -230,6 +232,23 @@ fn main() {
         }
         return;
     }
+    if let Some(i) = args.iter().position(|a| a == "--serde") {
+        if let Some(d) = args.get(i + 1) {
+            let _ = bicim::SERDE.set(PathBuf::from(d));
+        }
+        args.drain(i..(i + 2).min(args.len()));
+    }
+    if args.first().is_some_and(|a| a == "bicim") {
+        let (Some(root), Some(serde)) = (args.get(1), bicim::SERDE.get()) else {
+            eprintln!("usage / kullanım: rust2rattle bicim --serde <serde> <project>");
+            std::process::exit(2);
+        };
+        let root = fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
+        for line in bicim::run(&root, serde) {
+            println!("{line}");
+        }
+        return;
+    }
     if args.first().is_some_and(|a| a == "port") {
         if let Some(i) = args.iter().position(|a| a == "--kismi") {
             args.remove(i);
@@ -267,7 +286,7 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] <project>"
             );
             std::process::exit(2);
         };

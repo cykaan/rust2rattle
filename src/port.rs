@@ -100,6 +100,11 @@ pub(crate) fn run(
             Err(e) => gated.push(format!("`{}`: serde türetmeleri açılamadı: {e}", c.name)),
         }
     }
+    // Kendi biçimini yazan crate'ler (toml, ron …): döngüsü kesilmiş serde varsa ona bağlanır.
+    let serde = crate::bicim::SERDE.get().cloned().unwrap_or_else(|| rattle.join("kutuphaneler"));
+    if crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some() {
+        gated.extend(crate::bicim::run(&root, &serde));
+    }
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
     // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
