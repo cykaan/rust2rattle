@@ -514,43 +514,127 @@ fn deref_to_dyn(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> 
 // ---------------------------------------------------------------- boyutsuz trait argümanı
 
 /// `impl AsRef<dyn StdError> for Error`, `impl PartialEq<str> for Value`: "`str`, a slice or a `dyn` as an argument
-/// of this trait". Karşılığı yok; impl Rattle derlemesinde kapanır. `AsRef<str>`/`AsRef<[T]>` Rattle'da var.
+/// of this trait". `AsRef<dyn ..>`/`AsMut<dyn ..>` yerine Rattle'da tipin kendi `as_ref`/`as_mut` yöntemi yazılır
+/// (Rattle'ın kendi `Box`'ındaki gibi): `hata.as_ref()` aynen çalışır, sonuç daha az sınırlı `dyn`'e kendiliğinden
+/// döner. `T: AsRef<dyn ..>` sınırını Rattle'da zaten hiçbir kod yazamaz. Ötekiler kapanır.
+/// `AsRef<str>`/`AsRef<[T]>` Rattle'da var.
 fn unsized_trait_args(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    let mut texts = before.clone();
-    let mut what = BTreeSet::new();
-    for (_, t) in &mut texts {
-        let Ok(ast) = syn::parse_file(t) else { continue };
-        let mut items = vec![];
-        items_deep(&ast.items, &mut items);
-        let mut edits: Vec<Edit> = vec![];
-        for it in items {
-            let syn::Item::Impl(i) = it else { continue };
-            let Some(s) = i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()) else { continue };
-            let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
-            let compares = s.ident == "PartialEq" || s.ident == "PartialOrd";
-            let refused = a.args.iter().any(|x| match x {
-                syn::GenericArgument::Type(syn::Type::TraitObject(_)) => true,
-                syn::GenericArgument::Type(syn::Type::Slice(_)) => compares,
-                syn::GenericArgument::Type(syn::Type::Path(p)) => compares && p.path.is_ident("str"),
-                _ => false,
-            });
-            if !refused || off_in_rattle(&i.attrs) {
-                continue;
+    let own_methods: HashSet<(String, String)> = before
+        .iter()
+        .filter_map(|(_, t)| syn::parse_file(t).ok())
+        .flat_map(|ast| {
+            let mut items = vec![];
+            items_deep(&ast.items, &mut items);
+            items
+                .into_iter()
+                .filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None })
+                .filter(|i| i.trait_.is_none())
+                .flat_map(|i| {
+                    let ty = toks(&i.self_ty);
+                    i.items.iter().filter_map(move |x| match x {
+                        syn::ImplItem::Fn(f) => Some((ty.clone(), f.sig.ident.to_string())),
+                        _ => None,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    // `methods`: yöntem de yazılsın mı. Döner: metinler, yöntemi yazılanlar, yalnız kapananlar.
+    let build = |rust: &str, rattle: &str, methods: bool| {
+        let mut texts = before.clone();
+        let (mut kept, mut closed) = (BTreeSet::new(), BTreeSet::new());
+        for (_, t) in &mut texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            let mut items = vec![];
+            items_deep(&ast.items, &mut items);
+            let mut edits: Vec<Edit> = vec![];
+            // (tip, trait) → (sınırlar, impl)
+            let mut dyns: BTreeMap<(String, String), Vec<(BTreeSet<String>, &syn::ItemImpl)>> = BTreeMap::new();
+            for it in items {
+                let syn::Item::Impl(i) = it else { continue };
+                let Some(s) = i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()) else { continue };
+                let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
+                let compares = s.ident == "PartialEq" || s.ident == "PartialOrd";
+                let views = s.ident == "AsRef" || s.ident == "AsMut";
+                let mut object = None;
+                let refused = a.args.iter().any(|x| match x {
+                    syn::GenericArgument::Type(syn::Type::TraitObject(d)) => {
+                        object = Some(d);
+                        true
+                    }
+                    syn::GenericArgument::Type(syn::Type::Slice(_)) => compares,
+                    syn::GenericArgument::Type(syn::Type::Path(p)) => compares && p.path.is_ident("str"),
+                    _ => false,
+                });
+                if !refused || off_in_rattle(&i.attrs) {
+                    continue;
+                }
+                let ty = toks(&i.self_ty);
+                let method = if s.ident == "AsRef" { "as_ref" } else { "as_mut" };
+                let mut has_twin = false;
+                if let Some(d) = object
+                    && methods
+                    && views
+                    && !own_methods.contains(&(ty.clone(), method.to_string()))
+                {
+                    let bounds = d.bounds.iter().map(toks).filter(|b| b != "'static").collect();
+                    dyns.entry((ty.clone(), method.to_string())).or_default().push((bounds, i));
+                    has_twin = true;
+                }
+                let what = format!("`{}` for `{ty}`", toks(s).replace(" < ", "<").replace(" >", ">"));
+                if has_twin { kept.insert(what) } else { closed.insert(what) };
+                let r = i.span().byte_range().start;
+                let first = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
+                edits.push((first..first, format!("{rust} // rattle-tr: Rattle boyutsuz tipi bu trait'in argümanı olarak almıyor\n")));
             }
-            what.insert(format!("`{}` for `{}`", toks(s).replace(" < ", "<").replace(" >", ">"), toks(&i.self_ty)));
-            let r = i.span().byte_range().start;
-            let first = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
-            edits.push((first..first, format!("{RUST} // rattle-tr: Rattle boyutsuz tipi bu trait'in argümanı olarak almıyor\n")));
+            for ((ty, method), mut impls) in dyns {
+                // En çok sınırı olan (`dyn Error + Send + Sync`) ötekilere de döner; dönmeyen varsa yöntem tek
+                // başına yetmez, ama yine de en geniş olanı yazılır.
+                impls.sort_by_key(|(b, _)| std::cmp::Reverse(b.len()));
+                let widest = &impls[0].0;
+                for (b, i) in &impls {
+                    if !b.is_subset(widest) {
+                        closed.insert(format!("`{method}` for `{ty}` ({})", toks(&i.trait_.as_ref().unwrap().1)));
+                    }
+                }
+                let i = impls[0].1;
+                let Some(f) = i.items.iter().find_map(|x| match x {
+                    syn::ImplItem::Fn(f) if f.sig.ident == method.as_str() => t.get(f.sig.span().byte_range().start..f.block.span().byte_range().end),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let end = i.span().byte_range().end;
+                let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
+                edits.push((
+                    end..end,
+                    format!(
+                        "\n\n// rust2rattle: Rattle'da aynı iş tipin kendi yöntemiyle (trait'in argümanı boyutsuz olamıyor).\n{rattle}\n{attrs}\n\
+                         impl{} {ty} {} {{\n    #[allow(clippy::should_implement_trait)]\n    pub {f}\n}}",
+                        toks(&i.generics),
+                        toks(&i.generics.where_clause)
+                    ),
+                ));
+            }
+            *t = apply(t, edits);
         }
-        *t = apply(t, edits);
-    }
-    if what.is_empty() {
+        (texts, kept, closed)
+    };
+    let list = |s: &BTreeSet<String>| s.iter().cloned().collect::<Vec<_>>().join(", ");
+    let (trial, kept, closed) = build("#[cfg(any())]", "", true);
+    if kept.is_empty() && closed.is_empty() {
         return None;
     }
+    // Yöntemli biçim önce Rust'ta, trait impl'leri kapalıyken denenir: kullanan kod (testler dahil) derlenmeli.
+    if !kept.is_empty() && attempt(&trial) && attempt(&build(RUST, RATTLE, true).0) {
+        let rest = if closed.is_empty() { String::new() } else { format!("; Rattle'da yok, kapalı: {}", list(&closed)) };
+        return Some(Ok(format!("Rattle'da tipin kendi yöntemiyle: {}{rest}", list(&kept))));
+    }
+    let (texts, _, closed) = build(RUST, RATTLE, false);
     if !attempt(&texts) {
         return Some(Err("boyutsuz tip alan trait impl'leri kapatılamadı"));
     }
-    Some(Ok(format!("Rattle'da yok, kapalı: {}", what.into_iter().collect::<Vec<_>>().join(", "))))
+    Some(Ok(format!("Rattle'da yok, kapalı: {}", list(&closed))))
 }
 
 #[cfg(test)]
@@ -617,7 +701,26 @@ mod tests {
             *got.borrow_mut() = x[0].1.clone();
             true
         });
-        assert_eq!(got.borrow().matches("r2r_rustc").count(), 2);
+        assert_eq!(got.borrow().matches(RUST).count(), 2);
         assert!(got.borrow().contains("argümanı olarak almıyor\nimpl PartialEq<str>"));
+    }
+
+    #[test]
+    fn as_ref_dyn_yontemle() {
+        let t = "struct A(u8);\nimpl AsRef<dyn D + Send> for A { fn as_ref(&self) -> &(dyn D + Send + 'static) { &self.0 } }\n\
+                 impl AsRef<dyn D> for A { fn as_ref(&self) -> &(dyn D + 'static) { &self.0 } }\n";
+        let seen = std::cell::RefCell::new(vec![]);
+        let r = unsized_trait_args(&one(t), 0, &|x| {
+            seen.borrow_mut().push(x[0].1.clone());
+            true
+        });
+        assert!(!r.unwrap().unwrap().contains("kapalı"));
+        let seen = seen.borrow();
+        assert_eq!(seen[0].matches("pub fn as_ref(&self) -> &(dyn D + Send + 'static)").count(), 1);
+        assert_eq!((seen[1].matches(RUST).count(), seen[1].matches(RATTLE).count()), (2, 1));
+        syn::parse_file(&seen[1]).unwrap();
+        // Tipin zaten `as_ref`'i varsa yalnız kapanır.
+        let own = format!("{t}impl A {{ fn as_ref(&self) {{}} }}");
+        assert!(unsized_trait_args(&one(&own), 0, &|_| true).unwrap().unwrap().starts_with("Rattle'da yok"));
     }
 }
