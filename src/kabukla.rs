@@ -812,6 +812,8 @@ pub(crate) fn file(
     for n in uses_names(&uses) {
         kept.remove(&n);
     }
+    // `use x::Bound as _` ad vermez (miniz_oxide).
+    kept.remove("_");
     if (ext_glob || own_glob) && !kept.is_empty() {
         let mut by_cfg: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (n, c) in kept {

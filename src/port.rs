@@ -118,6 +118,7 @@ pub(crate) fn run(
         .filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"]))
         .map(|c| c.pkg.clone())
         .collect();
+    let _ = crate::sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).filter(|p| !tests_broken_before.contains(p)).collect());
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::drop_doc_includes(&root));
     gated.extend(crate::ayikla::fix_compile_error_strings(&root));
@@ -146,6 +147,7 @@ pub(crate) fn run(
     if thin {
         gated.extend(crate::tipyaz::run(&root, None));
     }
+    gated.extend(crate::esit::deny_only_in_rust(&root));
     let (closed, templates) = gate_slice_impls(&root);
     gated.extend(closed);
     gated.extend(crate::metin::run(&root));
@@ -156,6 +158,8 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::ref_casts(&root));
     gated.extend(crate::ayikla::slice_ptr_casts(&root));
     gated.extend(crate::esit::run(&root));
+    gated.extend(crate::sargi::run(&root));
+    gated.extend(crate::kiyas::run(&root));
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
     gated.extend(crate::sabit::run(&root));
@@ -288,7 +292,20 @@ pub(crate) fn run(
                 (false, false) => vec![],
             };
             args.extend(extra.iter().copied());
-            let ok = cargo_ok(&root, &i.pkg, &args);
+            let mut ok = cargo_ok(&root, &i.pkg, &args);
+            // `tests/` Rattle'a girmez; Rust'taki boyutsuz biçimi çağırıyorsa (`&mut UninitSlice`, `Bytes == [u8]`)
+            // Rattle özelliğiyle derlenmeyebilir. Kütüphane ve iç testleri derleniyorsa yeter, ama yazılır.
+            if !ok && tests_too && extra.iter().any(|e| e.split(',').any(|f| f == "rattle")) {
+                let mut inner = vec!["--lib", "--profile", "test"];
+                inner.extend(extra.iter().copied());
+                if cargo_ok(&root, &i.pkg, &inner) && cargo_ok(&root, &i.pkg, &extra) {
+                    ok = true;
+                    let note = "`tests/` klasörü Rattle biçiminde derlenmiyor (boyutsuz tipli API orada farklı)";
+                    if !i.checked.iter().any(|c| c == note) {
+                        i.checked.push(note.into());
+                    }
+                }
+            }
             let what = if extra.is_empty() {
                 "cargo check".to_string()
             } else {

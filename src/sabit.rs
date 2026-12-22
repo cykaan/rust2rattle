@@ -185,6 +185,9 @@ fn rewrite_uses(text: &str, types: &HashSet<&str>, names: &HashSet<&str>) -> Str
     out
 }
 
+/// Port başlamadan önce iç testleri derlenen paketler (`port` doldurur).
+pub(crate) static TESTS_BUILT: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
+
 const UNIT: [&str; 3] = ["--lib", "--profile", "test"];
 
 pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
@@ -205,6 +208,8 @@ pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
         && run(&["--features", "rattle"])
         && (chosen.is_empty() || run(&chosen) && run(&[&chosen[..], &["--features", "rattle"]].concat()))
         // Yalnız kütüphanenin iç testleri: `tests/` Rattle'a girmiyor, orada kapalı bir impl'i kullanabilir (quote).
+        // Kuraldan önce derlenen iç testler sonra da derlenmeli; yoksa kural düz Rust'ı bozmuştur.
+        && (run(&UNIT) || !TESTS_BUILT.get().is_some_and(|t| t.contains(pkg)))
         && (!run(&UNIT) || run(&[&UNIT[..], &["--features", "rattle"]].concat()))
 }
 
