@@ -1435,11 +1435,11 @@ fn visitor_uses(ts: TokenStream, name: &str, from: usize, mode: &DeMode, f: &Src
                     visitor_uses(g.stream(), name, from, mode, f, site, edits);
                 }
                 "seq" | "map" | "enum" => {
-                    edits.push((start(&t[i]), end(&t[g_at]), format!("{{ let (__d, __s) = {}; {name}.take({}::de::Take::{}(__d, __s)) }}", (mode.pair)(&arg), f.serde, camel(kind))));
+                    edits.push((start(&t[i]), end(&t[g_at]), format!("{{ let (__d, __s) = {}; {name}.take_whole(__d, __s, {}::de::Whole::{}) }}", (mode.pair)(&arg), f.serde, camel(kind))));
                 }
                 "some" | "newtype_struct" => {
                     let k = if kind == "some" { "some" } else { "newtype" };
-                    edits.push((start(&t[i + 2]), end(&t[g_at]), format!("take({}::de::Take::{}({}))", f.serde, camel(k), (mode.one)(&arg))));
+                    edits.push((start(&t[i + 2]), end(&t[g_at]), format!("take_over({}, {}::de::Over::{})", (mode.one)(&arg), f.serde, camel(k))));
                 }
                 k => {
                     if let Some((a, z)) = fish {
@@ -1713,7 +1713,7 @@ impl Render<'_> {
         let pair = |e: &str| format!("{bol}::__bol({e})");
         let one = |e: &str| e.to_string();
         let known = w.known(parts);
-        let lent = |k: &str, v: &str, n: &str| format!("{{ let (__d, mut __s) = {bol}::__bol({n}); let __o = {v}.take({st}::de::Take::{}Lent(&mut *__d, &mut __s)); {n} = {bol}::__geri(__d, __s); __o }}", camel(k));
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let (__d, mut __s) = {bol}::__bol({n}); let __o = {v}.take_lent(&mut *__d, &mut __s, {st}::de::Walk::{}); {n} = {bol}::__geri(__d, __s); __o }}", camel(k));
         let key = key.filter(|(n, _)| !self.back.contains(&(w.imps[*n].file, w.imps[*n].end, 0)));
         let key_name = key.map(|(_, d)| w.defs[d].name.as_str());
         let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
@@ -1943,7 +1943,7 @@ impl Render<'_> {
         let one = |e: &str| format!("&mut <{place}<'_> as ::core::convert::From<_>>::from({e})");
         let known = w.known(parts);
         let geri = format!("{}::__Geri{id}", im.module);
-        let lent = |k: &str, v: &str, n: &str| format!("{{ let mut __s = <{state}<'_> as ::core::convert::From<_>>::from({n}); let __o = {v}.take({st}::de::Take::{}Lent(&mut {place}::__bos(), &mut __s)); {n} = {geri}::__geri(__s); __o }}", camel(k));
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let mut __s = <{state}<'_> as ::core::convert::From<_>>::from({n}); let __o = {v}.take_lent(&mut {place}::__bos(), &mut __s, {st}::de::Walk::{}); {n} = {geri}::__geri(__s); __o }}", camel(k));
         let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
         let raw = |life: &str| format!("{place}<{}>", if life.is_empty() { "'_" } else { life });
         for (_, _, n) in &members {
