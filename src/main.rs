@@ -425,8 +425,11 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
             local_types: HashSet::new(),
             ext_fields: HashMap::new(),
             enabled: port::default_features(&c.dir).0,
+            from_deps: c.external.clone(),
         };
+        let deps = uyum::dependency_names(&c.dir);
         for (_, ast, ..) in &parsed {
+            uyum::imported_names(ast, &deps, &mut ctx.from_deps);
             let mut t = TypeNames(&mut ctx.local_types, &mut ctx.local_macros);
             t.visit_file(ast);
         }
@@ -1013,6 +1016,9 @@ struct CrateCtx<'a> {
     /// Varsayılanda açık özellikler. Bir kez hesaplanır: hesabı bütün kaynağı çözümler (her fonksiyonda
     /// yinelenince regex-syntax belleği tüketiyordu).
     enabled: Vec<String>,
+    /// Dış crate'ler ve onlardan adıyla alınanlar: `Literal::i8_suffixed` (proc-macro2 makroyla üretiyor) bilinmeyen
+    /// bir std fonksiyonu değil.
+    from_deps: HashSet<String>,
 }
 
 /// Prelude'da olan, glob'dan gelmiş sayılmaması gereken adlar.
@@ -1376,7 +1382,7 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
                 .iter()
                 .map(|s| s.ident.to_string())
                 .collect();
-            if let Some(why) = uyum::unknown_assoc(&segs, library, own, &self.c.external) {
+            if let Some(why) = uyum::unknown_assoc(&segs, library, own, &self.ctx.from_deps) {
                 self.reasons.insert(format!("bilinmeyen fonksiyon: {why}"));
             }
         }

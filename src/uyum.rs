@@ -758,6 +758,26 @@ pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     d.0
 }
 
+/// Bağımlılıkların kodda geçen adları. Kayıttakiler `Crate::external`'dan düşer; burada onlar da var.
+pub(crate) fn dependency_names(dir: &Path) -> HashSet<String> {
+    std::fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("dependencies")?.as_table().map(|d| d.keys().map(|k| k.replace('-', "_")).collect()))
+        .unwrap_or_default()
+}
+
+/// Dosyanın bağımlılıklardan adıyla aldığı her şey (`use proc_macro2::Literal`).
+pub(crate) fn imported_names(ast: &syn::File, deps: &HashSet<String>, out: &mut HashSet<String>) {
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    for it in items {
+        if let syn::Item::Use(u) = it {
+            imported(&u.tree, false, deps, out);
+        }
+    }
+}
+
 fn imported(t: &syn::UseTree, inside: bool, external: &HashSet<String>, out: &mut HashSet<String>) {
     match t {
         syn::UseTree::Path(p) => imported(&p.tree, inside || external.contains(&p.ident.to_string()), external, out),
@@ -781,12 +801,7 @@ pub(crate) fn check(
 ) -> Findings {
     let mut out = Findings::default();
     let (enabled, _, _) = crate::port::default_features(&c.dir);
-    // Kayıttaki bağımlılıklar `external`'dan düşer; adları burada yine gerekir.
-    let deps: HashSet<String> = std::fs::read_to_string(c.dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .and_then(|t| t.get("dependencies")?.as_table().map(|d| d.keys().map(|k| k.replace('-', "_")).collect()))
-        .unwrap_or_default();
+    let deps = dependency_names(&c.dir);
     if c.dir.join("build.rs").exists() && !crate::betik::pinned(&c.dir) {
         out.blockers
             .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
@@ -794,13 +809,7 @@ pub(crate) fn check(
     for (rel, ast) in files.iter().filter(|(rel, _)| !is_shell(rel)) {
         // Dış crate'ten adıyla alınan tipler (`use proc_macro2::Literal`): fonksiyonları o crate'in kaydında.
         let mut external = c.external.clone();
-        let mut items = vec![];
-        crate::dilim::items_deep(&ast.items, &mut items);
-        for it in items {
-            if let syn::Item::Use(u) = it {
-                imported(&u.tree, false, &deps, &mut external);
-            }
-        }
+        imported_names(ast, &deps, &mut external);
         let mut s = Scan {
             file: rel,
             library,

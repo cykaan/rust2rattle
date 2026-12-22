@@ -897,6 +897,7 @@ mod tests {
             local_types: HashSet::new(),
             ext_fields: HashMap::new(),
             enabled: vec![],
+            from_deps: HashSet::new(),
         };
         // Üst modülde de bir `Doing` olabilir; burada dosyanınki geçerli.
         let src = "use super::*;\nenum Doing { A }\nconst _: () = ();\nfn f(d: Doing) { ureq::get(d) }\n";

@@ -459,6 +459,7 @@ mod tests {
             local_types: HashSet::new(),
             ext_fields: HashMap::new(),
             enabled: vec![],
+            from_deps: HashSet::new(),
         };
         let ast = syn::parse_file(
             "use super::*;\nuse clap::Parser;\nimpl Repo { pub fn git(&self, (a, b): (&str, u8)) -> Option<Self> { ureq::x() } }\nfn agent() -> ureq::Agent { x() }\nfn g<F: Fn()>(f: F) { ureq::y(f) }\n#[derive(clap::Args, Clone)]\n#[command(name = \"p\")]\nstruct Cli {\n    /// Ad.\n    #[arg(long)]\n    ad: String,\n}\n",

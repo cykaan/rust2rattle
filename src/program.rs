@@ -58,6 +58,7 @@ fn holds_foreign_types(c: &Crate) -> bool {
         local_types: HashSet::new(),
         ext_fields: HashMap::new(),
         enabled: port::default_features(&c.dir).0,
+        from_deps: c.external.clone(),
     };
     files.iter().filter_map(|f| syn::parse_file(&fs::read_to_string(f).ok()?).ok()).any(|ast| {
         let (imports, globs) = super::imports(&ast);

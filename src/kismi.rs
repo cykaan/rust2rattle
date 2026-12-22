@@ -780,6 +780,7 @@ mod tests {
             local_types: HashSet::new(),
             ext_fields: HashMap::new(),
             enabled: vec![],
+            from_deps: HashSet::new(),
         };
         let src = "struct A {\n    a: u8,\n    /// Yer.\n    at: toml::Value,\n}\nstruct B(toml::Value);\nstruct C(u8, toml::Value);\n#[repr(C)]\nstruct D { a: u8, b: toml::Value }\nenum E {\n    X,\n    Y(toml::Value),\n}\n";
         let ast = syn::parse_file(src).unwrap();
