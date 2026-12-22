@@ -3,7 +3,7 @@
 #
 # Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
 #   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi) ya da "a,b" (--ozellikler a,b).
-#          '#' ile başlayan satırlar atlanır.
+#          '#' ile başlayan satırlar atlanır. "//paket/...": kayıttaki hedefin kendisi (kutuphaneler/ içinde).
 #   std hedefi: rattle/ içinden ayrıca denenecek Bazel hedefleri (ör. //tests/library/paths:boxed_text_test).
 # Çıktı dizini: simdi (şu an ne yapılıyor), adim ("bitti"), kurulum, <ad>.port, <ad>.bazel, <ad>.hatalar,
 #   ozet.txt (tablo), hatalar.txt (her crate'in ilk hataları konumlarıyla). Ağ üzerinden okunacak şekilde düz metin.
@@ -49,6 +49,16 @@ D=$S/kaynak; mkdir -p "$D"
 grep -v '^\s*#' "$L" | while read -r ad v oz; do
   [ -z "$ad" ] && continue
   echo "$ad" > "$S/simdi"
+  # "//paket/..." satırı: kayıttaki (kutuphaneler/) hedefin kendisi; bir girdi değişince ona bağlı olanları sınamak için.
+  case "$ad" in //*)
+    k=kayit_$(echo "$ad" | tr '/:.' '___' | sed 's/^_*//; s/_*$//')
+    # Kayıt tek başına bir modül; bayrakları daha önce çevrilmiş bir crate'ten alır (liste sırası: önce crate'ler).
+    for b in .bazelrc .bazelversion; do [ -f "$R/kutuphaneler/$b" ] || cp "$(ls -d "$D"/*/$b | head -1)" "$R/kutuphaneler/"; done
+    (cd "$R/kutuphaneler" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors "$ad") > "$S/$k.bazel" 2>&1
+    echo "bazel çıkış: $?" >> "$S/$k.bazel"
+    hatalar "$S/$k.bazel" > "$S/$k.hatalar"
+    continue ;;
+  esac
   rm -rf "$D/$ad-$v"
   if ! curl -fsSL -A "rattle-ready (github.com/cykaan/rattle-ready)" "https://static.crates.io/crates/$ad/$ad-$v.crate" | tar xz -C "$D"; then
     echo "indirilemedi" > "$S/$ad.port"; continue
