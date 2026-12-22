@@ -34,7 +34,9 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(type_name_tests, "tip adının metnini karşılaştıran test Rattle'da kapalı (`type_name`'in biçimi garanti değil)");
     rule(moved_out_of_boxes, "kutudan desenle taşıma `match` ile (öbür dal değeri geri koyar)");
     rule(named_tokens, "adın metinle karşılaştırması başvurusuz");
-    rule(ordered_blankets, "`Ord` isteyen genel impl'e `Eq` de yazıldı");
+    rule(supertraits_of_blankets, "genel impl'e üst trait'i sınır olarak yazıldı");
+    rule(sized_outputs, "ilişkili tipte gereksiz `Sized` sınırı kaldırıldı");
+    rule(old_names, "`LayoutErr` yeni adıyla");
     out.extend(each_crate(root, text_tails));
     out.extend(each_crate(root, unreadable_items));
     out.extend(each_crate(root, undropped_objects));
@@ -537,25 +539,75 @@ fn named_tokens(text: &str) -> Vec<Edit> {
     v.2
 }
 
-/// `impl<Q: Ord, K: Borrow<Q>> Comparable<K> for Q` (equivalent), `Comparable: Equivalent` ve `Equivalent`'ın genel impl'i
-/// `Q: Eq` ister: Rattle bunu `Ord`'dan çıkaramıyor, açıkça yazılır.
-fn ordered_blankets(text: &str) -> Vec<Edit> {
+/// `impl<Q: Ord, K: Borrow<Q>> Comparable<K> for Q` (equivalent), `trait Comparable<K>: Equivalent<K>` ve `Equivalent`'ın
+/// kendi genel impl'i: Rattle üst trait'i öteki genel impl'den bulamıyor, sınır olarak açıkça yazılır (Rust'ta hep doğru).
+fn supertraits_of_blankets(text: &str) -> Vec<Edit> {
     let Some(ast) = parse(text) else { return vec![] };
-    all_items(&ast)
+    let items = all_items(&ast);
+    // Tip parametresinin kendisine yazılmış genel impl'in trait'i ve parametresi.
+    let blanket = |i: &syn::ItemImpl| {
+        let me = toks(&i.self_ty);
+        let s = i.trait_.as_ref()?.1.segments.last()?.clone();
+        i.generics.type_params().any(|p| p.ident == me.as_str()).then_some((s, me))
+    };
+    let general: BTreeSet<String> = items.iter().filter_map(|i| if let syn::Item::Impl(i) = i { blanket(i).map(|b| b.0.ident.to_string()) } else { None }).collect();
+    items
         .iter()
         .filter_map(|i| {
             let syn::Item::Impl(i) = i else { return None };
-            let me = toks(&i.self_ty);
-            i.trait_.as_ref()?;
-            if !i.generics.type_params().any(|p| p.ident == me.as_str()) {
-                return None;
-            }
-            i.generics.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| {
-                let syn::WherePredicate::Type(t) = p else { return None };
-                let end = t.bounds.span().byte_range().end;
-                (toks(&t.bounded_ty) == me && toks(&t.bounds) == "Ord").then(|| (end..end, " + Eq".to_string()))
-            })
+            let (tr, me) = blanket(i)?;
+            let decl = items.iter().find_map(|d| if let syn::Item::Trait(d) = d { (d.ident == tr.ident).then_some(d) } else { None })?;
+            let above = decl.supertraits.iter().find_map(|b| {
+                let syn::TypeParamBound::Trait(b) = b else { return None };
+                let s = b.path.segments.last()?;
+                (general.contains(&s.ident.to_string()) && toks(&s.arguments) == toks(&tr.arguments)).then(|| toks(b))
+            })?;
+            let last = i.generics.where_clause.as_ref()?.predicates.last()?.span().byte_range().end;
+            Some((last..last, format!(",\n    {me}: {above}")))
         })
+        .collect()
+}
+
+/// `where Vec<I::Item>: Index<J>, I::Item: Sized` ya da `Vec<T>: Sized`: Rattle'da her tipin boyu var, `Sized` yalnız düz
+/// sınırda yazılabilir. Parametrenin kendisine ait olmayan `Sized` zaten doğrudur; koşuldan çıkar.
+fn sized_outputs(text: &str) -> Vec<Edit> {
+    struct V(Vec<Edit>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_where_clause(&mut self, w: &'ast syn::WhereClause) {
+            for pair in w.predicates.pairs() {
+                let syn::WherePredicate::Type(t) = pair.value() else { continue };
+                let plain = matches!(&t.bounded_ty, syn::Type::Path(p) if p.path.get_ident().is_some());
+                if plain || t.lifetimes.is_some() {
+                    continue;
+                }
+                let sized = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(b) if matches!(b.modifier, syn::TraitBoundModifier::None) && b.path.is_ident("Sized"));
+                if !t.bounds.iter().any(sized) {
+                    continue;
+                }
+                let rest: Vec<String> = t.bounds.iter().filter(|b| !sized(b)).map(toks).collect();
+                if rest.is_empty() {
+                    let r = t.span().byte_range();
+                    let end = pair.punct().map_or(r.end, |c| c.span().byte_range().end);
+                    self.0.push((r.start..end, String::new()));
+                } else {
+                    self.0.push((t.bounds.span().byte_range(), rest.join(" + ")));
+                }
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![]);
+    v.visit_file(&ast);
+    v.0
+}
+
+/// `alloc::alloc::LayoutErr` (smallvec): `LayoutError`'ın eski adı; Rattle'da yalnız yenisi var.
+fn old_names(text: &str) -> Vec<Edit> {
+    let old = "LayoutErr";
+    let inside = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(old)
+        .filter(|(at, _)| !text[..*at].ends_with(inside) && !text[at + old.len()..].starts_with(inside))
+        .map(|(at, _)| (at..at + old.len(), "LayoutError".to_string()))
         .collect()
 }
 
@@ -810,6 +862,8 @@ fn undropped_objects(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> boo
                 let (attrs, ours) = match i {
                     syn::Item::Struct(s) => (&s.attrs, s.ident == name.as_str()),
                     syn::Item::Impl(i) => (&i.attrs, toks(&i.self_ty).starts_with(&format!("{name} <"))),
+                    // "Bu tipin bırakılması gerekmez": Rattle'ın `needs_drop`'u emin olamadığında `true` der; sarmalayıcı da yok.
+                    syn::Item::Fn(f) => (&f.attrs, f.attrs.iter().any(|a| a.path().is_ident("test")) && toks(&f.block).contains("needs_drop ::")),
                     _ => continue,
                 };
                 if ours {

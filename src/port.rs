@@ -1355,6 +1355,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         } else {
             format!("    proc_macro_deps = {},\n", list(&pm_deps))
         };
+        // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
+        if !infos.iter().any(|x| x.bridged) {
+            write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
+            continue;
+        }
         let _ = write!(
             b,
             "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
