@@ -20,6 +20,7 @@ use syn::visit::{self, Visit};
 mod ayikla;
 mod betik;
 mod bicim;
+mod guvenli;
 mod incelt;
 mod kabukla;
 mod kalici;

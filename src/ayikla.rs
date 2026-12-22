@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
 
-const MOD: &str = "__r2r_utf8";
+pub(crate) const MOD: &str = "__r2r_utf8";
 
 /// Döner: rapor satırları ("crate dosya: n çağrı").
 pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {

@@ -379,6 +379,9 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 - It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.
+- Safe stand-ins for known `unsafe` code are matched by exact text (serde_json 1.0.157, zmij 1.0.23). Another version is left
+  as it is and gets no proved target. The stand-ins are only on in the Rattle build; under rustc they pass the same tests, and
+  zmij's prints every `f32` like upstream. Rattle has not compiled or proved them yet.
 - `bicim` checks its work with rustc: the converted crates pass their own tests and write the same bytes, but nothing
   of it has been compiled or proved in Rattle yet. Serializers that hold a borrow and are passed by value (toml's
   `ValueSerializer<'d>`) stay on the slower `dyn` path.
