@@ -37,6 +37,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(supertraits_of_blankets, "genel impl'e üst trait'i sınır olarak yazıldı");
     rule(sized_outputs, "ilişkili tipte gereksiz `Sized` sınırı kaldırıldı");
     rule(old_names, "`LayoutErr` yeni adıyla");
+    out.extend(each_crate(root, indexed_by_ids));
     out.extend(each_crate(root, text_tails));
     out.extend(each_crate(root, unreadable_items));
     out.extend(each_crate(root, undropped_objects));
@@ -599,6 +600,53 @@ fn sized_outputs(text: &str) -> Vec<Edit> {
     let mut v = V(vec![]);
     v.visit_file(&ast);
     v.0
+}
+
+/// `macro_rules! .. { impl<T> core::ops::Index<$name> for [T] { .. } }` (aho-corasick, regex-automata: `PatternID` ile
+/// dizinleme): Rattle dilime başka crate'in trait'ini uygulatmıyor. Rattle'da kapanır; dilimi bu tiple dizinleyen yerler
+/// (rustc'nin gösterdikleri) `x[id.as_usize()]` olur, ki impl'in kendisi de bunu yapıyor.
+fn indexed_by_ids(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    if !before.iter().any(|(_, t)| t.contains("fn as_usize(")) {
+        return None;
+    }
+    let dir = before[0].0.ancestors().find(|p| p.join("Cargo.toml").exists())?.to_path_buf();
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let mut edits: Vec<Edit> = vec![];
+        let mut at = 0;
+        for line in t.split_inclusive('\n') {
+            let bare = line.trim_start();
+            if bare.starts_with("impl<T> ") && bare.contains("ops::Index") && bare.contains("<$") && bare.trim_end().ends_with("for [T] {") && !t[..at].trim_end().ends_with("\"rattle\"))]") {
+                let start = at + line.len() - bare.len();
+                edits.push((start..start, "#[cfg(not(feature = \"rattle\"))]\n        ".into()));
+            }
+            at += line.len();
+        }
+        n += edits.len();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    crate::kapat::ensure_rattle_feature(&dir.join("Cargo.toml"));
+    crate::dilim::write_all(&texts);
+    let used = crate::sargi::follow(&dir, &|m| {
+        let e = crate::sargi::read_error(&dir, m)?;
+        let ours = e.code == "E0277" && e.text.starts_with("the type `[") && e.text.contains("cannot be indexed by `");
+        let index = e.src.get(e.range.0..e.range.1)?;
+        (ours && !index.ends_with(".as_usize()")).then(|| {
+            let plain = index.chars().all(|c| c.is_alphanumeric() || "_.()".contains(c));
+            (e.file.clone(), e.range, if plain { format!("{index}.as_usize()") } else { format!("({index}).as_usize()") })
+        })
+    });
+    for (f, t) in &mut texts {
+        *t = std::fs::read_to_string(f).unwrap_or_default();
+    }
+    if !attempt(&texts) {
+        return Some(Err("dilimi kendi tipiyle dizinleyen yerler çevrilemedi"));
+    }
+    Some(Ok(format!("dilimi crate'in kendi tipiyle dizinleyen {n} makro impl'i Rattle'da kapalı, {used} yer `as_usize()` ile")))
 }
 
 /// `alloc::alloc::LayoutErr` (smallvec): `LayoutError`'ın eski adı; Rattle'da yalnız yenisi var.
