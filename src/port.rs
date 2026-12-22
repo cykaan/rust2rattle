@@ -107,7 +107,7 @@ pub(crate) fn run(
     if crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some() {
         gated.extend(crate::bicim::run(&root, &serde));
     }
-    // Bağlanan biçimlerin yeni yöntemleri (`take_*`, `__grab_*`) projenin kendi adlarıdır.
+    // Bağlanan biçimlerin yeni yöntemleri (`__grab_*`, `raw_*`) projenin kendi adlarıdır.
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));

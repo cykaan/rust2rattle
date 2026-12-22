@@ -1346,6 +1346,11 @@ fn seed_calls(ts: TokenStream, name: &str, one: &dyn Fn(&str) -> String, key: Op
     }
 }
 
+/// `borrowed_str` → `BorrowedStr`: `visit_*`'ın `Take`'teki adı.
+fn camel(kind: &str) -> String {
+    kind.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect()
+}
+
 /// `visitor`'ın gövdedeki her kullanımı. `from`: gölgenin bittiği yer, öncesi atlanır.
 fn visitor_uses(ts: TokenStream, name: &str, from: usize, mode: &DeMode, f: &Src, site: &Site, edits: &mut Vec<Edit>) {
     let t: Vec<TokenTree> = ts.into_iter().collect();
@@ -1430,17 +1435,23 @@ fn visitor_uses(ts: TokenStream, name: &str, from: usize, mode: &DeMode, f: &Src
                     visitor_uses(g.stream(), name, from, mode, f, site, edits);
                 }
                 "seq" | "map" | "enum" => {
-                    edits.push((start(&t[i]), end(&t[g_at]), format!("{{ let (__d, __s) = {}; {name}.take_{kind}(__d, __s) }}", (mode.pair)(&arg))));
+                    edits.push((start(&t[i]), end(&t[g_at]), format!("{{ let (__d, __s) = {}; {name}.take({}::de::Take::{}(__d, __s)) }}", (mode.pair)(&arg), f.serde, camel(kind))));
                 }
                 "some" | "newtype_struct" => {
                     let k = if kind == "some" { "some" } else { "newtype" };
-                    edits.push((start(&t[i + 2]), end(&t[g_at]), format!("take_{k}({})", (mode.one)(&arg))));
+                    edits.push((start(&t[i + 2]), end(&t[g_at]), format!("take({}::de::Take::{}({}))", f.serde, camel(k), (mode.one)(&arg))));
                 }
                 k => {
                     if let Some((a, z)) = fish {
                         edits.push((a, z, String::new()));
                     }
-                    edits.push((start(&t[i + 2]), end(&t[i + 2]), format!("take_{k}")));
+                    // `visit_unit()` → `take(Take::Unit)`, `visit_i128(v)` → `take(Take::I128(&(v)))`
+                    let by_ref = matches!(k, "i128" | "u128");
+                    let open = if arg.is_empty() { "" } else if by_ref { "(&(" } else { "(" };
+                    let close = if arg.is_empty() { ")" } else if by_ref { ")))" } else { "))" };
+                    edits.push((start(&t[i + 2]), end(&t[i + 2]), "take".into()));
+                    edits.push((start(&t[g_at]), a, format!("({}::de::Take::{}{open}", f.serde, camel(k))));
+                    edits.push((z, end(&t[g_at]), close.into()));
                     visitor_uses(g.stream(), name, from, mode, f, site, edits);
                 }
             }
@@ -1702,7 +1713,7 @@ impl Render<'_> {
         let pair = |e: &str| format!("{bol}::__bol({e})");
         let one = |e: &str| e.to_string();
         let known = w.known(parts);
-        let lent = |k: &str, v: &str, n: &str| format!("{{ let (__d, mut __s) = {bol}::__bol({n}); let __o = {v}.take_{k}_lent(&mut *__d, &mut __s); {n} = {bol}::__geri(__d, __s); __o }}");
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let (__d, mut __s) = {bol}::__bol({n}); let __o = {v}.take({st}::de::Take::{}Lent(&mut *__d, &mut __s)); {n} = {bol}::__geri(__d, __s); __o }}", camel(k));
         let key = key.filter(|(n, _)| !self.back.contains(&(w.imps[*n].file, w.imps[*n].end, 0)));
         let key_name = key.map(|(_, d)| w.defs[d].name.as_str());
         let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
@@ -1932,7 +1943,7 @@ impl Render<'_> {
         let one = |e: &str| format!("&mut <{place}<'_> as ::core::convert::From<_>>::from({e})");
         let known = w.known(parts);
         let geri = format!("{}::__Geri{id}", im.module);
-        let lent = |k: &str, v: &str, n: &str| format!("{{ let mut __s = <{state}<'_> as ::core::convert::From<_>>::from({n}); let __o = {v}.take_{k}_lent(&mut {place}::__bos(), &mut __s); {n} = {geri}::__geri(__s); __o }}");
+        let lent = |k: &str, v: &str, n: &str| format!("{{ let mut __s = <{state}<'_> as ::core::convert::From<_>>::from({n}); let __o = {v}.take({st}::de::Take::{}Lent(&mut {place}::__bos(), &mut __s)); {n} = {geri}::__geri(__s); __o }}", camel(k));
         let mode = DeMode { pair: &pair, one: &one, lent: &lent, helpers: &live, known: &known };
         let raw = |life: &str| format!("{place}<{}>", if life.is_empty() { "'_" } else { life });
         for (_, _, n) in &members {
