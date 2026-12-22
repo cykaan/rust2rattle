@@ -234,20 +234,25 @@ Bir tipin tek alanı yabancıysa (`at: toml::Value`) tip değil yalnız o alan k
 Rapor çekirdeğin payını yazar: programın kendi fonksiyon satırlarından (testler ve serde'nin açılmış kodu hariç) kaçı
 Rattle derlemesinde; kabuktaki satırlar toplamda sayılır.
 
-22 Aralık 2026'da Rust tarafında ölçüldü (**gerçek Rattle'da henüz derlenmedi**). `serde_json` ve `toml` zinciri,
-`kutuphaneler/`e henüz alınmamış, Rattle'da ölçülmemiş portlarıyla sayıldı; onlar olmadan pay daha düşük:
+İmzadaki dış tip (`ureq::Agent`) Rattle'da içi bilinmeyen bir numaraya döner (`r2r_dis.rs`): çekirdek onu kapıdan alıp
+kapıya verebilir. `include_str!`/`include_bytes!` ile gömülen dosya Rattle'da sabittir (en çok 256 KB). Projedeki bir
+programın `path = ..` ile bağlandığı kendi kütüphaneleri de programın parçasıdır; tiplerinde dış kütüphane tipi tutan
+(rapier'li fizik) köprüyle girer.
+
+22 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü (uygulamalar **gerçek Rattle'da henüz
+derlenmedi**; kullandıkları serde_json ve toml derlendi):
 
 | Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|
 | kımıltı | %95 (28.445 / 29.753 satır) | 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
-| Tellforge fabrikası (`factory`) | %94 | 37 testin 36'sı; biri kopyalanan `toml_edit`'te telif satırı arıyor | 24 |
-| Tellforge açıcısı (`package/open`) | %100 | 2 / 2 | 2 |
+| Tellforge fabrikası / açıcısı / oyuncu kütüphanesi | %94 / %100 / %99 | 253 testin 252'si; biri kopyalanan `toml_edit`'te telif satırı arıyor | fabrika 24, açıcı 2 |
 | brug | %94 | 25 / 25 | 16; kapıya gerçek `git` bağlanınca 25 / 25 |
+| fl0wers-core / cli / mcp | %95 / %92 / %87 | 277 / 277 | 180 (aşağıdaki kütüphanelerle) |
 
-Dışarıda kalan: ağ (`ureq`), `gltf`, `flate2`, `miniz_oxide`, `jpeg-decoder`, `nanomp3` ve clap'in kurucusu.
+Bu araçla çevrilen `miniz_oxide`, `earcutr`, `adler2`, `crc32fast` ve `flate2` kayda girerse fl0wers %99 / %92 / %92 olur.
 
-Sınır: binlerce satırlık tek bir fonksiyonda inceltme çok yavaş (fl0wers'ın `build_map`'inde parça başına ~12 sn, deneme
-bitmeden durduruldu). `--no-thin` ile atlanabilir.
+Sınır: binlerce satırlık tek bir fonksiyon kabuğa düşerse inceltme çok yavaş (parça başına ~12 sn). `--no-thin` ile
+atlanabilir.
 
 ### Alt modüle taşınınca kayan yazımlar
 
