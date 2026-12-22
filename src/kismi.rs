@@ -20,7 +20,7 @@ const MARK: &str = "#[cfg(not(feature = \"rattle\"))] // rattle-tr: kısmi taş�
 /// Döner: rapor satırları.
 pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>) -> Vec<String> {
     let wanted = |_: &Crate| true;
-    close(root, rattle, available, &wanted, vec![], HashSet::new())
+    close(root, rattle, available, &wanted, vec![], HashSet::new(), false)
 }
 
 /// Programların çekirdeği (`program`): Rattle'a kabuk girmez, köprü de kurulmaz. Programda kabuk çekirdeği çağırır,
@@ -30,7 +30,7 @@ pub(crate) fn core_only(root: &Path, rattle: &Path, available: &HashSet<String>)
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
-    let programs: Vec<&Crate> = crates.iter().filter(|c| crate::program::is_split(&c.dir)).collect();
+    let programs: Vec<&Crate> = crates.iter().filter(|c| crate::program::is_program(&c.dir)).collect();
     if programs.is_empty() {
         return vec![];
     }
@@ -45,13 +45,18 @@ pub(crate) fn core_only(root: &Path, rattle: &Path, available: &HashSet<String>)
             let Ok(ast) = fs::read_to_string(f).map_err(|_| ()).and_then(|t| syn::parse_file(&t).map_err(|_| ())) else {
                 continue;
             };
+            for (n, l) in fs::read_to_string(f).unwrap_or_default().lines().enumerate() {
+                if l.trim() == MARK {
+                    report.push(format!("kısmi: {}:{} alan ya da kol Rattle'da kapalı (dış kütüphane tipi)", f.strip_prefix(root).unwrap_or(f).display(), n + 1));
+                }
+            }
             targets.extend(outside_lines(&ast, &missing).into_iter().map(|(l, why)| (f.clone(), l, why)));
         }
-        gate(root, &targets, &mut report, &mut touched);
+        gate(root, &targets, &mut report, &mut touched, true);
     }
     let names: HashSet<String> = programs.iter().map(|c| c.name.clone()).collect();
     let wanted = |c: &Crate| names.contains(&c.name);
-    close(root, rattle, available, &wanted, report, touched)
+    close(root, rattle, available, &wanted, report, touched, true)
 }
 
 /// Kabuğu bağlayan satırlar ve Rattle'da olmayan kütüphanelerin (`missing`) anıldığı satırlar.
@@ -94,6 +99,79 @@ fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, Stri
     out
 }
 
+/// Programın tiplerinde, dış kütüphane tipinde olan alanlar ve enum kolları (`at: toml::Value`): yalnız kendileri
+/// Rattle'da kapanır; yoksa tip bütün olarak kabuğa gider, onu kullanan her şeyi de götürürdü. Kapanan alana dokunan
+/// kod Rattle'da derlenmez, `close` onu kapatır. Tipte başka alan kalmıyorsa ya da düzeni sabitse (`repr`) dokunulmaz.
+/// Değiştiyse yeni metin.
+pub(crate) fn gate_fields(
+    ctx: &CrateCtx,
+    text: &str,
+    ast: &syn::File,
+    imports: &HashMap<String, Vec<String>>,
+    globs: &[String],
+) -> Option<String> {
+    struct V<'a> {
+        ctx: &'a CrateCtx<'a>,
+        imports: &'a HashMap<String, Vec<String>>,
+        globs: &'a [String],
+        at: Vec<proc_macro2::LineColumn>,
+    }
+    impl V<'_> {
+        fn pick<'x>(&mut self, attrs: &[syn::Attribute], parts: Vec<(&'x [syn::Attribute], Vec<&'x syn::Type>, proc_macro2::Span)>) {
+            if attrs.iter().any(|a| a.path().is_ident("repr")) {
+                return;
+            }
+            let live = parts.iter().filter(|(a, ..)| !off(a)).count();
+            let out: Vec<_> = parts
+                .iter()
+                .filter(|(a, types, _)| {
+                    let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, None);
+                    types.iter().for_each(|t| b.visit_type(t));
+                    !off(a) && !b.reasons.is_empty()
+                })
+                .map(|(a, _, s)| a.first().map_or(s.start(), |x| x.span().start().min(s.start())))
+                .collect();
+            if out.len() < live {
+                self.at.extend(out);
+            }
+        }
+    }
+    impl<'x> Visit<'x> for V<'_> {
+        fn visit_item_struct(&mut self, s: &'x syn::ItemStruct) {
+            let parts = s.fields.iter().map(|f| (&f.attrs[..], vec![&f.ty], f.span())).collect();
+            self.pick(&s.attrs, parts);
+        }
+        fn visit_item_enum(&mut self, e: &'x syn::ItemEnum) {
+            let parts = e
+                .variants
+                .iter()
+                .map(|v| (&v.attrs[..], v.fields.iter().map(|f| &f.ty).collect(), v.span()))
+                .collect();
+            self.pick(&e.attrs, parts);
+        }
+    }
+    let mut v = V { ctx, imports, globs, at: vec![] };
+    v.visit_file(ast);
+    if v.at.is_empty() {
+        return None;
+    }
+    v.at.sort();
+    let t = crate::kabukla::Text::new(text);
+    let mut new = text.to_string();
+    for at in v.at.iter().rev() {
+        let i = t.at(*at);
+        let own_line = text[..i].rfind('\n').map_or(text[..i].trim().is_empty(), |n| text[n..i].trim().is_empty());
+        // Aynı satırda birkaç alan varsa satır yorumu ötekileri yutardı.
+        let mark = if own_line { format!("{MARK}\n{}", " ".repeat(at.column)) } else { format!("{} ", cfg_only()) };
+        new.insert_str(i, &mark);
+    }
+    Some(new)
+}
+
+fn cfg_only() -> &'static str {
+    MARK.split(" //").next().unwrap_or(MARK)
+}
+
 fn close(
     root: &Path,
     rattle: &Path,
@@ -101,6 +179,7 @@ fn close(
     wanted: &dyn Fn(&Crate) -> bool,
     mut report: Vec<String>,
     mut touched: HashSet<PathBuf>,
+    core: bool,
 ) -> Vec<String> {
     let names: HashSet<String> = {
         let mut crates = Vec::new();
@@ -119,14 +198,14 @@ fn close(
                 }
             }
         }
-        if targets.is_empty() || gate(root, &targets, &mut report, &mut touched) == 0 {
+        if targets.is_empty() || gate(root, &targets, &mut report, &mut touched, core) == 0 {
             break;
         }
     }
     // 2. Kapananlara bağlı olanlar: Rust derleyicisinin `rattle` özelliğiyle verdiği hatalar.
     for _ in 0..12 {
-        let errs = rattle_errors(root, wanted);
-        if errs.is_empty() || gate(root, &errs, &mut report, &mut touched) == 0 {
+        let errs = rattle_errors(root, wanted, core);
+        if errs.is_empty() || gate(root, &errs, &mut report, &mut touched, core) == 0 {
             break;
         }
     }
@@ -142,7 +221,7 @@ fn close(
 
 /// `cargo check --features rattle` hataları: (dosya, satır, ileti). Kabuk/köprü dosyaları ve bulunamayan
 /// modül dosyaları (köprünün `.rt`'si Rust'ta yok) sayılmaz.
-fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool) -> Vec<(PathBuf, usize, String)> {
+fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool, core: bool) -> Vec<(PathBuf, usize, String)> {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let mut out = vec![];
@@ -153,8 +232,12 @@ fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool) -> Vec<(PathBuf, 
         // Testler Rattle'sız derleniyorsa onlar da denetlenir (port'un son sınaması `--tests` ile).
         // `--lib --profile test`: `[lib] test = false` olsa da kütüphanenin birim testleri (Rattle'ın test hedefi
         // onları derler; itertools).
+        // Programda yalnız kütüphane: `main.rs` ve `tests/` Rattle'a girmez, kapanan öğeleri kullanabilir.
+        let which: &[&str] = if core { &["--lib", "--profile", "test"] } else { &["--tests", "--lib", "--profile", "test"] };
         let tests_ok = cargo()
-            .args(["check", "-q", "--tests", "--lib", "--profile", "test", "-p", &spec])
+            .args(["check", "-q"])
+            .args(which)
+            .args(["-p", &spec])
             .current_dir(root)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -162,7 +245,9 @@ fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool) -> Vec<(PathBuf, 
             .is_ok_and(|s| s.success());
         let mut args = vec!["check", "-q", "--message-format=json", "--features", "rattle", "-p", &spec];
         if tests_ok {
-            args.extend(["--tests", "--lib", "--profile", "test"]);
+            args.extend(which);
+        } else if core {
+            args.push("--lib");
         }
         let Ok(o) = cargo()
             .args(&args)
@@ -203,6 +288,7 @@ fn gate(
     targets: &[(PathBuf, usize, String)],
     report: &mut Vec<String>,
     touched: &mut HashSet<PathBuf>,
+    core: bool,
 ) -> usize {
     let mut by_file: std::collections::BTreeMap<&PathBuf, Vec<(usize, &str)>> = Default::default();
     for (f, l, w) in targets {
@@ -217,7 +303,7 @@ fn gate(
         // Bir `use`'da yalnız bazı adlar bulunamıyorsa: (ilk satır, son satır, kalan adların Rattle'a özel satırları).
         let mut narrowed: Vec<(usize, usize, Vec<String>)> = vec![];
         for (line, why) in lines {
-            if let Some((start, name)) = enclosing(&ast.items, line)
+            if let Some((start, name)) = enclosing(&ast.items, line, core)
                 && !inserts.iter().any(|(s, _, _)| *s == start)
             {
                 if let Some(u) = use_at(&ast.items, line) {
@@ -328,7 +414,7 @@ fn off(attrs: &[syn::Attribute]) -> bool {
 
 /// `line`'ı içeren en uygun öğe: satır içi modülün içine inilir; kendi (trait'siz) impl'inin metodu tek başına,
 /// trait impl'i bütün olarak kapanır. Zaten kapalıysa `None`.
-fn enclosing(items: &[syn::Item], line: usize) -> Option<(usize, String)> {
+fn enclosing(items: &[syn::Item], line: usize, core: bool) -> Option<(usize, String)> {
     for item in items {
         let span = item.span();
         let attrs = attrs_of(item);
@@ -342,7 +428,18 @@ fn enclosing(items: &[syn::Item], line: usize) -> Option<(usize, String)> {
         match item {
             syn::Item::Mod(m) if m.content.is_some() => {
                 let (_, inner) = m.content.as_ref()?;
-                return enclosing(inner, line);
+                return enclosing(inner, line, core);
+            }
+            // Programda tip, kapanan bir tipte tek alanı yüzünden bütün kapanmaz: alan kapanır.
+            syn::Item::Struct(s) if core && s.fields.iter().filter(|f| !off(&f.attrs)).count() > 1 => {
+                for f in &s.fields {
+                    let from = first_line(&f.attrs, f.span());
+                    if (from..=f.span().end().line).contains(&line) && from > start {
+                        let name = f.ident.as_ref().map_or("0".into(), |i| i.to_string());
+                        return (!off(&f.attrs)).then(|| (from, format!("{}.{name}", s.ident)));
+                    }
+                }
+                return Some((start, describe(item)));
             }
             syn::Item::Impl(i) if i.trait_.is_none() => {
                 for ii in &i.items {
@@ -592,5 +689,36 @@ mod tests {
         let mut l: Vec<usize> = outside_lines(&ast, &missing).into_iter().map(|(l, _)| l).collect();
         l.sort();
         assert_eq!(l, [1, 4, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn yalniz_dis_alan_kapanir() {
+        let c = Crate {
+            name: "p".into(),
+            pkg: "p".into(),
+            web: false,
+            dir: PathBuf::new(),
+            external: HashSet::from(["toml".to_string()]),
+        };
+        let ctx = CrateCtx {
+            c: &c,
+            local_macros: HashSet::new(),
+            local_types: HashSet::new(),
+            ext_fields: HashMap::new(),
+            enabled: vec![],
+        };
+        let src = "struct A {\n    a: u8,\n    /// Yer.\n    at: toml::Value,\n}\nstruct B(toml::Value);\nstruct C(u8, toml::Value);\n#[repr(C)]\nstruct D { a: u8, b: toml::Value }\nenum E {\n    X,\n    Y(toml::Value),\n}\n";
+        let ast = syn::parse_file(src).unwrap();
+        let new = gate_fields(&ctx, src, &ast, &HashMap::new(), &[]).unwrap();
+        assert_eq!(
+            new,
+            format!("struct A {{\n    a: u8,\n    {MARK}\n    /// Yer.\n    at: toml::Value,\n}}\nstruct B(toml::Value);\nstruct C(u8, {} toml::Value);\n#[repr(C)]\nstruct D {{ a: u8, b: toml::Value }}\nenum E {{\n    X,\n    {MARK}\n    Y(toml::Value),\n}}\n", cfg_only())
+        );
+        let again = syn::parse_file(&new).unwrap();
+        assert!(gate_fields(&ctx, &new, &again, &HashMap::new(), &[]).is_none());
+        // Alanın satırındaki hata yalnız alanı, tipin başındaki hata tipi kapatır.
+        assert_eq!(enclosing(&ast.items, 2, true).unwrap().1, "A.a");
+        assert_eq!(enclosing(&ast.items, 2, false).unwrap().1, "A");
+        assert_eq!(enclosing(&ast.items, 1, true).unwrap().1, "A");
     }
 }

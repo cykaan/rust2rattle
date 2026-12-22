@@ -7,9 +7,9 @@ use syn::spanned::Spanned;
 /// Ayrılmış programın `main.rs`'ini tanıtan satır.
 const MARK: &str = "// rust2rattle: programın kodu `src/lib.rs`'te; Rattle'a o girer.";
 
-/// Bu crate `run`'ın ayırdığı bir program mı.
-pub(crate) fn is_split(dir: &Path) -> bool {
-    fs::read_to_string(dir.join("src/main.rs")).is_ok_and(|t| t.contains(MARK))
+/// Bu crate bir program mı: `run`'ın ayırdığı ya da zaten hem `lib.rs`'i hem `main.rs`'i olan.
+pub(crate) fn is_program(dir: &Path) -> bool {
+    dir.join("src/lib.rs").exists() && dir.join("src/main.rs").exists()
 }
 
 /// Program olan her crate'i ayırır. Döner: rapor satırları.
@@ -60,6 +60,77 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Programın kendi fonksiyon satırlarından kaçı Rattle derlemesinde: (Rattle'da, toplam). Testler, `main.rs` ve
+/// serde'nin açılmış kodu sayılmaz; kabuk toplamda var, Rattle'da yok.
+pub(crate) fn core_lines(dir: &Path) -> (usize, usize) {
+    struct Count {
+        live: bool,
+        inside: usize,
+        total: usize,
+    }
+    impl Count {
+        fn with(&mut self, attrs: &[syn::Attribute], f: impl FnOnce(&mut Self)) {
+            let test = attrs.iter().any(|a| {
+                a.path().is_ident("test") || (a.path().is_ident("cfg") && quote_tokens(a).contains("test"))
+            });
+            if test {
+                return;
+            }
+            let was = self.live;
+            self.live &= !uyum::off_in_rattle(attrs);
+            f(self);
+            self.live = was;
+        }
+        /// İmzadan gövdenin sonuna; belge yorumu ve öznitelikler sayılmaz.
+        fn add(&mut self, sig: &syn::Signature, body: &syn::Block) {
+            let n = body.span().end().line - sig.span().start().line + 1;
+            self.total += n;
+            self.inside += if self.live { n } else { 0 };
+        }
+    }
+    impl<'a> Visit<'a> for Count {
+        fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+            self.with(&f.attrs, |s| s.add(&f.sig, &f.block));
+        }
+        fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+            self.with(&f.attrs, |s| s.add(&f.sig, &f.block));
+        }
+        fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) {
+            if let Some(b) = &f.default {
+                self.with(&f.attrs, |s| s.add(&f.sig, b));
+            }
+        }
+        fn visit_item_impl(&mut self, i: &'a syn::ItemImpl) {
+            self.with(&i.attrs, |s| visit::visit_item_impl(s, i));
+        }
+        fn visit_item_trait(&mut self, i: &'a syn::ItemTrait) {
+            self.with(&i.attrs, |s| visit::visit_item_trait(s, i));
+        }
+        fn visit_item_mod(&mut self, m: &'a syn::ItemMod) {
+            self.with(&m.attrs, |s| visit::visit_item_mod(s, m));
+        }
+        fn visit_item_const(&mut self, c: &'a syn::ItemConst) {
+            if c.ident != "_" {
+                visit::visit_item_const(self, c);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&dir.join("src"), &HashSet::new(), &mut files);
+    let (mut inside, mut total) = (0, 0);
+    for f in files.iter().filter(|f| !f.ends_with("src/main.rs")) {
+        let Some(ast) = fs::read_to_string(f).ok().and_then(|t| syn::parse_file(&t).ok()) else {
+            continue;
+        };
+        let live = !is_shell(&f.display().to_string());
+        let mut c = Count { live, inside: 0, total: 0 };
+        c.visit_file(&ast);
+        inside += c.inside;
+        total += c.total;
+    }
+    (inside, total)
 }
 
 /// `main.rs`'in metninden (yeni `lib.rs`, yeni `main.rs`).
@@ -134,5 +205,16 @@ mod tests {
         assert_eq!(lib, "#[tokio::main]\npub async fn main() {}\n");
         assert!(main.contains("fn main() {\n    p::main();\n}\n"));
         assert!(split("mod x;\npub use x::main;\n", "p").is_err());
+    }
+
+    #[test]
+    fn cekirdek_satirlari_sayilir() {
+        let d = std::env::temp_dir().join("r2r-cekirdek");
+        fs::create_dir_all(d.join("src")).unwrap();
+        fs::write(d.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(d.join("src/lib.rs"), "fn a() {\n}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\nstruct S;\nimpl S { fn c() {} }\nconst _: () = { fn x() {} };\n#[cfg(test)]\nmod t { fn y() {} }\n").unwrap();
+        fs::write(d.join("src/lib_kabuk.rs"), "fn k() {\n\n}\n").unwrap();
+        assert_eq!(core_lines(&d), (3, 7));
+        fs::remove_dir_all(d).ok();
     }
 }

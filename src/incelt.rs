@@ -23,6 +23,9 @@ pub(crate) struct Ra {
     out: BufReader<ChildStdout>,
     id: i64,
     docs: HashMap<PathBuf, i64>,
+    /// Yapılmış çıkarmalar: bir parça elenince tur baştan başlar, aynı metinde aynı yer yeniden sorulmaz (uzun
+    /// fonksiyonda tek çıkarma ~12 sn: fl0wers'ın `build_map`'i).
+    made: HashMap<(PathBuf, String, usize, usize), Option<String>>,
 }
 
 impl Ra {
@@ -44,6 +47,7 @@ impl Ra {
             out,
             id: 0,
             docs: HashMap::new(),
+            made: HashMap::new(),
         };
         let root = fs::canonicalize(root).unwrap();
         ra.request(
@@ -840,6 +844,14 @@ pub(crate) fn crate_files(
             }
         }
     }
+    if files.is_empty() {
+        return 0;
+    }
+    // Parça çıkarmadan önce de derlenmiyorsa her parça suçlu görünürdü: hiç başlanmaz.
+    if !cargo_check(&ctx.c.dir, &ctx.c.pkg, target).0.is_empty() {
+        eprintln!("{}: inceltmeden önce derlenmiyor, atlandı", ctx.c.name);
+        return 0;
+    }
     let mut blocked = HashSet::new();
     for round in 1..=30 {
         for (p, t) in &files {
@@ -955,6 +967,81 @@ fn apply_fixes(fixes: &[Fix]) {
     }
 }
 
+/// Rattle'ın özellikleri (`rattle`, `kopru`, `kopru-dene`) dışındaki bütün özellikler. Onlar açılınca Rust'ta da
+/// Rattle için kapatılan kod düşer, sağlam parça hatalı görünürdü.
+fn all_but_rattle(dir: &Path) -> Vec<String> {
+    let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or_default();
+    let own = |f: &str| ["rattle", "kopru", "kopru-dene"].contains(&f);
+    let features = manifest.get("features").and_then(|f| f.as_table());
+    let Some(features) = features.filter(|f| f.keys().any(|k| own(k))) else {
+        return vec!["--all-features".into()];
+    };
+    let mut names: Vec<String> = features.keys().filter(|k| !own(k)).cloned().collect();
+    // İsteğe bağlı bağımlılığın örtük özelliği: hiçbir yerde `dep:ad` yazmıyorsa vardır.
+    let listed = toml::to_string(features).unwrap_or_default();
+    let mut tables: Vec<&toml::Value> = manifest.get("dependencies").into_iter().collect();
+    if let Some(t) = manifest.get("target").and_then(|t| t.as_table()) {
+        tables.extend(t.values().filter_map(|c| c.get("dependencies")));
+    }
+    for (name, spec) in tables.iter().filter_map(|t| t.as_table()).flatten() {
+        let optional = spec.get("optional").and_then(|o| o.as_bool()) == Some(true);
+        if optional && !names.contains(name) && !listed.contains(&format!("\"dep:{name}\"")) {
+            names.push(name.clone());
+        }
+    }
+    if names.is_empty() {
+        return vec![];
+    }
+    vec!["--features".into(), names.join(",")]
+}
+
+/// rust-analyzer çıkardığı fonksiyonun dönüşüne ömür yazmaz; Rust onu yalnız tek ödünç parametre varsa kendisi bulur.
+/// Ödünç parametre yoksa `'static`, birden çoksa hepsine tek bir ömür yazılır. Tahmin yanlışsa derleyici reddeder,
+/// parça eskisi gibi elenir.
+fn name_lifetimes(body: &str) -> String {
+    struct Refs(Vec<proc_macro2::LineColumn>);
+    impl<'a> Visit<'a> for Refs {
+        fn visit_type_reference(&mut self, r: &'a syn::TypeReference) {
+            if r.lifetime.is_none() {
+                self.0.push(r.and_token.span.end());
+            }
+            visit::visit_type_reference(self, r);
+        }
+        // `impl Fn(&str) -> &str`: kendi içinde çözülür.
+        fn visit_parenthesized_generic_arguments(&mut self, _: &'a syn::ParenthesizedGenericArguments) {}
+        fn visit_type_bare_fn(&mut self, _: &'a syn::TypeBareFn) {}
+    }
+    let Ok(f) = syn::parse_str::<syn::ItemFn>(body) else {
+        return body.to_string();
+    };
+    if f.sig.generics.lt_token.is_some() {
+        return body.to_string();
+    }
+    let (mut inputs, mut output) = (Refs(vec![]), Refs(vec![]));
+    f.sig.inputs.iter().for_each(|i| inputs.visit_fn_arg(i));
+    output.visit_return_type(&f.sig.output);
+    if output.0.is_empty() || inputs.0.len() == 1 {
+        return body.to_string();
+    }
+    let t = Text::new(body);
+    let mut at: Vec<(usize, &str)> = vec![];
+    if inputs.0.is_empty() {
+        at.extend(output.0.iter().map(|l| (t.at(*l), "'static ")));
+    } else {
+        at.extend(inputs.0.iter().chain(&output.0).map(|l| (t.at(*l), "'a ")));
+        at.push((t.at(f.sig.ident.span().end()), "<'a>"));
+    }
+    at.sort();
+    let mut out = body.to_string();
+    for (i, s) in at.into_iter().rev() {
+        out.insert_str(i, s);
+    }
+    out
+}
+
 /// Varsayılan ve tüm özelliklerle derler. Döndürür: hatalar, uyarılar (dosya, satır) ve
 /// `unused_mut` düzeltmeleri.
 pub(crate) fn cargo_check(
@@ -974,7 +1061,7 @@ pub(crate) fn cargo_check(
         cmd.args(["check", "-q", "--message-format=json", "-p", &spec])
             .current_dir(dir);
         if all {
-            cmd.arg("--all-features");
+            cmd.args(all_but_rattle(dir));
         }
         match target {
             Some(t) => drop(cmd.args(["--target", t])),
@@ -1178,7 +1265,16 @@ fn thin_files(
             };
             tried.insert(format!("{}\n{}", c.host, &text[c.start..c.end]));
             let debug = std::env::var("RUST2RATTLE_DEBUG").is_ok();
-            let Some(new) = ra.extract(shell, &text, c.start, c.end) else {
+            let ask = (shell.clone(), text.clone(), c.start, c.end);
+            let new = match ra.made.get(&ask) {
+                Some(new) => new.clone(),
+                None => {
+                    let new = ra.extract(shell, &text, c.start, c.end);
+                    ra.made.insert(ask, new.clone());
+                    new
+                }
+            };
+            let Some(new) = new else {
                 if debug {
                     eprintln!(
                         "  RA çıkaramadı: {} {}..",
@@ -1222,7 +1318,10 @@ fn thin_files(
                 continue; // RA'nın açtığı parametreler dış tipte: geri al (metin eskisi gibi kalır)
             }
             // Yeni fonksiyonu kabuktan kesip dosyaya koy; kullandığı (dış olmayan) `use` satırlarını da.
-            let body = new[made.start..made.end].to_string();
+            let body = match &made.impl_head {
+                None => name_lifetimes(&new[made.start..made.end]),
+                Some(_) => new[made.start..made.end].to_string(),
+            };
             let mut used = HashSet::new();
             if let Ok(f) = syn::parse_file(&format!("fn _x() {{}}\n{body}")) {
                 idents(f.to_token_stream(), &mut used);
@@ -1291,6 +1390,35 @@ fn thin_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cikan_fonksiyonun_omru_yazilir() {
+        assert_eq!(
+            name_lifetimes("fn a(f: impl Fn(&str) -> bool) -> &str { \"\" }"),
+            "fn a(f: impl Fn(&str) -> bool) -> &'static str { \"\" }"
+        );
+        assert_eq!(
+            name_lifetimes("fn b(r: &R, p: &String) -> [&str; 2] { x }"),
+            "fn b<'a>(r: &'a R, p: &'a String) -> [&'a str; 2] { x }"
+        );
+        for same in ["fn c(r: &R) -> &str { x }", "fn d(r: &R, p: &R) -> u8 { x }"] {
+            assert_eq!(name_lifetimes(same), same);
+        }
+    }
+
+    #[test]
+    fn denetimde_rattle_ozelligi_acilmaz() {
+        let dir = std::env::temp_dir().join("r2r-ozellik");
+        fs::create_dir_all(&dir).unwrap();
+        let set = |t: &str| fs::write(dir.join("Cargo.toml"), t).unwrap();
+        set("[features]\na = []\n");
+        assert_eq!(all_but_rattle(&dir), ["--all-features"]);
+        set("[features]\na = [\"dep:x\"]\nrattle = []\n[dependencies]\nx = { version = \"1\", optional = true }\ny = { version = \"1\", optional = true }\n");
+        assert_eq!(all_but_rattle(&dir), ["--features", "a,y"]);
+        set("[features]\nrattle = []\n");
+        assert!(all_but_rattle(&dir).is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn dosyada_olan_ad_yeniden_yazilmaz() {

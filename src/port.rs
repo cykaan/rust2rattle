@@ -210,7 +210,7 @@ pub(crate) fn run(
     eprintln!("5/6 köprüler ve sınama");
     for i in infos.iter_mut().filter(|i| i.out.is_none()) {
         let mut files = Vec::new();
-        if !crate::program::is_split(&i.dir) {
+        if !crate::program::is_program(&i.dir) {
             rust_files(&i.dir.join("src"), &HashSet::new(), &mut files);
         }
         files.sort();
@@ -270,7 +270,14 @@ pub(crate) fn run(
             );
         }
         for extra in runs {
-            let mut args: Vec<&str> = if tests_too { vec!["--tests"] } else { vec![] };
+            // Programda `rattle` özelliğiyle yalnız kütüphane denenir (`main.rs` Rattle'a girmez).
+            let core = !extra.is_empty() && crate::program::is_program(&i.dir);
+            let mut args: Vec<&str> = match (core, tests_too) {
+                (true, true) => vec!["--lib", "--profile", "test"],
+                (true, false) => vec!["--lib"],
+                (false, true) => vec!["--tests"],
+                (false, false) => vec![],
+            };
             args.extend(extra.iter().copied());
             let ok = cargo_ok(&root, &i.pkg, &args);
             let what = if extra.is_empty() {
@@ -297,6 +304,13 @@ pub(crate) fn run(
         }
     }
     exclude_dependents(&mut infos);
+    for i in infos.iter_mut().filter(|i| i.out.is_none() && crate::program::is_program(&i.dir)) {
+        let (inside, total) = crate::program::core_lines(&i.dir);
+        i.checked.push(format!(
+            "çekirdek: fonksiyon satırlarının %{}'i Rattle'da ({inside}/{total})",
+            inside * 100 / total.max(1)
+        ));
+    }
 
     eprintln!("6/6 Bazel dosyaları");
     let written = bazel(&root, &module_dir, &infos)?;

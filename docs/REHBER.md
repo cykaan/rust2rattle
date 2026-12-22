@@ -221,16 +221,27 @@ kütüphaneye dokunan öğeler ve bunları kullananlar Rattle derlemesinde kapan
 kalan çekirdek Rattle'a kendi başına girer. Çalışan program hâlâ Rust'ın derlediğidir; Rattle'daki çekirdek aynı
 kaynağın derlenip kanıtlanabilen kısmıdır.
 
-22 Aralık 2026'da iki uygulamada, Rust tarafında ölçüldü (gerçek Rattle'da henüz derlenmedi):
+Zaten hem `lib.rs`'i hem `main.rs`'i olan crate de program sayılır; onun `main.rs`'ine dokunulmaz.
 
-| Uygulama | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
-|---|---|---|
-| brug | 25 / 25 | 6 |
-| Tellforge fabrikası (`factory`) | 37 / 37 | 9 |
-| Tellforge açıcısı (`package/open`) | 2 / 2 | 2 |
+Bir tipin tek alanı yabancıysa (`at: toml::Value`) tip değil yalnız o alan kapanır; enum kolunda da öyle. Düzeni sabit
+(`repr`) tiplere dokunulmaz.
 
-Kapanan kısmın çoğu `serde_json`, `toml`, `clap` ve `ureq` Rattle'da olmadığı için. Tellforge'da tarif tipi (`Recipe`)
-bir alanı `toml::Value` olduğu için kapalı; toml Rattle'a girince açılır.
+Rapor çekirdeğin payını yazar: programın kendi fonksiyon satırlarından (testler ve serde'nin açılmış kodu hariç) kaçı
+Rattle derlemesinde.
+
+22 Aralık 2026'da Rust tarafında ölçüldü (**gerçek Rattle'da henüz derlenmedi**):
+
+| Uygulama | Çekirdeğin payı | Rust testleri (önce / sonra) | `rattle` özelliğiyle geçen testler |
+|---|---|---|---|
+| kımıltı | %68 (17.142 / 25.053 satır) | 11 / 11; 63 örneğin çıktısı birebir aynı | 8 |
+| Tellforge fabrikası (`factory`) | %89 | 37 / 37 | 9 |
+| Tellforge açıcısı (`package/open`) | %60 | 2 / 2 | 2 |
+| brug | %73 | 25 / 25 | 6 |
+
+Kapanan kısmın çoğu `serde_json`, `toml`, `clap` ve `ureq` Rattle'da olmadığı için.
+
+Sınır: binlerce satırlık tek bir fonksiyonda inceltme çok yavaş (fl0wers'ın `build_map`'inde parça başına ~12 sn, deneme
+bitmeden durduruldu). `--no-thin` ile atlanabilir.
 
 ### Alt modüle taşınınca kayan yazımlar
 

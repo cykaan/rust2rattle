@@ -727,6 +727,9 @@ pub(crate) fn file(
         idents(it.to_token_stream(), &mut anywhere);
     }
     let mut ext_glob = false;
+    // Dosyanın kendi `use super::*`'ı kabukta da var: dosyanın kendi adı o `*`'ı örtüyordu, kabukta ikisi de `*`'la
+    // gelir ve belirsiz kalır (kımıltı'nın iki `Doing`'i).
+    let mut own_glob = false;
     let mut uses = String::new();
     // Yerinde de kalan trait içe aktarmaları: kesilip dosyanın sonuna uyarısız olarak geri yazılır.
     let mut traits = String::new();
@@ -752,6 +755,7 @@ pub(crate) fn file(
             // Dosyanın kendi `*` aktarmasıyla gelen adlar kabuğun `use super::*`'ından geçmez
             // (generic-array'in `B1`'i): aynı aktarma kabukta da yapılır.
             if !gl.is_empty() {
+                own_glob = true;
                 let (s, e) = t.extent(item.to_token_stream());
                 let mut line = t.s[s..e].trim_end().to_string();
                 if root == "self" {
@@ -803,7 +807,7 @@ pub(crate) fn file(
     for n in uses_names(&uses) {
         kept.remove(&n);
     }
-    if ext_glob && !kept.is_empty() {
+    if (ext_glob || own_glob) && !kept.is_empty() {
         let mut by_cfg: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (n, c) in kept {
             by_cfg.entry(c).or_default().push(n);
@@ -871,6 +875,29 @@ fn cut(text: &str, cuts: &[(usize, usize)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dosyanin_ortten_adi_kabukta_acikca_alinir() {
+        let c = Crate {
+            name: "p".into(),
+            pkg: "p".into(),
+            web: false,
+            dir: PathBuf::new(),
+            external: HashSet::from(["ureq".to_string()]),
+        };
+        let ctx = CrateCtx {
+            c: &c,
+            local_macros: HashSet::new(),
+            local_types: HashSet::new(),
+            ext_fields: HashMap::new(),
+            enabled: vec![],
+        };
+        // Üst modülde de bir `Doing` olabilir; burada dosyanınki geçerli.
+        let src = "use super::*;\nenum Doing { A }\nfn f(d: Doing) { ureq::get(d) }\n";
+        let ast = syn::parse_file(src).unwrap();
+        let (_, shell, _) = file(&ctx, Path::new("src/a.rs"), src, &ast, &HashMap::new(), &[]).unwrap();
+        assert!(shell.contains("use super::*;\nuse super::super::*;\nuse super::{Doing};"), "{shell}");
+    }
+
     #[test]
     fn makrodaki_gizli_tanımlar() {
         let ts: TokenStream = "pub union U { a: u8, pub b: u8 } pub struct X<W>(pub [W; 2], PhantomData<W>); fn f() {} pub fn g() {}".parse().unwrap();

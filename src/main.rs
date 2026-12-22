@@ -433,6 +433,17 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
             continue;
         }
         if matches!(mode, Mode::Shell) {
+            if program::is_program(&c.dir) {
+                for (_, ast, imports, globs, path, text) in &mut parsed {
+                    if !is_shell(&path.display().to_string())
+                        && let Some(new) = kismi::gate_fields(&ctx, text, ast, imports, globs)
+                        && let Ok(a) = syn::parse_file(&new)
+                    {
+                        fs::write(&*path, &new).expect("dosya yazılamadı");
+                        (*text, *ast) = (new, a);
+                    }
+                }
+            }
             for (rel, ast, imports, globs, path, text) in &parsed {
                 if let Some((parent, kabuk, moved)) =
                     kabukla::file(&ctx, path, text, ast, imports, globs)
@@ -1267,6 +1278,16 @@ impl<'ast> Visit<'ast> for BodyVisitor<'_> {
     fn visit_expr(&mut self, e: &'ast syn::Expr) {
         if !self.off(expr_attrs(e)) {
             syn::visit::visit_expr(self, e);
+        }
+    }
+    fn visit_field(&mut self, f: &'ast syn::Field) {
+        if !self.off(&f.attrs) {
+            visit::visit_field(self, f);
+        }
+    }
+    fn visit_variant(&mut self, v: &'ast syn::Variant) {
+        if !self.off(&v.attrs) {
+            visit::visit_variant(self, v);
         }
     }
     fn visit_arm(&mut self, a: &'ast syn::Arm) {
