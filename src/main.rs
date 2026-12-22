@@ -130,16 +130,15 @@ struct Crate {
 pub(crate) fn pkg_spec(root: &Path, pkg: &str) -> String {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
+    // Yoluyla: aynı ad ve sürüm crates.io'dan da gelebilir (winnow'u kullanan bir test bağımlılığı).
     crates
         .iter()
         .find(|c| c.pkg == pkg)
-        .and_then(|c| fs::read_to_string(c.dir.join("Cargo.toml")).ok())
-        .and_then(|m| m.parse::<toml::Table>().ok())
-        .and_then(|t| {
-            t.get("package")?
-                .get("version")?
-                .as_str()
-                .map(|v| format!("{pkg}@{v}"))
+        .and_then(|c| {
+            let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml")).ok()?.parse().ok()?;
+            let version = doc.get("package")?.get("version")?.as_str()?.to_string();
+            let dir = fs::canonicalize(&c.dir).ok()?;
+            Some(format!("path+file://{}#{pkg}@{version}", dir.display()))
         })
         .unwrap_or_else(|| pkg.to_string())
 }

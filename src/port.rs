@@ -258,6 +258,10 @@ pub(crate) fn run(
             }
             runs.push(vec!["--no-default-features", "--features", &rattle_list_arg]);
         }
+        // Çevrilmiş kütüphane Rattle'da tek özellik listesiyle derlenir; Cargo gibi birleştirmez.
+        for gap in library_feature_gaps(&i.dir, &rattle_feature_names(i, &rattle.join("kutuphaneler")), &rattle.join("kutuphaneler")) {
+            i.checked.push(format!("DİKKAT, Rattle'da derlenmez: {gap}"));
+        }
         let tests_too = !tests_broken_before.contains(&i.pkg);
         if !tests_too {
             i.checked.push(
@@ -835,7 +839,7 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
 }
 
 /// `cargo check -q -p <ad@sürüm> <ekler>` geçti mi.
-fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
+pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
     std::process::Command::new(
         std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
     )
@@ -1238,7 +1242,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 let mut fs_ = Vec::new();
                 crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
                 fs_.retain(|f| !crate::is_shell(&f.display().to_string()));
-                crate::guvenli::crate_needs_proof(&fs_)
+                let on: Vec<String> = features.split('"').skip(1).step_by(2).map(str::to_string).collect();
+                crate::guvenli::crate_needs_proof(&fs_, &on)
             };
             if needs_hand_proof {
                 b.push_str("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n");
@@ -1544,6 +1549,51 @@ fn features_needing(dir: &Path, keys: &[String]) -> HashSet<String> {
         }
     }
     off
+}
+
+/// Crate'in bağımlılıklarından istediği, ama `kutuphaneler`'deki hâlinde kapalı olan özellikler (toml → `toml_datetime/serde`).
+fn library_feature_gaps(dir: &Path, on: &[String], kutuphaneler: &Path) -> Vec<String> {
+    let read = |p: PathBuf| fs::read_to_string(p).ok();
+    let Some(doc) = read(dir.join("Cargo.toml")).and_then(|t| t.parse::<toml::Table>().ok()) else { return vec![] };
+    let table = doc.get("features").and_then(|f| f.as_table()).cloned().unwrap_or_default();
+    let mut want: std::collections::BTreeSet<(String, String)> = Default::default();
+    let (mut todo, mut seen): (Vec<String>, HashSet<String>) = (on.to_vec(), HashSet::new());
+    while let Some(f) = todo.pop() {
+        if !seen.insert(f.clone()) {
+            continue;
+        }
+        if let Some((dep, feature)) = f.split_once('/') {
+            want.insert((dep.trim_end_matches('?').to_string(), feature.to_string()));
+        }
+        todo.extend(table.get(&f).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)));
+    }
+    let deps = doc.get("dependencies").and_then(|d| d.as_table()).cloned().unwrap_or_default();
+    for (name, d) in &deps {
+        // Kapalı bir isteğe bağlı bağımlılığın istekleri sayılmaz.
+        if d.get("optional").and_then(|o| o.as_bool()) == Some(true) && !seen.contains(name) && !seen.contains(&format!("dep:{name}")) {
+            continue;
+        }
+        for f in d.get("features").and_then(|f| f.as_array()).into_iter().flatten().filter_map(|f| f.as_str()) {
+            want.insert((name.clone(), f.to_string()));
+        }
+    }
+    let mut out = vec![];
+    for (name, feature) in want {
+        let pkg = deps.get(&name).and_then(|d| d.get("package")).and_then(|p| p.as_str()).unwrap_or(&name).to_string();
+        let lib = [pkg.clone(), pkg.replace('-', "_")].into_iter().map(|p| kutuphaneler.join(p)).find(|p| p.join("BUILD.bazel").exists());
+        let Some(lib) = lib else { continue };
+        let build = read(lib.join("BUILD.bazel")).unwrap_or_default();
+        let open = build.lines().find(|l| l.trim_start().starts_with("crate_features")).unwrap_or("");
+        let declared = read(lib.join("Cargo.toml"))
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .is_some_and(|t| t.get("features").and_then(|f| f.get(&feature)).is_some());
+        // `std` açıkken `alloc`'un kattığı bir şey yok (serde_core'da ayrı ayrı yazılı).
+        let covered = feature == "alloc" && open.contains("\"std\"");
+        if declared && !covered && !open.contains(&format!("\"{feature}\"")) {
+            out.push(format!("`{pkg}` kütüphanesinin `{feature}` özelliği kutuphaneler'de kapalı"));
+        }
+    }
+    out
 }
 
 /// Rattle derlemesinin özellik listesi (BUILD'deki `crate_features`): `rattle`, varsayılanlar (ya da `--ozellikler`),

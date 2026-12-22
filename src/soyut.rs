@@ -48,6 +48,9 @@ pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Text
             crate::sistem::ensure_check_cfg(&toml);
             write_all(texts);
             crate::sabit::checks_ok(root, &c.pkg)
+                // Kanıtlı hedefte kapanan yöntemi crate'in kendisi çağırıyorsa o hedef derlenmez.
+                && (!texts.iter().any(|(_, t)| t.contains(PROOF_FEATURE))
+                    || crate::port::cargo_ok(root, &c.pkg, &["--features", &format!("rattle,{PROOF_FEATURE}")]))
         };
         match rule(&before, li, &attempt) {
             Some(Ok(m)) => out.push(format!("{}: {m}", c.name)),
@@ -74,6 +77,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, str_keys_in_tests));
     out.extend(each_crate(root, pointer_blankets));
     out.extend(each_crate(root, unproved_self_bounds));
+    out.extend(each_crate(root, looping_methods));
     out
 }
 
@@ -86,6 +90,32 @@ pub(crate) const PROOF_FEATURE: &str = "r2r_kanit";
 /// "no proof can be generated yet for passing on a bound"; üstelik trait'in öteki hazır yöntemlerinin kanıtını da
 /// bozar. Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır.
 fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    close_in_proof(before, li, attempt, "`where Self: Trait`", &|_, f| {
+        f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
+            matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
+                // `core::marker::Sized` da `Sized`'dır (winnow'un bütün yöntemleri).
+                && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident != "Sized"))))
+        })
+    })
+}
+
+/// `trait Parser { fn and_then<G: Parser>(self, g: G) }` (winnow): genel parametresinin sınırı yöntemin kendi trait'i.
+/// İspatlayıcı bunu reddeder (`leads_back`).
+fn looping_methods(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    close_in_proof(before, li, attempt, "genel parametresi trait'in kendisine dönüyor", &loops)
+}
+
+fn loops(tr: &syn::ItemTrait, f: &syn::TraitItemFn) -> bool {
+    let own: HashSet<String> = f.sig.generics.type_params().map(|p| p.ident.to_string()).collect();
+    let back = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == tr.ident));
+    f.sig.generics.type_params().any(|p| p.bounds.iter().any(back))
+        || f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
+            matches!(p, syn::WherePredicate::Type(x) if own.contains(&toks(&x.bounded_ty)) && x.bounds.iter().any(back))
+        })
+}
+
+/// `which`'in seçtiği hazır yöntemleri yalnız kanıtlı hedefte kapatır.
+fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, why: &str, which: &dyn Fn(&syn::ItemTrait, &syn::TraitItemFn) -> bool) -> Option<Result<String, &'static str>> {
     let mut texts = before.clone();
     let mut n = 0;
     for (_, t) in &mut texts {
@@ -97,11 +127,7 @@ fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> b
             let syn::Item::Trait(tr) = it else { continue };
             for i in &tr.items {
                 let syn::TraitItem::Fn(f) = i else { continue };
-                let passes_bound = f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
-                    matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
-                        && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if !t.path.is_ident("Sized"))))
-                });
-                if f.default.is_none() || !passes_bound || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
+                if f.default.is_none() || !which(tr, f) || crate::uyum::off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
                     continue;
                 }
                 let r = f.span().byte_range().start;
@@ -125,7 +151,7 @@ fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> b
     if !attempt(&texts) {
         return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
     }
-    Some(Ok(format!("{n} hazır yöntem (`where Self: Trait`) yalnız kanıtlı hedefte kapalı")))
+    Some(Ok(format!("{n} hazır yöntem ({why}) yalnız kanıtlı hedefte kapalı")))
 }
 
 // ---------------------------------------------------------------- göstericilere genel impl
@@ -1139,5 +1165,22 @@ mod tests {
         assert!(first.contains("for ::__r2r_deneme::boxed::Box<R2rT>"));
         assert_eq!(first.matches("cfg(any())").count(), 1);
         syn::parse_file(first).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod proof_tests {
+    use super::*;
+
+    fn hits(src: &str) -> bool {
+        let tr: syn::ItemTrait = syn::parse_str(src).unwrap();
+        tr.items.iter().any(|i| matches!(i, syn::TraitItem::Fn(f) if loops(&tr, f)))
+    }
+
+    #[test]
+    fn method_that_leads_back() {
+        assert!(hits("trait P<I> { fn a<G>(self, g: G) where Self: core::marker::Sized, G: P<I> {} }"));
+        assert!(hits("trait P { fn a<G: x::P>(self, g: G) {} }"));
+        assert!(!hits("trait P { fn a<G: Q>(self, g: G) where Self: P {} }"));
     }
 }

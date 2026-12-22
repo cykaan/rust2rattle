@@ -769,11 +769,25 @@ fn connect(dir: &Path, others: &HashSet<PathBuf>) -> usize {
     n
 }
 
+/// serde yalnız test bağımlılıklarında geçiyorsa (winnow) projede bağlanacak biçim yok. Bilinmiyorsa geçiyor sayılır.
+fn uses_serde(root: &Path) -> bool {
+    std::process::Command::new("cargo")
+        .args(["tree", "--workspace", "-e", "normal,build", "--all-features", "--prefix", "none"])
+        .current_dir(root)
+        .output()
+        .map_or(true, |o| {
+            !o.status.success() || String::from_utf8_lossy(&o.stdout).lines().any(|l| l.starts_with("serde ") || l.starts_with("serde_core "))
+        })
+}
+
 /// Kökteki bütün crate'leri bağlar. `serde`: kesilmiş serde'nin klasörü.
 pub(crate) fn run(root: &Path, serde: &Path) -> Vec<String> {
     let Some(mut found) = find_serde(serde) else {
         return vec![format!("serde bağlanmadı: `{}` altında döngüsü kesilmiş serde yok", serde.display())];
     };
+    if !uses_serde(root) {
+        return vec![];
+    }
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
