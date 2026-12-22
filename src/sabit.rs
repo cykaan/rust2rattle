@@ -185,6 +185,8 @@ fn rewrite_uses(text: &str, types: &HashSet<&str>, names: &HashSet<&str>) -> Str
     out
 }
 
+const UNIT: [&str; 3] = ["--lib", "--profile", "test"];
+
 pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
     let spec = pkg_spec(root, pkg);
     let run = |extra: &[&str]| {
@@ -202,7 +204,8 @@ pub(crate) fn checks_ok(root: &Path, pkg: &str) -> bool {
     run(&[])
         && run(&["--features", "rattle"])
         && (chosen.is_empty() || run(&chosen) && run(&[&chosen[..], &["--features", "rattle"]].concat()))
-        && (!run(&["--tests"]) || run(&["--tests", "--features", "rattle"]))
+        // Yalnız kütüphanenin iç testleri: `tests/` Rattle'a girmiyor, orada kapalı bir impl'i kullanabilir (quote).
+        && (!run(&UNIT) || run(&[&UNIT[..], &["--features", "rattle"]].concat()))
 }
 
 /// Trait'in `Self`'e bağlı varsayılan sabitleri (`const NUM_SIG_BITS: i32 = Self::MANTISSA_DIGITS as i32 - 1;`):

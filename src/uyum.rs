@@ -115,6 +115,8 @@ struct Scan<'a> {
     external: &'a HashSet<String>,
     /// Varsayılanda açık özellikler: kapalı bir özelliğin altındaki kod Rattle derlemesinde yok.
     enabled: &'a [String],
+    /// Dosya std'nin `Path`/`OsStr`/`CStr`'sini içe alıyor mu (crate'in aynı adlı kendi tipi olabilir: syn `Path`).
+    std_unsized: bool,
     out: &'a mut Findings,
 }
 
@@ -244,7 +246,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             && p.path
                 .segments
                 .last()
-                .is_some_and(|s| matches!(s.ident.to_string().as_str(), "OsStr" | "CStr" | "Path"))
+                .is_some_and(|s| matches!(s.ident.to_string().as_str(), "OsStr" | "CStr" | "Path") && (self.std_unsized || !self.own.contains(&format!("struct {}", s.ident))))
         {
             use syn::spanned::Spanned;
             self.block(
@@ -664,6 +666,22 @@ pub(crate) fn unknown_assoc(
     .then(|| format!("`{ty}::{f}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"))
 }
 
+/// Dosyada std'nin boyutsuz tiplerinin yolu geçiyor mu.
+pub(crate) fn names_std_unsized(text: &str) -> bool {
+    let t = text.replace(' ', "");
+    ["std::path", "std::ffi", "core::ffi", "alloc::ffi", "std::{"].iter().any(|p| t.contains(p))
+}
+
+/// Crate'in kendi tanımladığı `Path`/`OsStr`/`CStr` (makro içinde de: syn `ast_struct! { pub struct Path .. }`).
+pub(crate) fn own_unsized_names(text: &str) -> Vec<String> {
+    let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
+    words
+        .windows(2)
+        .filter(|w| matches!(w[0], "struct" | "enum") && matches!(w[1], "OsStr" | "CStr" | "Path"))
+        .map(|w| w[1].to_string())
+        .collect()
+}
+
 pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     struct D(HashSet<String>);
     impl<'ast> Visit<'ast> for D {
@@ -678,6 +696,7 @@ pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     }
     let mut d = D(HashSet::new());
     d.visit_file(ast);
+    d.0.extend(own_unsized_names(&quote::ToTokens::to_token_stream(ast).to_string()).into_iter().map(|n| format!("struct {n}")));
     // Makroyla üretilen fonksiyonlar (fastrand'ın `rng_integer!(u8, ...)` → `fn u8`): gövdesinde
     // `fn $ad` olan bir yerel makronun çağrılarındaki her ad, crate'in kendi adı sayılır.
     struct M(HashSet<String>);
@@ -724,6 +743,20 @@ pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
     d.0
 }
 
+fn imported(t: &syn::UseTree, inside: bool, external: &HashSet<String>, out: &mut HashSet<String>) {
+    match t {
+        syn::UseTree::Path(p) => imported(&p.tree, inside || external.contains(&p.ident.to_string()), external, out),
+        syn::UseTree::Group(g) => g.items.iter().for_each(|x| imported(x, inside, external, out)),
+        syn::UseTree::Name(n) if inside => {
+            out.insert(n.ident.to_string());
+        }
+        syn::UseTree::Rename(r) if inside => {
+            out.insert(r.rename.to_string());
+        }
+        _ => {}
+    }
+}
+
 /// Bir crate'in kabuk olmayan dosyalarını tarar.
 pub(crate) fn check(
     c: &Crate,
@@ -733,17 +766,33 @@ pub(crate) fn check(
 ) -> Findings {
     let mut out = Findings::default();
     let (enabled, _, _) = crate::port::default_features(&c.dir);
+    // Kayıttaki bağımlılıklar `external`'dan düşer; adları burada yine gerekir.
+    let deps: HashSet<String> = std::fs::read_to_string(c.dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|t| t.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("dependencies")?.as_table().map(|d| d.keys().map(|k| k.replace('-', "_")).collect()))
+        .unwrap_or_default();
     if c.dir.join("build.rs").exists() && !crate::betik::pinned(&c.dir) {
         out.blockers
             .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
     }
     for (rel, ast) in files.iter().filter(|(rel, _)| !is_shell(rel)) {
+        // Dış crate'ten adıyla alınan tipler (`use proc_macro2::Literal`): fonksiyonları o crate'in kaydında.
+        let mut external = c.external.clone();
+        let mut items = vec![];
+        crate::dilim::items_deep(&ast.items, &mut items);
+        for it in items {
+            if let syn::Item::Use(u) = it {
+                imported(&u.tree, false, &deps, &mut external);
+            }
+        }
         let mut s = Scan {
             file: rel,
             library,
             own,
-            external: &c.external,
+            external: &external,
             enabled: &enabled,
+            std_unsized: names_std_unsized(&quote::ToTokens::to_token_stream(ast).to_string()),
             out: &mut out,
         };
         s.visit_file(ast);
