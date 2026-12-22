@@ -72,7 +72,131 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, deref_to_dyn));
     out.extend(each_crate(root, unsized_trait_args));
     out.extend(each_crate(root, str_keys_in_tests));
+    out.extend(each_crate(root, pointer_blankets));
     out
+}
+
+// ---------------------------------------------------------------- göstericilere genel impl
+
+/// `impl<R: DerefMut> TryRng for R where R::Target: TryRng` (rand_core): Rattle'da `&mut T`'nin `Deref`'i yerleşik
+/// işlem, trait impl'i değil; genel impl göstericilere uygulanmaz. Rattle'da gösterici başına ayrı impl yazılır:
+/// `&mut T` ve `Box<T>` (`Deref` ise `&T`, `Rc<T>`, `Arc<T>` de). Gövdedeki `self.deref_mut()` → `(&mut **self)`.
+fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let build = |rust: &str, rattle: &str, std_: &str| {
+        let mut texts = before.clone();
+        let mut n = 0;
+        for (_, t) in &mut texts {
+            let Ok(ast) = syn::parse_file(t) else { continue };
+            let mut items = vec![];
+            items_deep(&ast.items, &mut items);
+            let mut edits: Vec<Edit> = vec![];
+            for it in items {
+                let syn::Item::Impl(i) = it else { continue };
+                if off_in_rattle(&i.attrs) {
+                    continue;
+                }
+                let Some((param, unique, bounds)) = pointer_blanket(i) else { continue };
+                let whole = i.span().byte_range();
+                let start = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(whole.start).min(whole.start);
+                let body_at = i.brace_token.span.open().byte_range().start;
+                let body = target_paths(&t[body_at..whole.end], &param)
+                    .replace("self.deref_mut()", "(&mut **self)")
+                    .replace("self.deref()", "(&**self)");
+                let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
+                let tr = target_paths(&toks(&i.trait_.as_ref().unwrap().1), &param);
+                let un = if i.unsafety.is_some() { "unsafe " } else { "" };
+                let mut kinds = vec!["&'r2r mut R2rT".to_string(), format!("::{std_}::boxed::Box<R2rT>")];
+                if !unique {
+                    kinds.insert(0, "&'r2r R2rT".into());
+                    kinds.push(format!("::{std_}::rc::Rc<R2rT>"));
+                    kinds.push(format!("::{std_}::sync::Arc<R2rT>"));
+                }
+                let mut twins = String::new();
+                for k in kinds {
+                    let lt = if k.starts_with('&') { "'r2r, " } else { "" };
+                    twins.push_str(&format!("\n{rattle}\n{attrs}\n{un}impl<{lt}R2rT: ?Sized + {bounds}> {tr} for {k} {body}\n"));
+                }
+                edits.push((start..start, format!("{rust} // rattle-tr: göstericiye genel impl Rattle'da tek tek yazılır (rust2rattle)\n")));
+                edits.push((whole.end..whole.end, format!("\n{twins}")));
+                n += 1;
+            }
+            *t = apply(t, edits);
+        }
+        (texts, n)
+    };
+    let (mut trial, n) = build("#[cfg(any())]", "", "__r2r_deneme");
+    if n == 0 {
+        return None;
+    }
+    let failed = Some(Err("göstericiye genel impl tek tek yazılamadı"));
+    let h = crate::kuresel::header_end(&trial[li].1);
+    trial[li].1.insert_str(h, "extern crate std as __r2r_deneme;\n");
+    if !attempt(&trial) {
+        return failed;
+    }
+    let (done, _) = build(RUST, RATTLE, "__r2r_std");
+    write_all(&done);
+    crate::kuresel::ensure_std_for_rattle(&done[li].0);
+    let last: Texts = done.iter().map(|(f, _)| (f.clone(), fs::read_to_string(f).unwrap_or_default())).collect();
+    if !attempt(&last) {
+        return failed;
+    }
+    Some(Ok(format!("{n} göstericiye genel impl (`impl<R: DerefMut> .. for R`) Rattle'da gösterici başına yazıldı")))
+}
+
+/// (tip parametresi, `DerefMut` mı, `R::Target`'ın sınırları); başka sınırı ya da parametresi olan impl kapsam dışı.
+fn pointer_blanket(i: &syn::ItemImpl) -> Option<(String, bool, String)> {
+    i.trait_.as_ref()?;
+    let param = toks(&i.self_ty);
+    if i.generics.params.len() != 1 || !type_params(&i.generics).contains(&param) {
+        return None;
+    }
+    let mut own: Vec<String> = i.generics.type_params().flat_map(|p| p.bounds.iter().map(toks)).collect();
+    let mut target = vec![];
+    for p in i.generics.where_clause.iter().flat_map(|w| &w.predicates) {
+        let syn::WherePredicate::Type(t) = p else { return None };
+        let ty = toks(&t.bounded_ty);
+        if ty == param {
+            own.extend(t.bounds.iter().map(toks));
+        } else if ty == format!("{param} :: Target") {
+            target.extend(t.bounds.iter().map(toks));
+        } else {
+            return None;
+        }
+    }
+    let [one] = &own[..] else { return None };
+    let unique = match words(one).last()? {
+        "DerefMut" => true,
+        "Deref" => false,
+        _ => return None,
+    };
+    if one.contains('<') || target.is_empty() {
+        return None;
+    }
+    Some((param, unique, target.join(" + ")))
+}
+
+/// `R::Target` → `R2rT` (boşluklu belirteç biçimi dahil).
+fn target_paths(s: &str, param: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(param) {
+        let before_ok = !rest[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let after = &rest[i + param.len()..];
+        let tail = after.trim_start().strip_prefix("::").map(str::trim_start).and_then(|x| x.strip_prefix("Target"));
+        match tail {
+            Some(x) if before_ok && !x.starts_with(|c: char| c.is_alphanumeric() || c == '_') => {
+                out.push_str(&rest[..i]);
+                out.push_str("R2rT");
+                rest = x;
+            }
+            _ => {
+                out.push_str(&rest[..i + param.len()]);
+                rest = after;
+            }
+        }
+    }
+    out + rest
 }
 
 // ---------------------------------------------------------------- tipin kimliği
@@ -945,5 +1069,23 @@ mod tests {
         });
         let g = got.borrow();
         assert!(g.contains("a[&key], v[n]") && g.contains("contains_key(&key)") && g.contains("insert(key") && g.ends_with("a[key]; }"), "{g}");
+    }
+
+    #[test]
+    fn gosterici_genel_impl() {
+        let t = "use core::ops::DerefMut;\nimpl<R: DerefMut> Tr for R where R::Target: Tr { type E = <R::Target as Tr>::E; fn n(&mut self) -> u32 { self.deref_mut().n() } }\nimpl<R: DerefMut + X> Tr2 for R where R::Target: Tr {}\nimpl<R: Tr> Tr3 for R {}\n";
+        let seen = std::cell::RefCell::new(vec![]);
+        // Kural son biçimi diske yazıp std bağını ekler: geçici dosya.
+        let f = std::env::temp_dir().join(format!("r2r-genel-{}.rs", std::process::id()));
+        pointer_blankets(&vec![(f.clone(), t.to_string())], 0, &|x| {
+            seen.borrow_mut().push(x[0].1.clone());
+            true
+        });
+        std::fs::remove_file(&f).ok();
+        let first = &seen.borrow()[0];
+        assert!(first.contains("impl<'r2r, R2rT: ?Sized + Tr> Tr for &'r2r mut R2rT { type E = <R2rT as Tr>::E; fn n(&mut self) -> u32 { (&mut **self).n() } }"), "{first}");
+        assert!(first.contains("for ::__r2r_deneme::boxed::Box<R2rT>"));
+        assert_eq!(first.matches("cfg(any())").count(), 1);
+        syn::parse_file(first).unwrap();
     }
 }
