@@ -30,8 +30,64 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(cow_impls, "genel `Cow<T>` impl'i Rattle'da `Cow<str>` için");
     rule(primitive_str, "`core::primitive::str` takma adı yerine düz `str`");
     rule(type_name_tests, "tip adının metnini karşılaştıran test Rattle'da kapalı (`type_name`'in biçimi garanti değil)");
+    out.extend(each_crate(root, undropped_objects));
     out.extend(each_crate(root, reflexive_try_from));
     out
+}
+
+/// Kabuklamadan önce: Rattle'da olmayan bu std yöntemi fonksiyonu köprüye göndermesin.
+pub(crate) fn before_shelling(root: &Path) -> Vec<String> {
+    each_crate(root, cells_of_slices)
+}
+
+/// `Cell::from_mut(dilim).as_slice_of_cells()` (miniz_oxide): `Cell<[T]>` Rattle'da yok. `Cell<T>` ile `T` aynı
+/// baytlardır; Rattle'da gösterici dönüşümü, Rust'ta aynı std yöntemi. `forbid(unsafe_code)` Rust'ta kalır.
+fn cells_of_slices(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    const MODULE: &str = r#"
+// rust2rattle: `Cell::from_mut(dilim).as_slice_of_cells()`; Rattle'da `Cell<[T]>` yok.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub(crate) mod __r2r_hucre {
+    use ::core::cell::Cell;
+
+    #[cfg(not(feature = "rattle"))]
+    #[inline(always)]
+    pub(crate) fn cells<T>(items: &mut [T]) -> &[Cell<T>] {
+        Cell::from_mut(items).as_slice_of_cells()
+    }
+
+    #[cfg(feature = "rattle")]
+    #[inline(always)]
+    pub(crate) fn cells<T>(items: &mut [T]) -> &[Cell<T>] {
+        let len = items.len();
+        unsafe { ::core::slice::from_raw_parts(items.as_mut_ptr().cast::<Cell<T>>(), len) }
+    }
+}
+"#;
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        if !t.contains("as_slice_of_cells") {
+            continue;
+        }
+        let edits = exprs(t, |e, t| {
+            let syn::Expr::MethodCall(m) = e else { return None };
+            let syn::Expr::Call(c) = &*m.receiver else { return None };
+            (m.method == "as_slice_of_cells" && toks(&c.func).ends_with("Cell :: from_mut") && c.args.len() == 1).then(|| format!("crate::__r2r_hucre::cells({})", src(t, &c.args[0])))
+        });
+        n += edits.len();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    let lib = &mut texts[li].1;
+    *lib = lib.replace("#![forbid(unsafe_code)]", "#![cfg_attr(not(feature = \"rattle\"), forbid(unsafe_code))]");
+    lib.push_str(MODULE);
+    if !attempt(&texts) {
+        return Some(Err("dilimin hücreleri (`as_slice_of_cells`) ayrılamadı"));
+    }
+    Some(Ok(format!("{n} `as_slice_of_cells` Rattle'da gösterici dönüşümüyle")))
 }
 
 fn parse(text: &str) -> Option<syn::File> {
@@ -345,6 +401,121 @@ fn primitive_str(text: &str) -> Vec<Edit> {
             .map(|(at, _)| (at..at + used.len(), "str".to_string())),
     );
     out
+}
+
+/// `struct NoDrop<T: ?Sized>(ManuallyDrop<T>)` ve `Box<NoDrop<dyn IterTrait>>` (syn): Rattle'da `dyn` yalnız kitaplığın
+/// göstericilerinin içinde olur, kendi sarmalayıcımızın değil. Kurucusu `T: TrivialDrop` (crate'in boş işaret trait'i)
+/// istiyorsa sarılan değerin bırakılması zaten boştur: Rattle'da `NoDrop::new` değeri olduğu gibi verir, tip `Box<dyn ..>`.
+fn undropped_objects(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let asts: Vec<Option<syn::File>> = before.iter().map(|(_, t)| parse(t)).collect();
+    let markers: BTreeSet<String> = asts
+        .iter()
+        .flatten()
+        .flat_map(all_items)
+        .filter_map(|i| if let syn::Item::Trait(t) = i { t.items.is_empty().then(|| t.ident.to_string()) } else { None })
+        .collect();
+    // Sarmalayıcı: dosyası, adı, görünürlüğü ve kurucusunun istediği işaret trait'i.
+    let (home, name, vis, marker) = asts.iter().enumerate().find_map(|(k, a)| {
+        let items = all_items(a.as_ref()?);
+        items.iter().find_map(|i| {
+            let syn::Item::Struct(s) = i else { return None };
+            let one = matches!(&s.fields, syn::Fields::Unnamed(f) if f.unnamed.len() == 1 && toks(&f.unnamed[0].ty).starts_with("ManuallyDrop < "));
+            if !one || off_in_rattle(&s.attrs) || s.generics.params.len() != 1 {
+                return None;
+            }
+            let marker = items.iter().find_map(|i| {
+                let syn::Item::Impl(i) = i else { return None };
+                let new = i.items.iter().find_map(|x| if let syn::ImplItem::Fn(f) = x { (f.sig.ident == "new").then_some(f) } else { None })?;
+                let asked = new.sig.generics.where_clause.as_ref()?.predicates.iter().map(toks).collect::<String>();
+                (i.trait_.is_none() && toks(&i.self_ty).starts_with(&format!("{} <", s.ident))).then(|| markers.iter().find(|m| asked.contains(&format!(": {m}"))).cloned())?
+            })?;
+            Some((k, s.ident.to_string(), toks(&s.vis), marker))
+        })
+    })?;
+
+    /// Tipteki `Ad<dyn ..>` → `dyn ..`.
+    struct Types<'a>(&'a str, &'a str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for Types<'_> {
+        fn visit_type_path(&mut self, p: &'ast syn::TypePath) {
+            if let Some(s) = p.path.segments.last()
+                && s.ident == self.1
+                && let syn::PathArguments::AngleBracketed(a) = &s.arguments
+                && let Some(syn::GenericArgument::Type(t @ syn::Type::TraitObject(_))) = a.args.first()
+            {
+                self.2.push((p.span().byte_range(), src(self.0, t).to_string()));
+                return;
+            }
+            visit::visit_type_path(self, p);
+        }
+    }
+    /// Alanı ya da yöntemi, tipi değişen bir ikizle.
+    struct Twins<'a>(&'a str, &'a str, Vec<Edit>);
+    impl Twins<'_> {
+        fn twin(&mut self, attrs: &[syn::Attribute], whole: Range, types: Vec<Edit>, tail: &str) {
+            if types.is_empty() || off_in_rattle(attrs) {
+                return;
+            }
+            let at = attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(whole.start).min(whole.start);
+            let moved = types.into_iter().map(|(r, n)| (r.start - at..r.end - at, n)).collect();
+            let copy = apply(&self.0[at..whole.end], moved);
+            self.2.push((at..at, "#[cfg(not(feature = \"rattle\"))]\n    ".into()));
+            self.2.push((whole.end..whole.end, format!("{tail}\n    #[cfg(feature = \"rattle\")]\n    {copy}")));
+        }
+    }
+    type Range = std::ops::Range<usize>;
+    impl<'ast> Visit<'ast> for Twins<'_> {
+        fn visit_field(&mut self, f: &'ast syn::Field) {
+            let mut t = Types(self.0, self.1, vec![]);
+            t.visit_type(&f.ty);
+            self.twin(&f.attrs, f.span().byte_range(), t.2, ",");
+        }
+        fn visit_trait_item_fn(&mut self, f: &'ast syn::TraitItemFn) {
+            let mut t = Types(self.0, self.1, vec![]);
+            t.visit_signature(&f.sig);
+            self.twin(&f.attrs, f.span().byte_range(), t.2, "");
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            let mut t = Types(self.0, self.1, vec![]);
+            t.visit_signature(&f.sig);
+            self.twin(&f.attrs, f.span().byte_range(), t.2, "");
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (k, (_, t)) in texts.iter_mut().enumerate() {
+        let Some(ast) = &asts[k] else { continue };
+        let mut v = Twins(t, &name, vec![]);
+        v.visit_file(ast);
+        n += v.2.len() / 2;
+        let mut edits = v.2;
+        if k == home {
+            for i in all_items(ast) {
+                let (attrs, ours) = match i {
+                    syn::Item::Struct(s) => (&s.attrs, s.ident == name.as_str()),
+                    syn::Item::Impl(i) => (&i.attrs, toks(&i.self_ty).starts_with(&format!("{name} <"))),
+                    _ => continue,
+                };
+                if ours {
+                    let at = start_of(attrs, i.span());
+                    edits.push((at..at, "#[cfg(not(feature = \"rattle\"))]\n".into()));
+                }
+            }
+            edits.push((
+                t.len()..t.len(),
+                format!(
+                    "\n// rattle-tr: Rattle'da `dyn` bu sarmalayıcının içinde duramaz; `{marker}` tiplerinin bırakılması boş olduğundan değer çıplak kalır.\n#[cfg(feature = \"rattle\")]\n{vis} struct {name};\n\n#[cfg(feature = \"rattle\")]\nimpl {name} {{\n    {vis} fn new<T: {marker}>(value: T) -> T {{\n        value\n    }}\n}}\n"
+                ),
+            ));
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("`ManuallyDrop` sarmalayıcısındaki `dyn` kutudan çıkarılamadı"));
+    }
+    Some(Ok(format!("`{name}<dyn ..>` {n} yerde Rattle'da çıplak `dyn` (bırakılması boş tipler)")))
 }
 
 /// `T: TryInto<Method>` isteyen yönteme `Method`'un kendisi verilir (http): Rust'ta `TryFrom<T> for T` hazırdır, Rattle'da

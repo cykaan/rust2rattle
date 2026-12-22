@@ -135,6 +135,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::igne::run(&root));
+    gated.extend(crate::gercek::before_shelling(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {

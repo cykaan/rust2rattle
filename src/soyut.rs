@@ -55,6 +55,8 @@ pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Text
         match rule(&before, li, &attempt) {
             Some(Ok(m)) => out.push(format!("{}: {m}", c.name)),
             Some(Err(m)) => {
+                let tried: Texts = crate_texts(&c.dir, &dirs);
+                crate::sargi::trace(&format!("r2r_{}", m.replace(|x: char| !x.is_ascii_alphanumeric(), "")), &c.dir, &tried);
                 write_all(&before);
                 if let Some(m) = manifest {
                     fs::write(&toml, m).ok();
