@@ -202,6 +202,7 @@ pub(crate) fn run(
     gated.extend(crate::yerel::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
+    gated.extend(crate::metin::split_long(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));

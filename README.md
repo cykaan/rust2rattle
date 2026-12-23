@@ -399,7 +399,8 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
   (twelve crates) 88 to 100% of the function lines are in the core, not counting one crate that is mostly a bridge. All
   twelve compile in Rattle itself, without proofs; ten of them ran and passed their Rattle tests. The other two call Rust
   through the bridge and haven't been run in Rattle yet. Tests that need the network or a Rust-only library are off there.
-- It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
+- It doesn't write proofs or contracts. Safe code often needs none: five of Tellforge's seven parts (about 17,000 function
+  lines) are proved free of undefined behaviour as converted. That says nothing about panics or correct results.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.
 - Safe stand-ins for known `unsafe` code are matched by exact text (serde_json 1.0.157, zmij 1.0.23, winnow 1.0.5). Another version is left
