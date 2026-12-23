@@ -239,17 +239,19 @@ kapıya verebilir. `include_str!`/`include_bytes!` ile gömülen dosya Rattle'da
 programın `path = ..` ile bağlandığı kendi kütüphaneleri de programın parçasıdır; tiplerinde dış kütüphane tipi tutan
 (rapier'li fizik) köprüyle girer.
 
-22 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü (uygulamalar **gerçek Rattle'da henüz
-derlenmedi**; kullandıkları serde_json ve toml derlendi):
+**Gerçek Rattle'da (22 Aralık 2026, kanıtsız):** brug derlendi ve testi geçti; Tellforge'un yedi parçasından dördü
+(anim, format, nav, package/open) testleriyle geçti. physics ile players/common düştü, fabrika players/common'ı
+bekliyor. kımıltı 7 hatayla düştü. Bulunan hataların kuralları `src/kutu.rs`, `metin.rs`, `kopru.rs` ve `port.rs`'e
+yazıldı ve Rust tarafında sınandı; **düzeltilmiş hâl gerçek Rattle'da henüz denenmedi**.
+
+Aşağıdaki pay ve testler 23 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü:
 
 | Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|
-| kımıltı | %95 (28.445 / 29.753 satır) | 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
-| Tellforge fabrikası / açıcısı / oyuncu kütüphanesi | %94 / %100 / %99 | 253 testin 252'si; biri kopyalanan `toml_edit`'te telif satırı arıyor | fabrika 24, açıcı 2 |
+| kımıltı | %99 (29.668 / 29.745 satır) | 174 geçiyor; karşılaştırılan 50 örneğin çıktısı aslıyla birebir aynı | 10 |
+| Tellforge fabrikası / açıcısı / oyuncu kütüphanesi | %95 / %100 / %99 | 253 testin 251'i; biri kopyalanan `toml_edit`'te telif satırı arıyor, öteki 8 ms süre sınırı (aslı da aynı makinede 8,3 ms ile kalıyor) | fabrika 24, açıcı 2 (22 Aralık) |
 | brug | %94 | 25 / 25 | 16; kapıya gerçek `git` bağlanınca 25 / 25 |
-| fl0wers-core / cli / mcp | %95 / %92 / %87 | 277 / 277 | 180 (aşağıdaki kütüphanelerle) |
-
-Bu araçla çevrilen `miniz_oxide`, `earcutr`, `adler2`, `crc32fast` ve `flate2` kayda girerse fl0wers %99 / %92 / %92 olur.
+| fl0wers-core / cli / mcp | %98 / %92 / %92 | 277 / 277 | 180 (22 Aralık) |
 
 Sınır: binlerce satırlık tek bir fonksiyon kabuğa düşerse inceltme çok yavaş (parça başına ~12 sn). `--no-thin` ile
 atlanabilir.

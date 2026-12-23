@@ -1,5 +1,6 @@
 # Gerçek Rattle'da denenecek uygulamalar (kayit-dene.sh; Rust tarafında ölçülen commit'ler, payı %90'ın üstünde)
-# Küçükten büyüğe: brug 1.400 satır, tellforge 8 hedef, kimilti 30.000 satır.
+# Küçükten büyüğe: brug 1.400 satır, tellforge 8 hedef, fl0wers 3 parça 30.000 satır, kimilti 30.000 satır.
 git:cykaan/brug 5378f5a54f6e30997a3be15d615c784654c0c203 -
 git:cykaan/tellforge dea1a6ff2e6f4f4aa737d7bf94509f8b74bec77d -
+git:cykaan/fl0wers e6a6acbe2adb3d6e129f06de97668223cee914c6 -
 git:cykaan/kimilti 5b0607bab3271a95963a8d2d7e8d1316e17ede7c -
