@@ -81,6 +81,9 @@ pub(crate) fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) ->
     if attempt(&with(&|_, _| true)) {
         return Some(Ok(format!("{total} {what}")));
     }
+    if let Some(d) = before[0].0.ancestors().find(|p| p.join("Cargo.toml").exists()) {
+        crate::sargi::trace("r2r_hepsi", d, &with(&|_, _| true));
+    }
     let mut good = std::collections::HashSet::new();
     for (i, f) in found.iter().enumerate() {
         for j in 0..f.len() {

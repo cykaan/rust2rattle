@@ -808,7 +808,7 @@ fn projected_aliases(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool
 }
 
 /// `at`'teki dizinin tabanı, metinden: `v[..]`, `x.y(..)[1..]`, `SmallVec::<[u8; 2]>::from(..)[..]`.
-fn base_before(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
+pub(crate) fn base_before(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
     let end = text[..at].trim_end().strip_suffix('[')?.len();
     let b = text.as_bytes();
     let mut i = end;

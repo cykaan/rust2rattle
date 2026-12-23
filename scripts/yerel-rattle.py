@@ -67,10 +67,23 @@ def arayuz(etiket, d):
     if not os.path.exists(o + '.rti'):
         k, c = kos('interface', kosul(kw, dd), o + '.rti', dd, kw['root'], [*secenek(b), '--codegen-output', o + '.rtc'])
         if k: print(f"BAĞIMLILIK {kw['name']} düştü:"); yaz(c); sys.exit(2)
-    yapilan[dd, kw['name']] = o
+    yapilan[dd, kw['name']] = o; alt[o] = b
     return o
 def ozet(o): return hashlib.sha256(open(o + '.rti', 'rb').read()).hexdigest()
-def bagimliliklar(kw, d): return [arayuz(x, d) for x in kw.get('deps', [])]
+alt = {}
+def bagimliliklar(kw, d):
+    """Doğrudan ve dolaylı bütün bağımlılıklar, alttakiler önce; std'nin altındakiler de."""
+    out = []
+    def ekle(o):
+        for x in alt.get(o, []): ekle(x)
+        if o not in out: out.append(o)
+    for x in kw.get('deps', []):
+        o = arayuz(x, d)
+        if o == f'{STD}/std/std':
+            for y in STDALT: ekle(f'{STD}/{y}/{y}')
+        ekle(o)
+    return out
+STDALT = os.environ.get('RATTLE_STD', 'core').split(',')
 def secenek(b):
     s = []
     for x in b: s += ['--interface', x + '.rti']
