@@ -1245,6 +1245,22 @@ mod tests {
     }
 
     #[test]
+    fn ninth_round() {
+        let done = |f: fn(&str) -> Vec<Edit>, t: &str| apply(t, f(t));
+        assert_eq!(done(byte_cows, "g(Cow::Borrowed(b\"a b\"), Cow::Borrowed(b));"), "g(Cow::Borrowed(&b\"a b\"[..]), Cow::Borrowed(b));");
+        let t = done(racy_reads, "fn f() { if let Some(stamp) = l.o() { let v = ptr::read_volatile(p); if l.v(stamp) { return v; } } l.w(); if let Some(stamp) = l.o() { return 1; } }");
+        assert_eq!(t.matches("not(feature = \"rattle\")").count(), 1, "{t}");
+        let t = done(projected_outlives, "enum D<'p, A: Array> { I(V<'p, A::Item>) } enum E<'p, A: Array + 'p> { I(V<'p, A::Item>) }");
+        assert!(t.contains("D<'p, A: Array + 'p>") && !t.contains("'p + 'p"), "{t}");
+        let t = done(self_derefs, "impl Deref for X { fn f(&self) { self.deref()[1]; self.a.deref(); } }");
+        assert!(t.contains("(&**self)[1]") && t.contains("self.a.deref()"), "{t}");
+        let t = done(foreign_ranges, "use tinyvec::TinyVec; fn f() { self.b[a..]; x[1]; }");
+        assert!(t.contains("(*self.b)[a..]") && t.contains("x[1]"), "{t}");
+        let t = done(dyn_writers, "trait R: std::io::Write {} trait N {} impl<'r2r> R for &'r2r (dyn std::io::Write) {} impl<'r2r> N for &'r2r (dyn std::io::Write) {}");
+        assert!(!t.contains("R for &") && t.contains("N for &"), "{t}");
+    }
+
+    #[test]
     fn index_in_macro() {
         let s = "fn f() { assert_eq!(\"a\", &caps[\"x\"]); g(&url[a..b]); }";
         let at = s.find("caps[").unwrap();

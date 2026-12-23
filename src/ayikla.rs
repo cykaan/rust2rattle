@@ -2106,7 +2106,7 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = SliceCasts { lets: Default::default(), edits: vec![] };
+            let mut v = SliceCasts { lets: Default::default(), blocks: vec![], edits: vec![] };
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.edits.is_empty() {
                 continue;
@@ -2137,6 +2137,8 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
 struct SliceCasts {
     /// `let p = <dilim> as *mut [U];` → p → (dilim ifadesi, U, değiştirilebilir mi, `let`'in yeri)
     lets: std::collections::HashMap<String, (String, String, bool)>,
+    /// İçinde olunan blokların metni.
+    blocks: Vec<String>,
     edits: Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String)>,
 }
 
@@ -2169,9 +2171,11 @@ fn slice_start(e: &syn::Expr) -> Option<String> {
         return None;
     }
     let (src, elem, mutable) = slice_cast(&outer.expr)?;
-    let to = quote::ToTokens::to_token_stream(&*to.elem).to_string();
-    let cast = if to == elem { String::new() } else { format!(".cast::<{to}>()") };
-    Some(format!("({src}).{}(){cast}", if mutable { "as_mut_ptr" } else { "as_ptr" }))
+    // Yalnız öğe tipinin kendisine: `*mut UninitSlice` (bytes) boyutsuz bir yapıdır, ilk öğesi değildir.
+    if quote::ToTokens::to_token_stream(&*to.elem).to_string() != elem {
+        return None;
+    }
+    Some(format!("({src}).{}()", if mutable { "as_mut_ptr" } else { "as_ptr" }))
 }
 
 /// `x as *mut [U]` → (kaynak dilim, U, mut).
@@ -2191,11 +2195,27 @@ fn from_raw(src: &str, elem: &str, mutable: bool) -> String {
     }
 }
 
+impl SliceCasts {
+    /// Bloktaki her kullanımı `*p` mi: değilse (`entries` alana konuyor, http) `let` silinemez.
+    fn only_read_back(&self, name: &str) -> bool {
+        let Some(block) = self.blocks.last() else { return true };
+        // `let ptr = ptr::from_mut(..)` (getrandom): modülün adı kullanım değil.
+        let all = word_hits(block, name).len() - block.matches(&format!("{name} ::")).count();
+        all == 1 + block.matches(&format!("* {name} ")).count() + block.matches(&format!("* {name})")).count() + block.matches(&format!("* {name};")).count()
+    }
+}
+
 impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.blocks.push(quote::ToTokens::to_token_stream(b).to_string());
+        syn::visit::visit_block(self, b);
+        self.blocks.pop();
+    }
     fn visit_local(&mut self, l: &'ast syn::Local) {
         if let syn::Pat::Ident(pi) = &l.pat
             && let Some(init) = &l.init
             && let Some(cast) = slice_cast(&init.expr)
+            && self.only_read_back(&pi.ident.to_string())
         {
             // `let p = ..;` silinir; `&mut *p` yerine dilim yazılır.
             self.lets.insert(pi.ident.to_string(), cast);
