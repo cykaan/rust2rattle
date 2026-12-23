@@ -1521,6 +1521,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                         .flatten()
                 })
                 .collect();
+            let by_ref: HashSet<String> = ast.items.iter().filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None }).filter(|i| matches!(*i.self_ty, syn::Type::Reference(_))).map(|i| impl_key(i, true)).collect();
             let lines: Vec<&str> = text.lines().collect();
             let mut ls: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
             let mut n = 0;
@@ -1547,6 +1548,17 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                         n += 1;
                         continue;
                     }
+                }
+                // `impl PartialEq<Str> for &'_ OsStr` zaten yazılmışsa ikiz onunla aynı olur (clap_builder): yalnız kapanır.
+                if ty != "dyn"
+                    && syn::parse_str::<syn::ItemImpl>(&block.join("\n")).is_ok_and(|i| by_ref.contains(&impl_key(&i, false)))
+                {
+                    let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                    let mut new = vec![format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]")];
+                    new.extend(block);
+                    ls.splice(start - 1..end, new);
+                    n += 1;
+                    continue;
                 }
                 let Some(copy) = ref_impl(&block, &ty) else { continue };
                 let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
@@ -1577,6 +1589,16 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
         }
     }
     out
+}
+
+/// Trait ve tip; `inner`: başvurunun gösterdiği tip.
+fn impl_key(i: &syn::ItemImpl, inner: bool) -> String {
+    let ty = match &*i.self_ty {
+        syn::Type::Reference(r) if inner => quote::ToTokens::to_token_stream(&r.elem),
+        t => quote::ToTokens::to_token_stream(t),
+    };
+    let tr = i.trait_.as_ref().map(|t| quote::ToTokens::to_token_stream(&t.1).to_string()).unwrap_or_default();
+    format!("{tr} for {ty}")
 }
 
 /// (ilk satır öznitelikler dahil, son satır, tipin adı) — yalnız öğe düzeyindeki impl'ler.

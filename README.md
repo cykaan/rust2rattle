@@ -185,11 +185,12 @@ undefined behaviour, went through with no hand-written contracts.
 | syn 3.0.10, semver 1.0.28, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
 | url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
 | idna_adapter 1.1.0, idna_mapping 1.1.0, anstream 1.0.1, unicode-bidi 0.3.18 | yes | not run | not yet | measured 23 Dec 2026. anstream can't write to a `dyn Write` under `rattle`, so its test doesn't build there; unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm |
-| clap (clap_builder), lock_api, errno | no | | | clap_builder still has errors in the real compiler. lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
+| clap 4.6.10, clap_builder 4.6.10 | yes | yes (79) | not yet | ported with no hand edits; measured 23 Dec 2026, with the `cargo`, `env` and `string` features. `port` writes out `#[derive(Parser, Args, Subcommand, ValueEnum)]`, so a program's command line code runs in Rattle too: brug built as a Rattle program prints the same help, errors and suggestions as its Rust build, byte for byte, on 16 command lines |
+| lock_api, errno | no | | | lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | foldhash, getrandom, lazy_static | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 99 crates so far, live in
+The ported libraries, 101 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
@@ -232,7 +233,7 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 - `check` lists what Rattle will reject before you build Rattle's compiler (which takes hours).
 - `shell` moves code that depends on other crates or the OS into a separate `*_kabuk.rs` file.
   Rattle treats that file as foreign code; the rest stays plain Rust that Rattle can compile and prove.
-- `expand` replaces `thiserror` and `serde` derives with the code they generate, since Rattle has no proc macros.
+- `expand` replaces `thiserror`, `serde` and `clap` derives with the code they generate, since Rattle has no proc macros.
 - `cast` writes the target type into `x as *const _` and `x as *mut _`, which Rattle rejects when the
   type is settled later. rust-analyzer supplies the type; a cast that then fails `cargo check` is put
   back. On five popular crates it typed 16 of 27 casts (all of them in itertools and bytes, whose

@@ -91,6 +91,18 @@ pub(crate) fn run(
             ));
         }
         gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+        // clap kayıttaysa komut satırı kodu da Rattle'a girer; değilse kabukta kalır, türetmeye dokunulmaz.
+        if available.contains("clap") && c.name != "clap" {
+            match crate::turet::expand_clap(&root, &c.dir, &c.pkg) {
+                Ok((n, problems)) => {
+                    if n > 0 {
+                        gated.push(format!("`{}`: {n} clap türetmesi (`Parser`, `Args`, `Subcommand`, `ValueEnum`) düz Rust'a açıldı", c.name));
+                    }
+                    gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+                }
+                Err(e) => gated.push(format!("`{}`: clap türetmeleri açılamadı: {e}", c.name)),
+            }
+        }
         if crate::kapali::without_serde() {
             continue;
         }
@@ -200,6 +212,7 @@ pub(crate) fn run(
     gated.extend(crate::soyut::run(&root));
     gated.extend(crate::gercek::run(&root));
     gated.extend(crate::yerel::run(&root));
+    gated.extend(crate::metinsi::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
     gated.extend(crate::metin::split_long(&root));

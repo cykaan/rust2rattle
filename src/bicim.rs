@@ -701,7 +701,8 @@ fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
             continue;
         }
         let to = root.join(DEPS).join(format!("{name}-{}", p["version"].as_str().unwrap_or("0")));
-        let new = !to.exists();
+        // Yarım kalmış klasör (yalnız `Cargo.lock`: `git clean` yok sayılanı silmez) hazır sayılmaz.
+        let new = !to.join("Cargo.toml").exists();
         if new {
             copy_dir(from, &to).map_err(|e| format!("{}: {e}", to.display()))?;
             let m = to.join("Cargo.toml");

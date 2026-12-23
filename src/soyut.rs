@@ -388,8 +388,58 @@ fn target_paths(s: &str, param: &str) -> String {
 /// `TypeId::of::<E>()` için Rattle'da `E: 'static` yetmez: "Generic code has to ask for `T: Any`". Rust'ta her
 /// `'static` tip `Any`'dir, yani sınır aynı kalır; iki derlemede de yazılır. Yalnız `TypeId::of` kullanan crate.
 fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    struct Bounds(Vec<Edit>);
-    impl Bounds {
+    // Kapanış tutabilen tip (`F: Fn(..)` ve `F`'nin uyguladığı kendi trait'i): Rattle'da kapanış `Any` değildir.
+    let callable = |b: &str| matches!(b, "Fn" | "FnMut" | "FnOnce");
+    let mut closures: HashSet<String> = HashSet::new();
+    // (trait, ilişkili tip): genel impl onu `T: Any` olarak kullanıyor.
+    let mut carried: HashSet<(String, String)> = HashSet::new();
+    for (_, t) in before {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for i in items {
+            let syn::Item::Impl(i) = i else { continue };
+            let Some(tr) = i.trait_.as_ref().and_then(|t| t.1.segments.last()) else { continue };
+            if i.generics.type_params().any(|p| crate::metinsi::bounds_of(&i.generics, &p.ident.to_string()).iter().any(|b| callable(b))) {
+                closures.insert(tr.ident.to_string());
+            }
+            for p in i.generics.where_clause.iter().flat_map(|w| &w.predicates) {
+                let syn::WherePredicate::Type(p) = p else { continue };
+                for b in &p.bounds {
+                    let syn::TypeParamBound::Trait(b) = b else { continue };
+                    let Some(s) = b.path.segments.last() else { continue };
+                    let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
+                    for x in &a.args {
+                        if let syn::GenericArgument::AssocType(x) = x
+                            && crate::metinsi::bounds_of(&i.generics, &toks(&x.ty)).iter().any(|b| b == "Any")
+                        {
+                            carried.insert((s.ident.to_string(), x.ident.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    carried.retain(|(t, _)| closures.contains(t));
+    struct Bounds<'a>(Vec<Edit>, &'a HashSet<String>, &'a HashSet<(String, String)>);
+    impl Bounds<'_> {
+        /// `name`'in sınırlarının sonuna, `'static` yazmasa da.
+        fn force(&mut self, g: &syn::Generics, name: &str) {
+            if crate::metinsi::bounds_of(g, name).iter().any(|b| b == "Any") {
+                return;
+            }
+            let own = g.type_params().find(|p| p.ident == name).and_then(|p| p.bounds.last());
+            let wh = g.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| if let syn::WherePredicate::Type(t) = p && toks(&t.bounded_ty) == name { t.bounds.last() } else { None });
+            if let Some(b) = own.or(wh) {
+                let end = b.span().byte_range().end;
+                if !self.0.iter().any(|(r, _)| r.start == end) {
+                    self.0.push((end..end, " + ::core::any::Any".into()));
+                }
+            }
+        }
+        fn may_be_closure(&self, g: &syn::Generics, name: &str) -> bool {
+            crate::metinsi::bounds_of(g, name).iter().any(|b| matches!(b.as_str(), "Fn" | "FnMut" | "FnOnce") || self.1.contains(b))
+        }
         fn add(&mut self, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>) {
             let last = bounds.iter().find(|b| matches!(b, syn::TypeParamBound::Lifetime(l) if l.ident == "static"));
             let has = bounds.iter().any(|b| words(&toks(b)).any(|w| w == "Any"));
@@ -401,15 +451,40 @@ fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
             }
         }
     }
-    impl<'ast> Visit<'ast> for Bounds {
+    impl<'ast> Visit<'ast> for Bounds<'_> {
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            for i in &t.items {
+                if let syn::TraitItem::Type(a) = i
+                    && self.2.contains(&(t.ident.to_string(), a.ident.to_string()))
+                    && let Some(b) = a.bounds.last()
+                    && !a.bounds.iter().any(|b| words(&toks(b)).any(|w| w == "Any"))
+                {
+                    let end = b.span().byte_range().end;
+                    self.0.push((end..end, " + ::core::any::Any".into()));
+                }
+            }
+            syn::visit::visit_item_trait(self, t);
+        }
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            syn::visit::visit_item_impl(self, i);
+            let Some(tr) = i.trait_.as_ref().and_then(|t| t.1.segments.last()).map(|s| s.ident.to_string()) else { return };
+            for x in &i.items {
+                if let syn::ImplItem::Type(a) = x
+                    && self.2.contains(&(tr.clone(), a.ident.to_string()))
+                {
+                    self.force(&i.generics, &toks(&a.ty));
+                }
+            }
+        }
         fn visit_generics(&mut self, g: &'ast syn::Generics) {
-            for p in g.type_params() {
+            for p in g.type_params().filter(|p| !self.may_be_closure(g, &p.ident.to_string())).collect::<Vec<_>>() {
                 self.add(&p.bounds);
             }
             let params = type_params(g);
             for p in g.where_clause.iter().flat_map(|w| &w.predicates) {
                 if let syn::WherePredicate::Type(t) = p
                     && params.contains(&toks(&t.bounded_ty))
+                    && !self.may_be_closure(g, &toks(&t.bounded_ty))
                 {
                     self.add(&t.bounds);
                 }
@@ -423,7 +498,7 @@ fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
     let mut n = 0;
     for (_, t) in &mut texts {
         let Ok(ast) = syn::parse_file(t) else { continue };
-        let mut b = Bounds(vec![]);
+        let mut b = Bounds(vec![], &closures, &carried);
         b.visit_file(&ast);
         n += b.0.len();
         *t = apply(t, b.0);

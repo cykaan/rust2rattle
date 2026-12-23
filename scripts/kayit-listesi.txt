@@ -20,3 +20,5 @@ zune-core 0.4.12 -
 png 0.18.1 -
 sys-locale 0.3.2 -
 quick-xml 0.42.0 s
+clap_builder 4.6.10 cargo,env,string
+clap 4.6.10 cargo,env,string
