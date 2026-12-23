@@ -54,6 +54,7 @@ mod turet;
 mod soyut;
 mod surum;
 mod uygulama;
+mod yerel;
 mod uyum;
 mod yuva;
 
@@ -240,7 +241,17 @@ fn main() {
         let mut all = Vec::new();
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
-        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)) {
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
+            println!("{line}");
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "yerel") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
+        for line in yerel::run(&root) {
             println!("{line}");
         }
         return;

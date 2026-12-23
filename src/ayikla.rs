@@ -2021,7 +2021,7 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = UnwindTests(vec![]);
+            let mut v = UnwindTests(vec![], unwinding_helpers(&ast));
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.0.is_empty() {
                 continue;
@@ -2049,7 +2049,19 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
     out
 }
 
-struct UnwindTests(Vec<usize>);
+/// Testlerin çağırdığı, içinde `catch_unwind` olan yardımcı fonksiyonlar (smallvec'in `check_panicking_drain`'i).
+fn unwinding_helpers(ast: &syn::File) -> Vec<String> {
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    items
+        .into_iter()
+        .filter_map(|i| if let syn::Item::Fn(f) = i { Some(f) } else { None })
+        .filter(|f| !f.attrs.iter().any(|a| a.path().is_ident("test")) && quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+        .map(|f| f.sig.ident.to_string())
+        .collect()
+}
+
+struct UnwindTests(Vec<usize>, Vec<String>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
@@ -2057,7 +2069,10 @@ impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
         let should_panic = f.attrs.iter().any(|a| a.path().is_ident("should_panic"));
         if is_test
             && !crate::uyum::off_in_rattle(&f.attrs)
-            && (should_panic || quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+            && (should_panic || {
+                let body = quote::ToTokens::to_token_stream(&f.block).to_string();
+                body.contains("catch_unwind") || self.1.iter().any(|h| !word_hits(&body, h).is_empty())
+            })
         {
             let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
             self.0.push(start.min(f.sig.span().start().line));
@@ -2988,6 +3003,50 @@ fn rattle_final_methods(rattle: &Path) -> std::collections::HashMap<String, Hash
     m
 }
 
+/// `macro_rules!` gövdesindeki `impl .. Iterator for .. { fn fold .. }` (itertools'un demet toplayıcıları): satırı ve adı.
+fn final_in_macros(ast: &syn::File, finals: &std::collections::HashMap<String, HashSet<String>>) -> Vec<(usize, String)> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+    fn walk(ts: TokenStream, finals: &std::collections::HashMap<String, HashSet<String>>, out: &mut Vec<(usize, String)>) {
+        let v: Vec<TokenTree> = ts.into_iter().collect();
+        let mut tr: Option<String> = None;
+        let mut last = String::new();
+        for t in &v {
+            match t {
+                TokenTree::Ident(i) if i == "impl" => tr = None,
+                TokenTree::Ident(i) if i == "for" => tr = tr.or_else(|| finals.contains_key(&last).then(|| last.clone())),
+                TokenTree::Ident(i) => last = i.to_string(),
+                TokenTree::Group(g) => {
+                    if let (Some(n), Delimiter::Brace) = (&tr, g.delimiter()) {
+                        let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                        for w in inner.windows(2) {
+                            if let [TokenTree::Ident(f), TokenTree::Ident(m)] = w
+                                && f == "fn"
+                                && m != "clone_from"
+                                && finals[n].contains(&m.to_string())
+                            {
+                                out.push((f.span().start().line, format!("{n}::{m}")));
+                            }
+                        }
+                        tr = None;
+                    } else {
+                        walk(g.stream(), finals, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        if let syn::Item::Macro(m) = i {
+            walk(m.mac.tokens.clone(), finals, &mut out);
+        }
+    }
+    out
+}
+
 /// Rattle'da `final` olan trait yöntemlerinin kendi yazılmış sürümleri (hashbrown'ın `Iterator::fold`'u) Rattle
 /// derlemesinde kapanır; trait'in sağladığı aynı sonucu verir (yalnız hız farkı). `clone_from` ayrı kuralda.
 pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
@@ -3032,6 +3091,7 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let mut h = Hits(&finals, vec![]);
             syn::visit::Visit::visit_file(&mut h, &ast);
+            h.1.extend(final_in_macros(&ast, &finals));
             if h.1.is_empty() {
                 continue;
             }

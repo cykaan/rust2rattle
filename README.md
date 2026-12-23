@@ -165,7 +165,7 @@ undefined behaviour, went through with no hand-written contracts.
 | glam | yes | yes | yes | SIMD and pointer casts gated |
 | rustc-hash | yes | yes | yes | unchanged |
 | indexmap | yes | yes | yes | a small safe reimplementation on `HashMap`, not the real crate |
-| regex | yes | yes | yes | this is regex-lite under the name `regex`: no `bytes`, no `RegexSet`, no `\p{..}` |
+| regex 1.13.2, regex-automata 0.4.19, aho-corasick 1.1.5, smallvec 1.16.7, itertools 0.16.0, earcutr 0.5.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 (7, 197, 130, 52, 4 and 27 tests). This is the real regex, with `bytes`, `RegexSet` and `\p{..}`; SIMD search is off under `rattle`, so it gives the same answers more slowly. `caps["name"]` can't be written there (`Index` can't return `str`): use `caps.name("name")` |
 | unicode-ident | yes | (no tests) | | |
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
@@ -179,12 +179,12 @@ undefined behaviour, went through with no hand-written contracts.
 | futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
 | adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
 | miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
-| syn 3.0.10, aho-corasick 1.1.5, equivalent 1.0.3, form_urlencoded 1.2.3, semver 1.0.28, itoa 1.0.19, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
-| smallvec, itertools, regex-automata, regex, rand_chacha, url, lock_api, clap, clap_lex, errno, crossbeam-utils | no | | | pass the tool's own check, but the real compiler still stops on them (23 Dec 2026) |
+| syn 3.0.10, equivalent 1.0.3, form_urlencoded 1.2.3, semver 1.0.28, itoa 1.0.19, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
+| clap, clap_lex, crossbeam-utils, errno, lock_api, url | no | | | pass the tool's own check, but the real compiler still stops on them (23 Dec 2026). rand_chacha: the version in the library compiles, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 51 crates so far, live in
+The ported libraries, 72 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
@@ -193,8 +193,8 @@ at first and now port with no hand edits (serde_core: serde_json output identica
 
 - **The real regex.** Until December the table's `regex` was regex-lite under another name. aho-corasick 1.1.5,
   regex-syntax 0.8.12, regex-automata 0.4.19 and regex 1.13.2 now port with no bridge and no edits to regex's
-  own source; their Rust tests pass unchanged after the port (163, 149, 208 and 7). regex-syntax has compiled
-  and passed its tests in Rattle; the other three are waiting for the next compiler build.
+  own source; their Rust tests pass unchanged after the port (163, 149, 208 and 7), and since 23 December all
+  four compile and pass their tests in Rattle too.
 - **serde_core.** Rattle has no single generic `Cow<T>` or `Box<T>`, only one type per form (`CowStr`,
   `CowSlice`, `BoxPath` and so on), and serde writes its impls with a macro. `port` opens the crate's own
   `macro_rules!` and splits each generic impl into those forms. The result writes and reads JSON exactly like
@@ -371,6 +371,10 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 
 Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`).
 The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
+
+`scripts/yerel-rattle.py <ported crate> --test` checks one crate with the real Rattle compiler, links its tests and
+runs them, with no Bazel and no server: it takes seconds on two cores. It needs the archive that
+`scripts/derleyici-paketi.sh` makes from a Rattle build. It proves nothing; for that, use the next script.
 
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations

@@ -192,6 +192,7 @@ pub(crate) fn run(
     gated.extend(crate::kalici::run(&root));
     gated.extend(crate::soyut::run(&root));
     gated.extend(crate::gercek::run(&root));
+    gated.extend(crate::yerel::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));

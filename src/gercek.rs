@@ -36,8 +36,14 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(named_tokens, "adın metinle karşılaştırması başvurusuz");
     rule(supertraits_of_blankets, "genel impl'e üst trait'i sınır olarak yazıldı");
     rule(sized_outputs, "ilişkili tipte gereksiz `Sized` sınırı kaldırıldı");
+    rule(unwind_objects, "`dyn Fn` takma adından Rattle'da `UnwindSafe` çıkarıldı (orada her tip öyle)");
+    rule(windows_paths, "yalnız Windows yolunu çözen fonksiyon Rattle'da kapalı (`std::path::Prefix` yok)");
+    rule(external_test_impls, "test bağımlılığının trait'ini uygulayan test kodu Rattle'da kapalı");
+    rule(cpu_checks, "`is_x86_feature_detected!` isteyen dal Rattle'da kapalı");
     rule(old_names, "`LayoutErr` yeni adıyla");
     out.extend(each_crate(root, indexed_by_ids));
+    out.extend(each_crate(root, ranged_containers));
+    out.extend(each_crate(root, projected_aliases));
     out.extend(each_crate(root, text_tails));
     out.extend(each_crate(root, unreadable_items));
     out.extend(each_crate(root, undropped_objects));
@@ -649,6 +655,273 @@ fn indexed_by_ids(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
     Some(Ok(format!("dilimi crate'in kendi tipiyle dizinleyen {n} makro impl'i Rattle'da kapalı, {used} yer `as_usize()` ile")))
 }
 
+/// `type CachePoolFn = Box<dyn Fn() -> Cache + Send + Sync + UnwindSafe + RefUnwindSafe>;` (regex-automata): Rattle'da
+/// `UnwindSafe` her tipte olan sıradan bir trait; onu da taşıyan `Box<dyn Fn>` çağrılabilir sayılmıyor.
+fn unwind_objects(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    struct Drops;
+    impl VisitMut for Drops {
+        fn visit_type_trait_object_mut(&mut self, t: &mut syn::TypeTraitObject) {
+            let unwind = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(b) if b.path.segments.last().is_some_and(|s| s.ident == "UnwindSafe" || s.ident == "RefUnwindSafe"));
+            let kept: syn::punctuated::Punctuated<_, _> = t.bounds.iter().filter(|b| !unwind(b)).cloned().collect();
+            if !kept.is_empty() {
+                t.bounds = kept;
+            }
+            visit_mut::visit_type_trait_object_mut(self, t);
+        }
+    }
+    all_items(&ast)
+        .iter()
+        .filter_map(|i| {
+            let syn::Item::Type(a) = i else { return None };
+            if off_in_rattle(&a.attrs) || !toks(&a.ty).contains("UnwindSafe") {
+                return None;
+            }
+            let mut twin = a.clone();
+            twin.attrs.clear();
+            Drops.visit_item_type_mut(&mut twin);
+            if toks(&twin.ty) == toks(&a.ty) {
+                return None;
+            }
+            let at = start_of(&a.attrs, a.span());
+            let end = a.span().byte_range().end;
+            Some((at..end, format!("#[cfg(not(feature = \"rattle\"))]\n{}\n#[cfg(feature = \"rattle\")]\n{}", &text[at..end], twin.to_token_stream())))
+        })
+        .collect()
+}
+
+/// `type MergeJoinBy<I, J, F> = MergeBy<I, J, MergeFuncLR<F, <F as FuncLR<..>>::T>>`, `impl<L, R, T, F: FnMut(&L, &R) -> T>
+/// FuncLR<L, R> for F { type T = T; }` (itertools) ve `fn f<.., F: FnMut(..) -> T>(..) -> MergeJoinBy<..>`: Rattle
+/// `F: FuncLR`'yi imzada bulamıyor. Takma ad açılır, `<F as FuncLR<..>>::T` yerine kapanışın dönüş tipi yazılır (aynı tip).
+fn projected_aliases(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let asts: Vec<Option<syn::File>> = before.iter().map(|(_, t)| parse(t)).collect();
+    let src_dir = before[li].0.parent()?.to_path_buf();
+    // (dosya, öğe); takma adın dosyasındaki tipler başka dosyada `crate::modül::` ile anılır.
+    let placed: Vec<(usize, &syn::Item)> = asts.iter().enumerate().flat_map(|(k, a)| a.iter().flat_map(all_items).map(move |i| (k, i))).collect();
+    let items: Vec<&syn::Item> = placed.iter().map(|p| p.1).collect();
+    // Kapanışın dönüş tipini veren genel impl'li trait'ler.
+    let returns: BTreeSet<String> = items
+        .iter()
+        .filter_map(|i| {
+            let syn::Item::Impl(i) = i else { return None };
+            let me = toks(&i.self_ty);
+            let p = i.generics.type_params().find(|p| p.ident == me.as_str())?;
+            let bound = p.bounds.iter().map(toks).find(|b| b.starts_with("FnMut (") || b.starts_with("Fn (") || b.starts_with("FnOnce ("))?;
+            let out = bound.rsplit_once("-> ")?.1.to_string();
+            let same = i.items.iter().any(|x| matches!(x, syn::ImplItem::Type(t) if toks(&t.ty) == out));
+            same.then(|| i.trait_.as_ref()?.1.segments.last().map(|s| s.ident.to_string()))?
+        })
+        .collect();
+    let aliases: Vec<(usize, &syn::ItemType)> = placed
+        .iter()
+        .filter_map(|(k, i)| if let syn::Item::Type(t) = i { returns.iter().any(|r| toks(&t.ty).contains(&format!(" as {r} <"))).then_some((*k, t)) } else { None })
+        .collect();
+    if aliases.is_empty() {
+        return None;
+    }
+    let module = |k: usize| -> Option<String> {
+        let p = before[k].0.strip_prefix(&src_dir).ok()?.with_extension("");
+        let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).filter(|c| c != "mod" && c != "lib").collect();
+        Some(format!("crate::{}", parts.iter().map(|p| format!("{p}::")).collect::<String>()))
+    };
+    struct Put<'a>(Vec<(String, syn::Type)>, &'a BTreeSet<String>, syn::Type);
+    impl VisitMut for Put<'_> {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            if let syn::Type::Path(p) = t {
+                let projected = p.qself.as_ref().is_some_and(|q| q.position > 0 && self.1.contains(&p.path.segments[q.position - 1].ident.to_string()));
+                if projected {
+                    *t = self.2.clone();
+                    return;
+                }
+                if let Some((_, new)) = p.path.get_ident().and_then(|i| self.0.iter().find(|(n, _)| i == n)) {
+                    *t = new.clone();
+                    return;
+                }
+            }
+            visit_mut::visit_type_mut(self, t);
+        }
+    }
+    let mut sigs: Vec<(usize, &syn::Signature)> = vec![];
+    for (k, i) in &placed {
+        match i {
+            syn::Item::Fn(f) => sigs.push((*k, &f.sig)),
+            syn::Item::Trait(t) => sigs.extend(t.items.iter().filter_map(|x| if let syn::TraitItem::Fn(f) = x { Some((*k, &f.sig)) } else { None })),
+            syn::Item::Impl(t) => sigs.extend(t.items.iter().filter_map(|x| if let syn::ImplItem::Fn(f) = x { Some((*k, &f.sig)) } else { None })),
+            _ => {}
+        }
+    }
+    let mut texts = before.clone();
+    let mut edits: Vec<Vec<Edit>> = vec![vec![]; texts.len()];
+    for (k, sig) in sigs {
+        let syn::ReturnType::Type(_, ret) = &sig.output else { continue };
+        let syn::Type::Path(p) = &**ret else { continue };
+        let Some(last) = p.path.segments.last() else { continue };
+        let Some((home, alias)) = aliases.iter().find(|a| last.ident == a.1.ident) else { continue };
+        let syn::PathArguments::AngleBracketed(a) = &last.arguments else { continue };
+        let given: Vec<syn::Type> = a.args.iter().filter_map(|x| if let syn::GenericArgument::Type(t) = x { Some(t.clone()) } else { None }).collect();
+        // `F: FnMut(..) -> T`: kapanışın dönüş tipi.
+        let closure = sig.generics.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| {
+            let syn::WherePredicate::Type(t) = p else { return None };
+            t.bounds.iter().find_map(|b| {
+                let syn::TypeParamBound::Trait(b) = b else { return None };
+                let syn::PathArguments::Parenthesized(a) = &b.path.segments.last()?.arguments else { return None };
+                let syn::ReturnType::Type(_, t) = &a.output else { return None };
+                Some((**t).clone())
+            })
+        });
+        let Some(closure) = closure else { continue };
+        let names: Vec<String> = alias.generics.type_params().map(|p| p.ident.to_string()).collect();
+        if names.len() != given.len() {
+            continue;
+        }
+        let mut full = (*alias.ty).clone();
+        if *home != k {
+            let local: BTreeSet<String> = placed.iter().filter(|p| p.0 == *home).filter_map(|p| if let syn::Item::Struct(s) = p.1 { Some(s.ident.to_string()) } else { None }).collect();
+            struct Far(BTreeSet<String>, String);
+            impl VisitMut for Far {
+                fn visit_type_path_mut(&mut self, p: &mut syn::TypePath) {
+                    visit_mut::visit_type_path_mut(self, p);
+                    if p.qself.is_none() && p.path.segments.len() == 1 && self.0.contains(&p.path.segments[0].ident.to_string()) {
+                        let tail = toks(&p.path);
+                        if let Ok(new) = syn::parse_str(&format!("{}{tail}", self.1)) {
+                            *p = new;
+                        }
+                    }
+                }
+            }
+            Far(local, module(*home)?).visit_type_mut(&mut full);
+        }
+        Put(names.into_iter().zip(given).collect(), &returns, closure).visit_type_mut(&mut full);
+        edits[k].push((ret.span().byte_range(), toks(&full)));
+    }
+    let n: usize = edits.iter().map(Vec::len).sum();
+    if n == 0 {
+        return None;
+    }
+    for ((_, t), e) in texts.iter_mut().zip(edits) {
+        *t = apply(t, e);
+    }
+    if !attempt(&texts) {
+        return Some(Err("dönüş tipindeki takma ad açık yazılamadı"));
+    }
+    Some(Ok(format!("{n} dönüş tipinde takma ad açık yazıldı (Rattle kapanışın dönüş tipini takma addan bulamıyor)")))
+}
+
+/// `at`'teki dizinin tabanı, metinden: `v[..]`, `x.y(..)[1..]`, `SmallVec::<[u8; 2]>::from(..)[..]`.
+pub(crate) fn base_before(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
+    let end = text[..at].trim_end().strip_suffix('[')?.len();
+    let b = text.as_bytes();
+    let mut i = end;
+    let mut depth = 0usize;
+    while i > 0 {
+        let c = b[i - 1];
+        match c {
+            b')' | b']' | b'>' => depth += 1,
+            b'(' | b'[' | b'<' if depth > 0 => depth -= 1,
+            _ if depth > 0 || c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':') => {}
+            _ => break,
+        }
+        i -= 1;
+    }
+    (i < end && depth == 0).then_some(i..end)
+}
+
+/// `impl<A: Array, I: SliceIndex<[A::Item]>> Index<I> for SmallVec<A>` (smallvec): Rattle'da `Index<usize>` olur. Crate'in
+/// kendi içinde aralıkla dizinlenen yerler (`v[..]`) rustc'nin gösterdiği yerde dilimi üzerinden yazılır (`(*v)[..]`).
+fn ranged_containers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let dir = before[0].0.ancestors().find(|p| p.join("Cargo.toml").exists())?.to_path_buf();
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        if !t.contains("SliceIndex<[") {
+            continue;
+        }
+        let edits = crate::esit::index_by_position(t);
+        n += edits.len();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    crate::kapat::ensure_rattle_feature(&dir.join("Cargo.toml"));
+    crate::dilim::write_all(&texts);
+    /// Hata yerini içeren en küçük dizinlemenin tabanı.
+    struct Base((usize, usize), Option<std::ops::Range<usize>>);
+    impl<'ast> Visit<'ast> for Base {
+        fn visit_expr_index(&mut self, e: &'ast syn::ExprIndex) {
+            let whole = e.span().byte_range();
+            if whole.start <= self.0.0 && self.0.1 <= whole.end {
+                self.1 = Some(e.expr.span().byte_range());
+            }
+            visit::visit_expr_index(self, e);
+        }
+    }
+    let used = crate::sargi::follow(&dir, &|m| {
+        let e = crate::sargi::read_error(&dir, m)?;
+        if !matches!(e.code.as_str(), "E0277" | "E0308") {
+            return None;
+        }
+        let ast = parse(&e.src)?;
+        let mut b = Base(e.range, None);
+        b.visit_file(&ast);
+        // Makronun içinde (`assert_eq!(&v[..], ..)`) ağaç yok: `[`'dan geriye metinden bulunur.
+        let r = b.1.or_else(|| base_before(&e.src, e.range.0))?;
+        let base = &e.src[r.clone()];
+        let new = match base.strip_prefix("(*") {
+            Some(_) if base.starts_with("(***") => return None,
+            Some(rest) => format!("(**{rest}"),
+            None => format!("(*{base})"),
+        };
+        Some((e.file.clone(), (r.start, r.end), new))
+    });
+    for (f, t) in &mut texts {
+        *t = std::fs::read_to_string(f).unwrap_or_default();
+    }
+    if !attempt(&texts) {
+        return Some(Err("aralıkla dizinlenen kendi kabı çevrilemedi"));
+    }
+    Some(Ok(format!("`SliceIndex` ile dizinlenen kap Rattle'da `usize` ile, aralıklı {used} yer dilimi üzerinden")))
+}
+
+/// `fn path_to_file_url_segments_windows(..) { use std::path::{Component, Prefix}; .. }` (url): Linux'ta da derlensin diye
+/// koşulsuz duruyor ama çağrılmıyor. Rattle'ın `std::path`'inde `Prefix` yok.
+fn windows_paths(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    all_items(&ast)
+        .iter()
+        .filter_map(|i| {
+            let syn::Item::Fn(f) = i else { return None };
+            let spare = f.attrs.iter().any(|a| toks(a).contains("not (windows)") && toks(a).contains("dead_code"));
+            let at = start_of(&f.attrs, f.span());
+            (spare && !off_in_rattle(&f.attrs) && toks(&f.block).contains("Prefix")).then(|| (at..at, "#[cfg(not(feature = \"rattle\"))]\n".to_string()))
+        })
+        .collect()
+}
+
+/// `#[cfg(test)] impl quickcheck::Arbitrary for SmallIndex` (regex-automata), makro gövdesinde de: metin üzerinde.
+fn external_test_impls(text: &str) -> Vec<Edit> {
+    let gate = "#[cfg(test)]";
+    text.match_indices(gate)
+        .filter(|(at, _)| {
+            let after = text[at + gate.len()..].trim_start();
+            ["impl quickcheck::", "impl proptest::", "impl arbitrary::"].iter().any(|p| after.starts_with(p))
+        })
+        .map(|(at, _)| (at..at + gate.len(), "#[cfg(all(test, not(feature = \"rattle\")))]".to_string()))
+        .collect()
+}
+
+/// `#[cfg(target_arch = "x86_64")] if std::is_x86_feature_detected!("ssse3") { .. }` (aho-corasick'in testleri).
+fn cpu_checks(text: &str) -> Vec<Edit> {
+    let gate = "#[cfg(target_arch = \"x86_64\")]";
+    text.match_indices(gate)
+        .filter(|(at, _)| {
+            let after = text[at + gate.len()..].trim_start();
+            after.starts_with("if std::is_x86_feature_detected!") || after.starts_with("if is_x86_feature_detected!")
+        })
+        .map(|(at, _)| (at..at + gate.len(), "#[cfg(all(target_arch = \"x86_64\", not(feature = \"rattle\")))]".to_string()))
+        .collect()
+}
+
 /// `alloc::alloc::LayoutErr` (smallvec): `LayoutError`'ın eski adı; Rattle'da yalnız yenisi var.
 fn old_names(text: &str) -> Vec<Edit> {
     let old = "LayoutErr";
@@ -1030,6 +1303,14 @@ mod tests {
         assert!(done(boxed_slice_pointers, "fn f() { let p = Box::into_raw(s) as *mut u8; let q = Box::into_raw(b).cast::<X>(); }").contains("s.into_vec().leak().as_mut_ptr(); let q = Box::into_raw(b)"));
         let t = done(function_pointers, "struct V { clone: unsafe fn(u8), n: *mut u8 } fn f(s: V) { g(s.clone as *const (), s.n as *const ()) }");
         assert!(t.contains("transmute_copy::<_, *const ()>(&s.clone)") && t.contains("s.n as *const ()"), "{t}");
+    }
+
+    #[test]
+    fn taban_metinden() {
+        let t = "assert_eq!(&SmallVec::<[u32; 2]>::from(&[1][..])[..], [1]); eq(&v[..])";
+        let at = t.find(")[..").unwrap() + 2;
+        assert_eq!(&t[base_before(t, at).unwrap()], "SmallVec::<[u32; 2]>::from(&[1][..])");
+        assert_eq!(&t[base_before(t, t.rfind("..").unwrap()).unwrap()], "v");
     }
 
     #[test]

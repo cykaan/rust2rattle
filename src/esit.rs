@@ -81,6 +81,9 @@ pub(crate) fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) ->
     if attempt(&with(&|_, _| true)) {
         return Some(Ok(format!("{total} {what}")));
     }
+    if let Some(d) = before[0].0.ancestors().find(|p| p.join("Cargo.toml").exists()) {
+        crate::sargi::trace("r2r_hepsi", d, &with(&|_, _| true));
+    }
     let mut good = std::collections::HashSet::new();
     for (i, f) in found.iter().enumerate() {
         for j in 0..f.len() {
@@ -428,7 +431,7 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
 
 // ---------------------------------------------------------------- Index<I: SliceIndex<[X]>>
 
-fn index_by_position(text: &str) -> Vec<Edit> {
+pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
     struct At(String, syn::Type);
     impl syn::visit_mut::VisitMut for At {
         fn visit_type_mut(&mut self, t: &mut syn::Type) {
