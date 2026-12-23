@@ -78,6 +78,7 @@ pub(crate) fn run(
     crate::program::find_parts(&root, available);
     gated.extend(crate::surum::run(&root, &rattle.join("kutuphaneler")));
     gated.extend(crate::komut::run(&root));
+    gated.extend(crate::surec::run(&root));
     let mut all = Vec::new();
     find_crates(&root, &mut all);
     for c in &all {
@@ -142,6 +143,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::igne::run(&root));
+    gated.extend(crate::kapali::before_shelling(&root));
     gated.extend(crate::gercek::before_shelling(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
@@ -371,6 +373,7 @@ pub(crate) fn run(
         }
     }
     exclude_dependents(&mut infos);
+    gated.extend(crate::program::settle_rattle_main(&root));
     for i in infos.iter_mut().filter(|i| i.out.is_none() && crate::program::is_program(&i.dir)) {
         let (inside, total) = crate::program::core_lines(&i.dir);
         i.checked.push(format!(
@@ -1209,10 +1212,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             rdeps.push(l);
         }
         let n = &i.name;
+        let program = crate::program::runs_in_rattle(&i.dir);
         let mut b = format!(
             "{MARK}; elle değiştirirseniz bu satırı silin (silinmezse yeniden üretilir).\n\n\
-             load(\"@rattle//bazel:rules.bzl\", \"rattle_library\", \"rattle_test\")\n\
-             load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\n"
+             load(\"@rattle//bazel:rules.bzl\", {}\"rattle_library\", \"rattle_test\")\n\
+             load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\n",
+            if program { "\"rattle_binary\", " } else { "" }
         );
         // Yabancı kod çağıran bir crate'in test programı libc ile başlar: Rattle bunu açıkça ister.
         let test_cc = if foreign_below(&i.name, &by_name) {
@@ -1317,6 +1322,13 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             let _ = write!(
                 b,
                 "\nrattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n"
+            );
+        }
+        if program {
+            let _ = write!(
+                b,
+                "\n# Programın kendisi, Rattle'da derlenmiş hâliyle: `bazel run -c opt //..:{n}_program -- ..`. Rust'ta kalan işler\n# (kapılar) burada bağlı değildir; onlara gelince program durur.\nrattle_binary(\n    name = \"{n}_program\",\n    crate_features = [\"rattle\"],\n    o3 = True,\n{test_cc}    proved = False,\n    root = \"src/main.rs\",\n    deps = {},\n)\n",
+                list(&["@rattle//library/std".to_string(), format!(":{n}")])
             );
         }
         // Köprülü crate de kanıtlanır: kabuğun fonksiyonları kanıtsız kabul edilir (`rust_deps`).

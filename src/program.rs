@@ -257,6 +257,12 @@ fn split(text: &str, name: &str) -> Result<(String, String), String> {
         })
         .ok_or("`fn main` dosyanın kendisinde değil")?;
     let mut lib = text.to_string();
+    // Rattle değer döndüren `main` adlı kök fonksiyonu çağıramıyor ("calls of `main` .. aren't supported yet"): adı değişir.
+    let renamed = main.sig.asyncness.is_none() && matches!(main.sig.output, syn::ReturnType::Type(..));
+    let entry = if renamed { ENTRY } else { "main" };
+    if renamed {
+        lib.replace_range(main.sig.ident.span().byte_range(), ENTRY);
+    }
     // Sondan başa: önce `main` herkese açılır, sonra yalnız programa ait nitelikler taşınır.
     if matches!(main.vis, syn::Visibility::Inherited) {
         let at = main.sig.span().byte_range().start;
@@ -284,11 +290,63 @@ fn split(text: &str, name: &str) -> Result<(String, String), String> {
     Ok((
         lib,
         format!(
-            "{}{head}{MARK}\n#[cfg(not(feature = \"rattle\"))]\nfn main(){ret} {{\n    {name}::main(){end}\n}}\n\n#[cfg(feature = \"rattle\")]\nfn main() {{}}\n",
-            license_head(text)
+            "{}{head}{MARK}\n#[cfg(not(feature = \"rattle\"))]\nfn main(){ret} {{\n    {name}::{entry}(){end}\n}}\n\n#[cfg(feature = \"rattle\")]\n{}",
+            license_head(text),
+            rattle_main(&main.sig.output, name)
         ),
     ))
 }
+
+/// Rattle'ın `main`'i `impl Trait` döndüremez; dönüş tipine göre aynı sonucu veren giriş. Tanınmayan tipte boş kalır.
+fn rattle_main(ret: &syn::ReturnType, name: &str) -> String {
+    let last = match ret {
+        syn::ReturnType::Default => return format!("fn main() {{\n    {name}::main();\n}}\n"),
+        syn::ReturnType::Type(_, t) => match &**t {
+            syn::Type::Path(p) => p.path.segments.last().cloned(),
+            _ => None,
+        },
+    };
+    let Some(last) = last else { return format!("{EMPTY_MAIN}\n") };
+    let first = match &last.arguments {
+        syn::PathArguments::AngleBracketed(a) => a.args.first().map(|a| quote::ToTokens::to_token_stream(a).to_string()),
+        _ => None,
+    };
+    match (last.ident.to_string().as_str(), first.as_deref().map(|f| f.replace(' ', "")).as_deref()) {
+        ("ExitCode", None) => format!("fn main() -> std::process::ExitCode {{\n    {name}::{ENTRY}()\n}}\n"),
+        // std'nin `Result` için yaptığının aynısı: hata `Error: ..` diye yazılır, çıkış kodu 1.
+        ("Result", Some("()")) => format!(
+            "fn main() -> std::process::ExitCode {{\n    match {name}::{ENTRY}() {{\n        Ok(()) => std::process::ExitCode::SUCCESS,\n        Err(e) => {{\n            eprintln!(\"Error: {{e:?}}\");\n            std::process::ExitCode::FAILURE\n        }}\n    }}\n}}\n"
+        ),
+        _ => format!("{EMPTY_MAIN}\n"),
+    }
+}
+
+const EMPTY_MAIN: &str = "fn main() {}";
+const ENTRY: &str = "program_main";
+
+/// `main.rs` Rattle'da gerçekten programı mı çağırıyor (BUILD'e program hedefi yazılır mı).
+pub(crate) fn runs_in_rattle(dir: &Path) -> bool {
+    fs::read_to_string(dir.join("src/main.rs")).is_ok_and(|t| t.contains(MARK) && !t.contains(&format!("\n{EMPTY_MAIN}\n")))
+}
+
+/// Taşımanın sonunda: programın girişi Rattle'da kapandıysa (async `main`) çağıran `main` boşalır, kütüphane yine girer.
+pub(crate) fn settle_rattle_main(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let mut out = vec![];
+    for c in crates.iter().filter(|c| runs_in_rattle(&c.dir)) {
+        if port::cargo_ok(root, &c.pkg, &["--bins", "--features", "rattle"]) {
+            out.push(format!("`{}`: program Rattle'da da çalıştırılabilir (`{}_program`); kapıdaki işler orada durur", c.name, c.name));
+            continue;
+        }
+        let main = c.dir.join("src/main.rs");
+        let text = fs::read_to_string(&main).unwrap_or_default();
+        let Some(i) = text.rfind(RATTLE_CFG) else { continue };
+        fs::write(&main, format!("{}{RATTLE_CFG}{EMPTY_MAIN}\n", &text[..i])).ok();
+    }
+    out
+}
+const RATTLE_CFG: &str = "#[cfg(feature = \"rattle\")]\n";
 
 #[cfg(test)]
 mod tests {
@@ -303,11 +361,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             lib,
-            "//! Belge ğ.\n\nmod a;\n\n/// Giriş.\npub fn main() -> Result<(), a::Hata> {\n    a::is()\n}\n"
+            "//! Belge ğ.\n\nmod a;\n\n/// Giriş.\npub fn program_main() -> Result<(), a::Hata> {\n    a::is()\n}\n"
         );
         assert!(main.starts_with("#![windows_subsystem = \"windows\"]\n\n"));
-        assert!(main.contains("fn main() -> impl std::process::Termination {\n    bir_iki::main()\n}\n"));
+        assert!(main.contains("fn main() -> impl std::process::Termination {\n    bir_iki::program_main()\n}\n"));
         assert!(main.contains(MARK));
+        assert!(main.contains("fn main() -> std::process::ExitCode {\n    match bir_iki::program_main() {"), "{main}");
         assert!(syn::parse_file(&main).is_ok());
     }
 
