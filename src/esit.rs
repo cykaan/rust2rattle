@@ -376,10 +376,40 @@ fn as_query(g: &mut syn::Generics) -> Option<String> {
     let by = match bounds.iter().filter_map(last).collect::<Vec<_>>() {
         l if l.iter().any(|b| b == "Ord") => "LooseComparable",
         l if l.iter().any(|b| b == "Hash") => "LooseEquivalent",
+        // Dizide doğrusal arama (clap_builder'ın `FlatMap`'i): yalnız eşitlik.
+        l if l.iter().any(|b| b == "Eq") => "LooseEquivalent",
         _ => return None,
     };
     w.predicates.push(syn::parse_str(&format!("{name}: ::std::lang::rust::collections::{by}<{key}>")).ok()?);
     Some(name)
+}
+
+/// Arama anahtarıyla karşılaştırma: anahtar artık `&Q` değil, `LooseEquivalent<K>` olan `Q`.
+struct Compared(Vec<String>);
+impl syn::visit_mut::VisitMut for Compared {
+    fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+        syn::visit_mut::visit_expr_mut(self, e);
+        if let syn::Expr::Binary(b) = e
+            && matches!(b.op, syn::BinOp::Eq(_))
+            && let syn::Expr::MethodCall(m) = &*b.left
+            && m.method == "borrow"
+            && matches!(*m.receiver, syn::Expr::Path(_))
+            && self.0.contains(&toks(&b.right))
+        {
+            let (key, own) = (&b.right, &m.receiver);
+            *e = syn::parse_quote!(#key.equivalent(#own));
+        }
+    }
+    // `some!(.. find_map(|(i, k)| (k.borrow() == key).then_some(i)))`: makronun içi tek ifade ise.
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        if let Ok(mut e) = syn::parse2::<syn::Expr>(m.tokens.clone()) {
+            let old = toks(&e);
+            self.visit_expr_mut(&mut e);
+            if toks(&e) != old {
+                m.tokens = quote::ToTokens::to_token_stream(&e);
+            }
+        }
+    }
 }
 
 fn looked_up_by_reference(text: &str) -> Vec<Edit> {
@@ -420,7 +450,10 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
             if let Some(q) = as_query(&mut new.sig.generics)
                 && !crate::uyum::off_in_rattle(&f.attrs)
             {
-                syn::visit_mut::VisitMut::visit_signature_mut(&mut Bare(q), &mut new.sig);
+                syn::visit_mut::VisitMut::visit_signature_mut(&mut Bare(q.clone()), &mut new.sig);
+                // `k.borrow() == key` → `key.equivalent(k)`.
+                let keys: Vec<String> = new.sig.inputs.iter().filter_map(|a| if let syn::FnArg::Typed(a) = a { (toks(&a.ty) == q).then(|| toks(&a.pat)) } else { None }).collect();
+                syn::visit_mut::VisitMut::visit_block_mut(&mut Compared(keys), &mut new.block);
                 new.attrs.retain(|a| !a.path().is_ident("doc"));
                 out.push(twin(f.span().byte_range(), toks(&new)));
             }
