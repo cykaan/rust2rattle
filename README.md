@@ -166,7 +166,6 @@ undefined behaviour, went through with no hand-written contracts.
 | rustc-hash | yes | yes | yes | unchanged |
 | indexmap | yes | yes | yes | a small safe reimplementation on `HashMap`, not the real crate |
 | regex 1.13.2, regex-automata 0.4.19, aho-corasick 1.1.5, smallvec 1.16.7, itertools 0.16.0, earcutr 0.5.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 (7, 197, 130, 52, 4 and 27 tests). This is the real regex, with `bytes`, `RegexSet` and `\p{..}`; SIMD search is off under `rattle`, so it gives the same answers more slowly. `caps["name"]` can't be written there (`Index` can't return `str`): use `caps.name("name")` |
-| unicode-ident | yes | (no tests) | | |
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
 | serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
@@ -178,13 +177,15 @@ undefined behaviour, went through with no hand-written contracts.
 | bytes 1.12.2, http 1.6.0, http-body 1.1.0, futures-channel 0.3.34 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. http: 133 tests pass; one that compares the text of a type's name is off |
 | futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
 | adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
+| tinyvec 1.13.3, unicode-normalization 0.1.26, percent-encoding 2.3.2, anstyle 1.0.15, anstyle-query 1.1.6, colorchoice 1.0.6, strsim 0.11.1 | yes | yes | yes | ported with no hand edits; proved 23 Dec 2026 on a small machine, with no server. In tinyvec's proved build `count`, `last` and `nth` are the trait's own versions instead of the crate's faster ones, and the `tiny_vec!` macro is not available |
+| unicode-ident 1.0.27, utf8parse 0.2.2, clap_lex 1.1.2, form_urlencoded 1.2.3, is_terminal_polyfill 1.70.2, chacha20 0.10.2, thiserror 2.0.21, itoa 1.0.19, zmij, equivalent 1.0.3 | yes | none to run in Rattle | yes | ported with no hand edits; proved 23 Dec 2026 |
 | miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
-| syn 3.0.10, equivalent 1.0.3, form_urlencoded 1.2.3, semver 1.0.28, itoa 1.0.19, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
-| url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, percent-encoding 2.3.2, tinyvec 1.13.3, unicode-normalization 0.1.26, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle 1.0.15, anstyle-parse 1.0.1, anstyle-query 1.1.6, colorchoice 1.0.6, strsim 0.11.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
-| clap_lex 1.1.2, idna_adapter 1.1.0, idna_mapping 1.1.0, utf8parse 0.2.2, is_terminal_polyfill 1.70.2, anstream 1.0.1, unicode-bidi 0.3.18 | yes | not run | not yet | measured 23 Dec 2026. anstream can't write to a `dyn Write` under `rattle`, so its test doesn't build there; unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm |
+| syn 3.0.10, semver 1.0.28, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
+| url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
+| idna_adapter 1.1.0, idna_mapping 1.1.0, anstream 1.0.1, unicode-bidi 0.3.18 | yes | not run | not yet | measured 23 Dec 2026. anstream can't write to a `dyn Write` under `rattle`, so its test doesn't build there; unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm |
 | clap (clap_builder), lock_api, errno | no | | | clap_builder still has errors in the real compiler. lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
-| thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
+| foldhash, getrandom, lazy_static | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
 The ported libraries, 90 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
@@ -376,7 +377,10 @@ The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 
 `scripts/yerel-rattle.py <ported crate> --test` checks one crate with the real Rattle compiler, links its tests and
 runs them, with no Bazel and no server: it takes seconds on two cores. It needs the archive that
-`scripts/derleyici-paketi.sh` makes from a Rattle build. It proves nothing; for that, use the next script.
+`scripts/derleyici-paketi.sh` makes from a Rattle build. With `--kanit` it checks the crate's proof instead: run
+`scripts/yerel-mantik.py` once first (about two and a half minutes), then a crate takes from ten seconds to three
+minutes in 8 GB of RAM. `--kanit --zorla` also tries a crate that has no proved target, and `--yaz` writes the target
+when the proof passes. typenum, serde_core and what depends on them need more memory than that.
 
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations

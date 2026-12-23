@@ -86,6 +86,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, pointer_blankets));
     out.extend(each_crate(root, unproved_self_bounds));
     out.extend(each_crate(root, looping_methods));
+    out.extend(each_crate(root, hidden_constructors));
     out
 }
 
@@ -149,6 +150,84 @@ fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, w
     if n == 0 {
         return None;
     }
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
+    }
+    Some(Ok(format!("{n} hazır yöntem ({why}) yalnız kanıtlı hedefte kapalı")))
+}
+
+/// `#[doc(hidden)] pub fn constructor_for_capacity(..) -> TinyVecConstructor<A> { .. Inline(TinyVec::Inline) .. }`
+/// (tinyvec; makrosunun iç yardımcısı): genel bir enum'un kurucusunu fonksiyon göstericisi olarak saklar. Rattle derler,
+/// ama "no proof can be generated yet for a pointer to a function that needs `T` .. to last". Yalnız gizli yardımcılar kapanır.
+fn hidden_constructors(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut variants: HashSet<String> = HashSet::new();
+    for (_, t) in before {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for it in items {
+            if let syn::Item::Enum(e) = it
+                && e.generics.type_params().next().is_some()
+            {
+                variants.extend(e.variants.iter().filter(|v| matches!(v.fields, syn::Fields::Unnamed(_))).map(|v| format!("{}::{}", e.ident, v.ident)));
+            }
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let edits = hidden_constructor_edits(t, &variants);
+        n += edits.len();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("gizli kurucu yardımcıları ayrılamadı"));
+    }
+    Some(Ok(format!("{n} gizli yardımcı (genel enum kurucusunu fonksiyon olarak saklıyor) yalnız kanıtlı hedefte kapalı")))
+}
+
+fn hidden_constructor_edits(text: &str, variants: &HashSet<String>) -> Vec<Edit> {
+    struct Passed<'a>(&'a HashSet<String>, bool);
+    impl<'v> syn::visit::Visit<'v> for Passed<'_> {
+        fn visit_expr_call(&mut self, c: &'v syn::ExprCall) {
+            self.1 |= c.args.iter().any(|a| matches!(a, syn::Expr::Path(p) if self.0.contains(&toks(&p.path).replace(' ', ""))));
+            syn::visit::visit_expr_call(self, c);
+        }
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut edits: Vec<Edit> = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        if i.trait_.is_some() {
+            continue;
+        }
+        for f in &i.items {
+            let syn::ImplItem::Fn(f) = f else { continue };
+            let hidden = f.attrs.iter().any(|a| toks(a).replace(' ', "").contains("doc(hidden)"));
+            if !hidden || crate::uyum::off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
+                continue;
+            }
+            let mut p = Passed(variants, false);
+            syn::visit::Visit::visit_block(&mut p, &f.block);
+            if p.1 {
+                let r = f.span().byte_range().start;
+                let first = f.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
+                edits.push((first..first, format!("#[cfg(not(feature = \"{PROOF_FEATURE}\"))] // rattle-tr: Rattle derler, kanıtlayamaz; yalnız kanıtlı hedefte kapalı\n    ")));
+            }
+        }
+    }
+    edits
+}
+
+/// Özelliği `Cargo.toml`'a yazar.
+fn proof_feature(before: &Texts, li: usize) -> Option<()> {
     let toml = before[li].0.parent().and_then(Path::parent).map(|d| d.join("Cargo.toml"))?;
     crate::kapat::ensure_rattle_feature(&toml);
     if let Ok(m) = fs::read_to_string(&toml)
@@ -156,10 +235,7 @@ fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, w
     {
         fs::write(&toml, m.replacen("[features]\n", &format!("[features]\n{PROOF_FEATURE} = []\n"), 1)).ok();
     }
-    if !attempt(&texts) {
-        return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
-    }
-    Some(Ok(format!("{n} hazır yöntem ({why}) yalnız kanıtlı hedefte kapalı")))
+    Some(())
 }
 
 // ---------------------------------------------------------------- göstericilere genel impl
@@ -1503,5 +1579,13 @@ mod proof_tests {
         assert!(hits("trait P<I> { fn a<G>(self, g: G) where Self: core::marker::Sized, G: P<I> {} }"));
         assert!(hits("trait P { fn a<G: x::P>(self, g: G) {} }"));
         assert!(!hits("trait P { fn a<G: Q>(self, g: G) where Self: P {} }"));
+    }
+
+    #[test]
+    fn hidden_constructor_is_closed() {
+        let v: HashSet<String> = ["T::A".to_string()].into();
+        let n = |s: &str| hidden_constructor_edits(s, &v).len();
+        assert_eq!(n("impl<X> T<X> { #[doc(hidden)] pub fn c() -> K<X> { K::I(T::A) } }"), 1);
+        assert_eq!(n("impl<X> T<X> { pub fn c() -> K<X> { K::I(T::A) } #[doc(hidden)] fn d(x: X) -> Self { T::A(x) } }"), 0);
     }
 }
