@@ -90,6 +90,9 @@ pub(crate) fn run(
             ));
         }
         gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+        if crate::kapali::without_serde() {
+            continue;
+        }
         match crate::turet::expand_serde(&root, &c.dir, &c.pkg) {
             Ok((changed, problems)) => {
                 if !changed.is_empty() {
@@ -106,7 +109,7 @@ pub(crate) fn run(
     }
     // Kendi biçimini yazan crate'ler (toml, ron …): döngüsü kesilmiş serde varsa ona bağlanır.
     let serde = crate::bicim::SERDE.get().cloned().unwrap_or_else(|| rattle.join("kutuphaneler"));
-    if crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some() {
+    if !crate::kapali::without_serde() && (crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some()) {
         gated.extend(crate::bicim::run(&root, &serde));
     }
     // Bağlanan biçimlerin yeni yöntemleri (`take_*`, `__grab_*`) projenin kendi adlarıdır.
@@ -131,6 +134,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
+    gated.extend(crate::ayikla::drop_pretty_assertions(&root));
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
@@ -194,6 +198,7 @@ pub(crate) fn run(
     gated.extend(crate::gercek::run(&root));
     gated.extend(crate::yerel::run(&root));
     gated.extend(crate::kutu::run(&root));
+    gated.extend(crate::kapali::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));

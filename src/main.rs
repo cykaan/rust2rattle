@@ -27,6 +27,7 @@ mod incelt;
 mod kabukla;
 mod kalici;
 mod kapat;
+mod kapali;
 mod kapi;
 mod kismi;
 mod komut;
@@ -307,6 +308,10 @@ fn main() {
             args.remove(i);
             kismi::ON.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        if let Some(i) = args.iter().position(|a| a == "--serdesiz") {
+            args.remove(i);
+            kapali::NO_SERDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let no_default = match args.iter().position(|a| a == "--varsayilansiz") {
             Some(i) => {
                 args.remove(i);
@@ -339,7 +344,7 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] [--serdesiz] <project>"
             );
             std::process::exit(2);
         };

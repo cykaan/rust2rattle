@@ -470,6 +470,10 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         if off_in_rattle(&f.attrs) && f.sig.ident != "clone_from" {
             return;
         }
+        // Kapalı özelliğin metodu hiç derlenmez (quick-xml'in `serialize`'ı).
+        if crate::attrs_off(&f.attrs, self.enabled) {
+            return;
+        }
         if f.sig.ident == "clone_from" && !off_in_rattle(&f.attrs) {
             self.block(
                 f.sig.ident.span(),

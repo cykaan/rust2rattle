@@ -2,7 +2,7 @@
 # rust2rattle: kayıt kütüphanelerini çevirip gerçek Rattle'da dener (Hetzner sunucusu ya da CI).
 #
 # Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
-#   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi) ya da "a,b" (--ozellikler a,b).
+#   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi), "s" (--serdesiz) ya da "a,b" (--ozellikler a,b).
 #          "git:sahip/depo commit seçenek": crates.io'da olmayan uygulama; yalnız kanıtsız hedefleri denenir (kanıt bu
 #          boyda belleğe sığmaz, sunucuyu düşürür).
 #          '#' ile başlayan satırlar atlanır. "//paket/...": kayıttaki hedefin kendisi (kutuphaneler/ içinde).
@@ -107,7 +107,7 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     echo "indirilemedi" > "$S/$ad.port"; continue
   fi
   E=""
-  case "$oz" in -|"") ;; k) E="--kismi" ;; *) E="--ozellikler $oz" ;; esac
+  case "$oz" in -|"") ;; k) E="--kismi" ;; s) E="--serdesiz" ;; *) E="--ozellikler $oz" ;; esac
   (cd "$D/$ad-$v" && timeout 2400 "$RUST2RATTLE" port --rattle "$R" $E .) > "$S/$ad.port" 2>&1
   if [ -f "$D/$ad-$v/MODULE.bazel" ]; then
     (cd "$D/$ad-$v" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors //...) > "$S/$ad.bazel" 2>&1
