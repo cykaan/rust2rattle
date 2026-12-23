@@ -1,0 +1,344 @@
+//! Rust'ta kalan işlerle konuşma (rust2rattle `bagla`): istek ve cevap bayt olarak geçer. Rattle ve Rust tarafı bu dosyayı
+//! ortak kullanır; sayılar küçük uç önce, metin ve dizi uzunluğuyla.
+#![allow(dead_code)]
+
+#[allow(unused_imports)]
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+
+pub(crate) trait Yaz {
+    fn yaz(&self, o: &mut Vec<u8>);
+}
+
+pub(crate) trait Oku: Sized {
+    fn oku(b: &[u8], i: &mut usize) -> Self;
+}
+
+#[cfg(feature = "rattle")]
+static DIS: std::sync::OnceLock<fn(&str, &[u8]) -> Option<Vec<u8>>> = std::sync::OnceLock::new();
+
+/// Bağlı değilse ya da karşıda o iş yoksa `None`.
+#[cfg(feature = "rattle")]
+pub(crate) fn iste(ad: &str, girdi: &[u8]) -> Option<Vec<u8>> {
+    match DIS.get() {
+        Some(f) => f(ad, girdi),
+        None => None,
+    }
+}
+
+/// Rattle'a verilen cevap (Rust tarafı).
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub struct Yanit(Option<Vec<u8>>);
+
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub fn disari(ad: &str, girdi: &[u8]) -> Yanit {
+    let y = Yanit(cagir(ad, girdi));
+    // Rattle'dan çıkışta Rust'ın kapanışı çalışmaz: yazılan hemen gitsin.
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    y
+}
+
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub fn var_mi(y: &Yanit) -> bool {
+    y.0.is_some()
+}
+
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub fn baytlar(y: &Yanit) -> &[u8] {
+    y.0.as_deref().unwrap_or(&[])
+}
+
+/// Rattle'a numarayla verilen dış değerler (`ureq::Agent`); program bitene kadar durur.
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+static DEGERLER: std::sync::Mutex<Vec<std::sync::Arc<dyn std::any::Any + Send + Sync>>> = std::sync::Mutex::new(Vec::new());
+
+/// Numara 1'den başlar: 0, bağlı olmayan kapının boş değeridir.
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub(crate) fn sakla<T: std::any::Any + Send + Sync>(v: T) -> u64 {
+    let mut d = DEGERLER.lock().unwrap();
+    d.push(std::sync::Arc::new(v));
+    d.len() as u64
+}
+
+#[cfg(all(feature = "r2r-bag", not(feature = "rattle")))]
+pub(crate) fn bul<T: std::any::Any + Send + Sync>(no: u64) -> std::sync::Arc<T> {
+    let d = DEGERLER.lock().unwrap();
+    let v = d.get((no as usize).wrapping_sub(1)).expect("numara").clone();
+    v.downcast().expect("tip")
+}
+
+fn bayt(b: &[u8], i: &mut usize) -> u8 {
+    let x = b[*i];
+    *i += 1;
+    x
+}
+
+fn dilim<'a>(b: &'a [u8], i: &mut usize) -> &'a [u8] {
+    let n = <u64 as Oku>::oku(b, i) as usize;
+    let s = &b[*i..*i + n];
+    *i += n;
+    s
+}
+
+macro_rules! sayi {
+    ($($t:ident $n:literal,)*) => { $(
+        impl Yaz for $t {
+            fn yaz(&self, o: &mut Vec<u8>) {
+                o.extend_from_slice(&self.to_le_bytes());
+            }
+        }
+        impl Oku for $t {
+            fn oku(b: &[u8], i: &mut usize) -> Self {
+                let mut a = [0u8; $n];
+                for x in a.iter_mut() {
+                    *x = bayt(b, i);
+                }
+                $t::from_le_bytes(a)
+            }
+        }
+    )* };
+}
+sayi! { u8 1, u16 2, u32 4, u64 8, i8 1, i16 2, i32 4, i64 8, }
+
+macro_rules! ara {
+    ($($t:ty, $w:ident, |$v:ident| $to:expr, |$r:ident| $from:expr;)*) => { $(
+        impl Yaz for $t {
+            fn yaz(&self, o: &mut Vec<u8>) {
+                let $v = *self;
+                let w: $w = $to;
+                w.yaz(o);
+            }
+        }
+        impl Oku for $t {
+            fn oku(b: &[u8], i: &mut usize) -> Self {
+                let $r = <$w as Oku>::oku(b, i);
+                $from
+            }
+        }
+    )* };
+}
+ara! {
+    usize, u64, |v| v as u64, |r| r as usize;
+    isize, i64, |v| v as i64, |r| r as isize;
+    f32, u32, |v| v.to_bits(), |r| f32::from_bits(r);
+    f64, u64, |v| v.to_bits(), |r| f64::from_bits(r);
+    bool, u8, |v| v as u8, |r| r != 0;
+    char, u32, |v| v as u32, |r| char::from_u32(r).expect("harf");
+}
+
+impl Yaz for std::time::Duration {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_secs().yaz(o);
+        self.subsec_nanos().yaz(o);
+    }
+}
+
+impl Oku for std::time::Duration {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        let s = <u64 as Oku>::oku(b, i);
+        std::time::Duration::new(s, <u32 as Oku>::oku(b, i))
+    }
+}
+
+// Rattle'da `str`, dilim, `OsStr` ve `Path` tek başına tip değil: çevirileri başvuru üstünde.
+impl Yaz for &str {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        (self.len() as u64).yaz(o);
+        o.extend_from_slice(self.as_bytes());
+    }
+}
+
+impl Yaz for String {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_str().yaz(o);
+    }
+}
+
+impl Oku for String {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        String::from_utf8(dilim(b, i).to_vec()).expect("metin")
+    }
+}
+
+impl Yaz for &std::ffi::OsStr {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        let v = self.as_bytes();
+        (v.len() as u64).yaz(o);
+        o.extend_from_slice(v);
+    }
+}
+
+impl Yaz for std::ffi::OsString {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_os_str().yaz(o);
+    }
+}
+
+impl Oku for std::ffi::OsString {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        std::ffi::OsString::from_vec(dilim(b, i).to_vec())
+    }
+}
+
+impl Yaz for &std::path::Path {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_os_str().yaz(o);
+    }
+}
+
+impl Yaz for std::path::PathBuf {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_os_str().yaz(o);
+    }
+}
+
+impl Oku for std::path::PathBuf {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        std::path::PathBuf::from(<std::ffi::OsString as Oku>::oku(b, i))
+    }
+}
+
+impl<T: Yaz> Yaz for &T {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        (**self).yaz(o);
+    }
+}
+
+impl<T: Yaz> Yaz for &mut T {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        (**self).yaz(o);
+    }
+}
+
+impl<T: Yaz> Yaz for &[T] {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        (self.len() as u64).yaz(o);
+        for x in self.iter() {
+            x.yaz(o);
+        }
+    }
+}
+
+impl<T: Yaz> Yaz for Vec<T> {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.as_slice().yaz(o);
+    }
+}
+
+impl<T: Oku> Oku for Vec<T> {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        let n = <u64 as Oku>::oku(b, i);
+        let mut v = Vec::new();
+        for _ in 0..n {
+            v.push(T::oku(b, i));
+        }
+        v
+    }
+}
+
+impl<T: Yaz> Yaz for Box<T> {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        (**self).yaz(o);
+    }
+}
+
+impl<T: Oku> Oku for Box<T> {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        Box::new(T::oku(b, i))
+    }
+}
+
+impl<T: Yaz, const N: usize> Yaz for [T; N] {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        for x in self.iter() {
+            x.yaz(o);
+        }
+    }
+}
+
+impl<T: Oku, const N: usize> Oku for [T; N] {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        std::array::from_fn::<T, N, _>(|_| T::oku(b, i))
+    }
+}
+
+impl<T: Yaz> Yaz for Option<T> {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        match self {
+            Some(x) => {
+                o.push(1);
+                x.yaz(o);
+            }
+            None => o.push(0),
+        }
+    }
+}
+
+impl<T: Oku> Oku for Option<T> {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        if bayt(b, i) == 1 { Some(T::oku(b, i)) } else { None }
+    }
+}
+
+impl<T: Yaz, E: Yaz> Yaz for Result<T, E> {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        match self {
+            Ok(x) => {
+                o.push(1);
+                x.yaz(o);
+            }
+            Err(e) => {
+                o.push(0);
+                e.yaz(o);
+            }
+        }
+    }
+}
+
+impl<T: Oku, E: Oku> Oku for Result<T, E> {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        if bayt(b, i) == 1 { Ok(T::oku(b, i)) } else { Err(E::oku(b, i)) }
+    }
+}
+
+/// İşletim sisteminin hatası numarasıyla taşınır, gerisi iletisiyle.
+impl Yaz for std::io::Error {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        self.raw_os_error().yaz(o);
+        self.to_string().yaz(o);
+    }
+}
+
+impl Oku for std::io::Error {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        let n = <Option<i32> as Oku>::oku(b, i);
+        let s = <String as Oku>::oku(b, i);
+        match n {
+            Some(n) => std::io::Error::from_raw_os_error(n),
+            None => std::io::Error::new(std::io::ErrorKind::Other, s),
+        }
+    }
+}
+
+impl Yaz for () {
+    fn yaz(&self, _: &mut Vec<u8>) {}
+}
+
+impl Oku for () {
+    fn oku(_: &[u8], _: &mut usize) -> Self {}
+}
+
+macro_rules! demet {
+    ($(($($t:ident $n:tt),+))*) => { $(
+        impl<$($t: Yaz),+> Yaz for ($($t,)+) {
+            fn yaz(&self, o: &mut Vec<u8>) {
+                $(self.$n.yaz(o);)+
+            }
+        }
+        impl<$($t: Oku),+> Oku for ($($t,)+) {
+            fn oku(b: &[u8], i: &mut usize) -> Self {
+                ($($t::oku(b, i),)+)
+            }
+        }
+    )* };
+}
+demet! { (A 0) (A 0, B 1) (A 0, B 1, C 2) (A 0, B 1, C 2, D 3) (A 0, B 1, C 2, D 3, E 4) (A 0, B 1, C 2, D 3, E 4, F 5) }
