@@ -382,7 +382,8 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 - A program is split into a library and a thin `main`. Code that touches the network or a library Rattle doesn't have
   stays in Rust, behind function pointers with the same signatures, and the rest enters Rattle. The program you run is
   still the one Rust builds. Measured on five applications with rustc only (87 to 100% of
-  their function lines are in the core); the applications themselves aren't compiled in Rattle yet.
+  their function lines are in the core). In Rattle itself, without proofs, one of them (`brug`) and four of the
+  seven parts of another compile and pass their tests; a third doesn't compile yet.
 - It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.

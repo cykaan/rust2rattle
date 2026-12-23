@@ -175,6 +175,7 @@ pub(crate) fn run(
     gated.extend(crate::kalici::run(&root));
     gated.extend(crate::soyut::run(&root));
     gated.extend(crate::gercek::run(&root));
+    gated.extend(crate::kutu::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -251,6 +252,12 @@ pub(crate) fn run(
         }
         let mut runs = vec![vec![]];
         if i.bridged {
+            let missing: HashSet<String> = all
+                .iter()
+                .find(|c| c.dir == i.dir)
+                .map(|c| c.external.difference(available).cloned().collect())
+                .unwrap_or_default();
+            kopru::gate_left_imports(&i.dir, &missing);
             runs.push(vec!["--features", "kopru-dene"]);
         } else if has_rattle_feature(&i.dir) {
             // Rattle'da kapatılan dilim uygulamaları olmadan da derlenmeli: kendi kullanımları gömülür.
@@ -1230,7 +1237,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         };
         // Sabitlenmiş derleme betiğinin `cargo:rustc-env` değerleri: `env!` bunları bulur.
         let features = {
-            let env = crate::betik::build_env(&i.dir);
+            let mut env = crate::betik::build_env(&i.dir);
+            env.extend(cargo_env(root, &i.dir));
             if env.is_empty() {
                 features
             } else {
@@ -1646,6 +1654,46 @@ fn library_feature_gaps(dir: &Path, on: &[String], kutuphaneler: &Path) -> Vec<S
         }
     }
     out
+}
+
+/// Kaynağın `env!`/`option_env!` ile okuduğu `CARGO_PKG_..` değerleri: cargo bunları kendisi verir, Bazel vermez.
+fn cargo_env(root: &Path, dir: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
+    let text: String = files.iter().filter_map(|f| fs::read_to_string(f).ok()).collect();
+    let table = |p: &Path| -> toml::Table {
+        fs::read_to_string(p.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default()
+    };
+    let (own, workspace) = (table(dir), table(root));
+    let field = |k: &str| -> Option<String> {
+        let v = own.get("package")?.get(k)?;
+        let v = match v.get("workspace") {
+            Some(_) => workspace.get("workspace")?.get("package")?.get(k)?,
+            None => v,
+        };
+        match v {
+            toml::Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(":")),
+            v => v.as_str().map(String::from),
+        }
+    };
+    let version = field("version").unwrap_or_default();
+    let part = |n: usize| version.split(['.', '-', '+']).nth(n).map(String::from);
+    [
+        ("NAME", field("name")),
+        ("VERSION", Some(version.clone())),
+        ("VERSION_MAJOR", part(0)),
+        ("VERSION_MINOR", part(1)),
+        ("VERSION_PATCH", part(2)),
+        ("AUTHORS", field("authors")),
+        ("DESCRIPTION", field("description")),
+        ("HOMEPAGE", field("homepage")),
+        ("REPOSITORY", field("repository")),
+        ("LICENSE", field("license")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (format!("CARGO_PKG_{k}"), v.unwrap_or_default()))
+    .filter(|(k, _)| text.contains(&format!("env!(\"{k}\"")))
+    .collect()
 }
 
 /// Rattle derlemesinin özellik listesi (BUILD'deki `crate_features`): `rattle`, varsayılanlar (ya da `--ozellikler`),

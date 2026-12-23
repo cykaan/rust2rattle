@@ -239,8 +239,12 @@ kapıya verebilir. `include_str!`/`include_bytes!` ile gömülen dosya Rattle'da
 programın `path = ..` ile bağlandığı kendi kütüphaneleri de programın parçasıdır; tiplerinde dış kütüphane tipi tutan
 (rapier'li fizik) köprüyle girer.
 
-22 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü (uygulamalar **gerçek Rattle'da henüz
-derlenmedi**; kullandıkları serde_json ve toml derlendi):
+**Gerçek Rattle'da (22 Aralık 2026, kanıtsız):** brug derlendi ve testi geçti; Tellforge'un yedi parçasından dördü
+(anim, format, nav, package/open) testleriyle geçti. physics ile players/common düştü, fabrika players/common'ı
+bekliyor. kımıltı 7 hatayla düştü. Bulunan hataların kuralları `src/kutu.rs`, `metin.rs`, `kopru.rs` ve `port.rs`'e
+yazıldı ve Rust tarafında sınandı; **düzeltilmiş hâl gerçek Rattle'da henüz denenmedi**.
+
+Aşağıdaki pay ve testler Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü:
 
 | Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
 |---|---|---|---|

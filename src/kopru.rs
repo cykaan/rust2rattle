@@ -1206,3 +1206,26 @@ mod tests {
         assert!(o.rust.contains("position(|x| *x == v)"));
     }
 }
+
+/// Köprülü crate'te dosyada kalan `use rapier3d::prelude::*;` Rattle'da o kütüphaneyi bulamaz (yalnız köprü `.rt`'si
+/// görür). Kayıtta olmayan kütüphanenin kabuklama dipnotundaki satırı Rattle'da ve `kopru-dene`'de kapanır: kalan kod
+/// onun trait'ini gerçekten kullanıyorsa `kopru-dene` derlemesi bunu gösterir.
+pub(crate) fn gate_left_imports(dir: &Path, missing: &HashSet<String>) {
+    let mut files = Vec::new();
+    crate::rust_files(&dir.join("src"), &HashSet::new(), &mut files);
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Some(at) = text.find(crate::incelt::FOOTER) else { continue };
+        let mut new = text[..at].to_string();
+        for line in text[at..].split_inclusive('\n') {
+            let root = line.strip_prefix("use ").and_then(|l| l.trim_start_matches("::").split("::").next());
+            if root.is_some_and(|r| missing.contains(r)) {
+                new.push_str("#[cfg(not(any(feature = \"rattle\", feature = \"kopru-dene\")))]\n");
+            }
+            new.push_str(line);
+        }
+        if new != text {
+            std::fs::write(&f, new).ok();
+        }
+    }
+}

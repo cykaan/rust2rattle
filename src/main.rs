@@ -33,6 +33,7 @@ mod komut;
 mod kiyas;
 mod kopru;
 mod kuresel;
+mod kutu;
 mod makro;
 mod metin;
 mod port;
@@ -1283,6 +1284,12 @@ impl<'a> BodyVisitor<'a> {
             {
                 self.reasons
                     .insert("std::process::Command: Rattle'da yok".into());
+            } else if program::is_program(&self.c.dir)
+                && full.get(1).is_some_and(|m| m == "os")
+                && full.get(3).is_some_and(|m| m == "process" || m == "thread")
+            {
+                // Rattle'ın `std::os`'unda bunlar yok (`parent_id`, `CommandExt`); programda kapı kurulur.
+                self.reasons.insert(format!("{}: Rattle'da yok", full.join("::")));
             } else if full
                 .get(1)
                 .is_some_and(|m| OS_MODULES.contains(&m.as_str()))
