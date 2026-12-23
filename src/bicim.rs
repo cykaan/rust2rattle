@@ -739,7 +739,7 @@ fn writes_format(dir: &Path) -> bool {
 }
 
 /// Dosyanın kullandığı ad; ikisi de varsa `serde_core` diyen dosyada o.
-fn serde_in(names: &[(String, String)], text: &str) -> String {
+pub(crate) fn serde_in(names: &[(String, String)], text: &str) -> String {
     let name = names
         .iter()
         .find(|(k, _)| k != "serde" && text.contains(&format!("{k}::")))
