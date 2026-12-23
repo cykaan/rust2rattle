@@ -5,6 +5,9 @@
 set -u
 P=${1:?proje}; O=${2:?çıktı}
 G=$(mktemp -d); cd "$P" || exit 1
+# Sonuçlar önbellekten geldiyse ara dosyalar (derleyici, arayüzler) diske inmemiştir: hepsini indirt.
+bazel clean > /dev/null 2>&1
+bazel build --disk_cache="${BAZEL_ONBELLEK:-$HOME/bazel-onbellek}" --remote_download_outputs=all //... 2>&1 | tail -5
 bin=$(bazel info bazel-bin 2>/dev/null)
 # `strip` yapma: derleyicinin sonradan eklenen bölümlerini atıyor, dosya açılır açılmaz çöküyor.
 cp -L "$bin/external/rattle+/rattle" "$G/rattle"
