@@ -6,7 +6,8 @@ set -u
 P=${1:?proje}; O=${2:?çıktı}
 G=$(mktemp -d); cd "$P" || exit 1
 bin=$(bazel info bazel-bin 2>/dev/null)
-cp -L "$bin/external/rattle+/rattle" "$G/rattle"; strip "$G/rattle" 2>/dev/null
+# `strip` yapma: derleyicinin sonradan eklenen bölümlerini atıyor, dosya açılır açılmaz çöküyor.
+cp -L "$bin/external/rattle+/rattle" "$G/rattle"
 (cd "$bin" && find -L . \( -name '*.rti' -o -name '*.rtc' \) -path '*library*' | tar czf "$G/std.tgz" -h -T -)
 (cd "$bin" && find -L . -name '*.rt*' -path '*library*' -printf '%s %p\n' | sort -rn | head -40) > "$G/boyutlar.txt"
 bazel aquery --output=text 'mnemonic("Rattle.*", //...)' > "$G/komutlar.txt" 2> "$G/aquery.log"
