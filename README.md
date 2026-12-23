@@ -172,13 +172,15 @@ undefined behaviour, went through with no hand-written contracts.
 | serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
 | rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type |
 | rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
-| regex-syntax 0.8.12 (the real regex chain) | yes | yes | not yet | aho-corasick, regex-automata and regex 1.x port too; their Rattle builds wait for the next compiler build |
-| base64 0.23.1 | yes | yes | not yet | `simd-unsafe` left off |
 | scopeguard | yes | yes | not yet | |
 | hashbrown 0.17.2, anyhow 1.0.105, log 0.4.35, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
 | heck 0.5.0 | yes | yes | yes | ported with no hand edits; measured 22 Dec 2026 |
 | bytes 1.12.2, http 1.6.0, http-body 1.1.0, futures-channel 0.3.34 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. http: 133 tests pass; one that compares the text of a type's name is off |
 | futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
+| adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
+| miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
+| syn 3.0.10, aho-corasick 1.1.5, equivalent 1.0.3, form_urlencoded 1.2.3, semver 1.0.28, itoa 1.0.19, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
+| smallvec, itertools, regex-automata, regex, rand_chacha, url, lock_api, clap, clap_lex, errno, crossbeam-utils | no | | | pass the tool's own check, but the real compiler still stops on them (23 Dec 2026) |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 

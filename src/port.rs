@@ -135,6 +135,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::igne::run(&root));
+    gated.extend(crate::gercek::before_shelling(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -151,6 +152,18 @@ pub(crate) fn run(
     }
     gated.extend(crate::esit::deny_only_in_rust(&root));
     let (closed, templates) = gate_slice_impls(&root);
+    // Kapatılan dizinleme impl'lerini kullanan yerler hemen düzelir: Rattle biçimi bozuk kalırsa aradaki kuralların
+    // hiçbiri denetimi geçemez (aho-corasick, regex-automata).
+    if !templates.is_empty() {
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        for c in &all {
+            let n = inline_index_uses(&root, &c.pkg, &templates);
+            if n > 0 {
+                gated.push(format!("{}: {n} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi", c.name));
+            }
+        }
+    }
     gated.extend(closed);
     // Kapanan impl'i crate'in kendisi kullanıyorsa (`*other == *self`) sonraki kuralların bütün denemeleri düşer:
     // önce karşılaştırmalar.
@@ -907,6 +920,30 @@ pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
     .is_ok_and(|s| s.success())
 }
 
+/// Rattle'da açık kalan bir `#[test]` var mı: hepsi kapandıysa (syn) test hedefi "has no tests" ile düşer.
+fn has_open_test(text: &str) -> bool {
+    let closed = "#[cfg(not(feature = \"rattle\"))]";
+    text.match_indices("#[test]").any(|(at, _)| {
+        // Belgede geçen `#[test]` (syn) test değildir: satır onunla başlamalı.
+        if !text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim().is_empty() {
+            return false;
+        }
+        // Bir üst satır kapıysa ya da kapı makroya alınan öğenin önündeyse kapalı.
+        let above = text[..at].trim_end();
+        let above = above.strip_suffix("__r2r_oge! {").unwrap_or(above).trim_end();
+        !above.ends_with(closed)
+    })
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn acik_test() {
+        assert!(!super::has_open_test("/// `#[test]`\nfn a() {}\n#[cfg(not(feature = \"rattle\"))]\n#[test]\nfn b() {}"));
+        assert!(super::has_open_test("mod t {\n    #[test]\n    fn a() {}\n}"));
+    }
+}
+
 fn has_rattle_feature(dir: &Path) -> bool {
     fs::read_to_string(dir.join("Cargo.toml"))
         .ok()
@@ -1175,7 +1212,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
             let has = fs_
                 .iter()
-                .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("#[test]")));
+                .any(|f| fs::read_to_string(f).is_ok_and(|t| has_open_test(&t)));
             // Kütüphane denetimden geçtiyse ASCII olmayan adlar testlerdedir (bitflags: `const 一`):
             // Rattle onları okuyamaz, testler kurulmaz; kütüphane yine kurulur.
             let odd = fs_.iter().find_map(|f| {
@@ -1340,11 +1377,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 }
             }
         }
-        // Rust tarafı da varsayılan özellikleriyle (http, `std`'siz derlenmiyor); isteğe bağlı bağımlılık açanlar hariç.
+        // Rust tarafı da varsayılan özellikleriyle (http, `std`'siz derlenmiyor); kayıtta olmayan isteğe bağlı bağımlılığı açanlar hariç (flate2, `miniz_oxide`).
         let rust_features = if i.bridged {
             "    crate_features = [\"kopru\"],\n".to_string()
         } else {
-            let on: Vec<String> = rattle_feature_names(i, Path::new("/yok")).into_iter().filter(|f| f != "rattle").collect();
+            let on: Vec<String> = rattle_feature_names(i, kutuphaneler.as_deref().unwrap_or(Path::new("/yok"))).into_iter().filter(|f| f != "rattle").collect();
             if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
         let alias_text = if aliases.is_empty() {
@@ -1362,6 +1399,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         } else {
             format!("    proc_macro_deps = {},\n", list(&pm_deps))
         };
+        // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
+        if !infos.iter().any(|x| x.bridged) {
+            write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
+            continue;
+        }
         let _ = write!(
             b,
             "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",

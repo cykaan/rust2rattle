@@ -2196,8 +2196,8 @@ impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
 
 /// `target_env` Rattle'a sabitlenir: Rattle'da `target_env = ""`, Rust'ın denetim yaptığı makinede (`gnu`) değil.
 /// Ayrım yapılmazsa Rust başka arka ucu (çoğu zaman libc'li olanı) derler, Rattle başkasını; denetim Rattle'ın
-/// derleyeceği yolu hiç görmez. `target_env = ""` → `all()` (doğru), başka değerler → `any()` (yanlış); ikisi de
-/// her iki derleyicide aynı sonucu verir, böylece Rust ve Rattle aynı kodu seçer.
+/// derleyeceği yolu hiç görmez. `target_env = ""` → `any(.., feature = "rattle")` (doğru), başka değerler →
+/// `all(.., not(feature = "rattle"))` (yanlış): `--features rattle` denetimi Rattle'ın kodunu seçer, düz Rust değişmez.
 pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     let mut crates = Vec::new();
     crate::find_crates(root, &mut crates);
@@ -2212,9 +2212,10 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
             if n == 0 {
                 continue;
             }
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
             let _ = fs::write(f, new);
             out.push(format!(
-                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'ınkine sabitlendi",
+                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)",
                 c.name,
                 f.strip_prefix(root).unwrap_or(f).display()
             ));
@@ -2231,6 +2232,9 @@ fn pin_env_text(text: &str) -> (String, usize) {
     (t, a + b)
 }
 
+const PIN_OFF: &str = ", not(feature = \"rattle\"))";
+const PIN_ON: &str = ", feature = \"rattle\")";
+
 fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
     let (mut out, mut rest, mut n) = (String::new(), text, 0);
     while let Some(i) = rest.find(key) {
@@ -2243,8 +2247,15 @@ fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
         });
         let word_ok = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
         match parsed {
+            // Yalnız Rattle'da sabitlenir: Rust'ta koşul olduğu gibi kalmalı, yoksa SIMD yolu orada da kapanır
+            // (aho-corasick'in 10 testi düşüyordu).
+            Some((_, tail)) if word_ok && (tail.starts_with(PIN_OFF) || tail.starts_with(PIN_ON)) => {
+                out.push_str(&rest[i..rest.len() - tail.len()]);
+                rest = tail;
+            }
             Some((val, tail)) if word_ok => {
-                out.push_str(if truth(val) { "all()" } else { "any()" });
+                let own = &rest[i..rest.len() - tail.len()];
+                out.push_str(&if truth(val) { format!("any({own}{PIN_ON}") } else { format!("all({own}{PIN_OFF}") });
                 rest = tail;
                 n += 1;
             }

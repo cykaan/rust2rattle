@@ -340,6 +340,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             }
             let t = quote_tokens(a).replace(' ', "");
             matches!(t.as_str(), "any()" | "not(feature=\"rattle\")")
+                || t.starts_with("all(") && t.ends_with(",not(feature=\"rattle\"))")
                 || t.strip_prefix("feature=\"").and_then(|r| r.strip_suffix('"')).is_some_and(|f| {
                     !f.contains('"') && f != "rattle" && !self.enabled.iter().any(|e| e == f)
                 })

@@ -402,6 +402,10 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
             continue;
         }
         let mut whole = i.clone();
+        // `impl<Q: Ord, K: Borrow<Q>> Comparable<K> for Q` (equivalent) sözlük değil, aramanın trait'inin kendisi.
+        if i.generics.type_params().any(|p| p.ident == toks(&i.self_ty)) {
+            continue;
+        }
         if let Some(q) = as_query(&mut whole.generics) {
             syn::visit_mut::VisitMut::visit_item_impl_mut(&mut Bare(q), &mut whole);
             out.push(twin(i.span().byte_range(), toks(&whole)));
