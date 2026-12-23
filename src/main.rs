@@ -245,6 +245,9 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "yerel") {
         let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
         for line in yerel::run(&root) {
             println!("{line}");
         }

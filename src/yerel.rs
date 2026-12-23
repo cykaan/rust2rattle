@@ -24,6 +24,14 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(chosen_by_target, "dilimin hedef tipe genel impl'i Rattle'da `&[T]` için");
     rule(same_aliases, "Rattle'da aynı tipe iki kez düşen impl orada kapalı");
     rule(named_borrows, "testte hangi `Borrow` olduğu açık yazıldı");
+    rule(shared_text_args, "`Arc<str>` başvurusu `AsRef` ile açık verildi");
+    rule(shared_slice_args, "`Arc<[T]>` başvurusu `AsRef` ile açık verildi");
+    rule(simd_probes, "testteki işlemci sorusu Rattle'da `false` (vektörlü yol orada kapalı)");
+    rule(promoted_consts, "adlı sabitlerden kurulan kalıcı dizi `const { .. }` ile");
+    // Kimlik tiplerini tanımlayan crate'in kendisini `gercek::indexed_by_ids` çevirdi.
+    let foreign = |b: &Texts| !b.iter().any(|(_, t)| t.contains("fn as_usize("));
+    out.extend(each_crate(root, |b, _, a| foreign(b).then(|| each_edit(b, a, foreign_ids, "`PatternID` türü kimlikle dizinleme `as_usize()` ile")).flatten()));
+    out.extend(each_crate(root, |b, _, a| foreign(b).then(|| each_edit(b, a, foreign_spans, "`Span` ile dizinleme `range()` ile")).flatten()));
     out.extend(each_crate(root, slices_dropped));
     out.extend(each_crate(root, borrowed_params));
     out.extend(each_crate(root, unsized_outputs));
@@ -262,6 +270,117 @@ fn same_aliases(text: &str) -> Vec<Edit> {
         }
     }
     out
+}
+
+/// `let pattern = Arc::from(..); .. .build(&pattern)` (regex): Rattle `&Arc<str>`'yi `&str`'ye kendiliğinden çevirmiyor.
+fn shared_args(text: &str, by: &str) -> Vec<Edit> {
+    if !text.contains("Arc::from(") && !text.contains("Rc::from(") {
+        return vec![];
+    }
+    struct V<'a>(Vec<String>, &'a str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_block(&mut self, b: &'ast syn::Block) {
+            let n = self.0.len();
+            for s in &b.stmts {
+                if let syn::Stmt::Local(l) = s
+                    && let (syn::Pat::Ident(p), Some(i)) = (&l.pat, &l.init)
+                    && matches!(&*i.expr, syn::Expr::Call(c) if ["Arc :: from", "Rc :: from"].contains(&toks(&c.func).as_str()))
+                {
+                    self.0.push(p.ident.to_string());
+                }
+            }
+            visit::visit_block(self, b);
+            self.0.truncate(n);
+        }
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            for a in &m.args {
+                if let syn::Expr::Reference(r) = a
+                    && r.mutability.is_none()
+                    && self.0.contains(&toks(&r.expr))
+                {
+                    self.2.push((a.span().byte_range(), format!("AsRef::<{}>::as_ref(&{})", self.1, toks(&r.expr))));
+                }
+            }
+            visit::visit_expr_method_call(self, m);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![], by, vec![]);
+    v.visit_file(&ast);
+    v.2
+}
+fn shared_text_args(text: &str) -> Vec<Edit> {
+    shared_args(text, "str")
+}
+fn shared_slice_args(text: &str) -> Vec<Edit> {
+    shared_args(text, "[_]")
+}
+
+/// `matches[pid] = true`, `&self.haystack[span]` (regex): `regex-automata`'nın `PatternID` ve `Span` için yazdığı dilim
+/// impl'leri Rattle'da yok (dilime yalnız kitaplık impl yazabilir). Yöntemi olmayan dizinde ekleme derlenmez, dokunulmaz.
+fn foreign_index(text: &str, call: &str) -> Vec<Edit> {
+    if !text.contains("regex_automata::") && !text.contains("aho_corasick::") {
+        return vec![];
+    }
+    struct V<'a>(&'a str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_index(&mut self, e: &'ast syn::ExprIndex) {
+            if matches!(&*e.index, syn::Expr::Path(p) if p.path.get_ident().is_some()) {
+                let end = e.index.span().byte_range().end;
+                self.1.push((end..end, self.0.into()));
+            }
+            visit::visit_expr_index(self, e);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(call, vec![]);
+    v.visit_file(&ast);
+    v.1
+}
+fn foreign_ids(text: &str) -> Vec<Edit> {
+    foreign_index(text, ".as_usize()")
+}
+fn foreign_spans(text: &str) -> Vec<Edit> {
+    foreign_index(text, ".range()")
+}
+
+/// `cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))` (aho-corasick ve regex-automata'nın testleri): "burada
+/// vektörlü arama olmalı" demek. Rattle biçiminde o arama kapalı; testler vektörsüz makinedeki yolu izler.
+fn simd_probes(text: &str) -> Vec<Edit> {
+    let from = if text.contains("mod tests {") { text.find("mod tests {").unwrap_or(0) } else if text.contains("#[test]") { 0 } else { return vec![] };
+    text.match_indices("cfg!(")
+        .filter(|(i, _)| *i >= from)
+        .filter_map(|(i, _)| {
+            let open = i + 4;
+            let mut depth = 0;
+            let close = text[open..].char_indices().find_map(|(j, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(open + j)
+            })?;
+            let inner = &text[open + 1..close];
+            let only = inner.contains("target_arch = \"x86_64\"") && inner.contains("target_arch = \"aarch64\"") && !inner.contains("feature") && !inner.contains("not(");
+            only.then(|| (open + 1..close, format!("all(not(feature = \"rattle\"), {inner})")))
+        })
+        .collect()
+}
+
+/// `testconfig!(ad, &[ASCII_CASE_INSENSITIVE], ..)` (aho-corasick'in testleri), beklenen tip `&'static [..]`: rustc adlı
+/// sabitlerden kurulan diziyi kendiliğinden kalıcı yapar, Rattle yapmaz. `const { .. }` ikisinde de kalıcıdır (ayraç:
+/// 2021 makrolarının `$e:expr`'i `const` ile başlayamaz).
+fn promoted_consts(text: &str) -> Vec<Edit> {
+    let constant = |w: &str| w.trim().len() > 1 && w.trim().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && w.trim().starts_with(|c: char| c.is_ascii_uppercase());
+    text.match_indices("&[")
+        .filter_map(|(i, _)| {
+            let end = i + text[i..].find(']')? + 1;
+            let inner = text[i + 2..end - 1].trim().trim_end_matches(',');
+            let alone = text[..i].trim_end().ends_with(',') && text[end..].trim_start().starts_with(',');
+            (alone && !inner.is_empty() && inner.split(',').all(constant)).then(|| (i..end, format!("(const {{ {} }})", &text[i..end])))
+        })
+        .collect()
 }
 
 /// `ptr::drop_in_place(slice::from_raw_parts_mut(p, n))`, `ptr::drop_in_place(self.as_mut_slice())` (smallvec, itertools,
@@ -725,6 +844,14 @@ mod tests {
         assert_eq!(done(empty_mut_slices, "(&mut [][..], s)"), "(Default::default(), s)");
         let t = done(named_borrows, "#[test] fn t() { use std::borrow::BorrowMut; assert_eq!(a.borrow_mut(), [1]); }");
         assert!(t.contains("assert_eq!(BorrowMut::<[_]>::borrow_mut(&mut a), [1])"), "{t}");
+    }
+
+    #[test]
+    fn tails_and_probes() {
+        let t = "m!(\n a,\n &[ASCII_X, B2],\n |b| 1); f(&[a, B], 1); g(1, &[x], 2);";
+        assert_eq!(apply(t, promoted_consts(t)), "m!(\n a,\n (const { &[ASCII_X, B2] }),\n |b| 1); f(&[a, B], 1); g(1, &[x], 2);");
+        assert_eq!(simd_probes("mod tests { fn x() -> bool { cfg!(any(target_arch = \"x86_64\", target_arch = \"aarch64\")) } }").len(), 1);
+        assert_eq!(shared_text_args("fn f() { let p = Arc::from(s); b.build(&p); b.build(&q); }").len(), 1);
     }
 
     #[test]

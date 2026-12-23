@@ -2021,7 +2021,7 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = UnwindTests(vec![]);
+            let mut v = UnwindTests(vec![], unwinding_helpers(&ast));
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.0.is_empty() {
                 continue;
@@ -2049,7 +2049,19 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
     out
 }
 
-struct UnwindTests(Vec<usize>);
+/// Testlerin çağırdığı, içinde `catch_unwind` olan yardımcı fonksiyonlar (smallvec'in `check_panicking_drain`'i).
+fn unwinding_helpers(ast: &syn::File) -> Vec<String> {
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    items
+        .into_iter()
+        .filter_map(|i| if let syn::Item::Fn(f) = i { Some(f) } else { None })
+        .filter(|f| !f.attrs.iter().any(|a| a.path().is_ident("test")) && quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+        .map(|f| f.sig.ident.to_string())
+        .collect()
+}
+
+struct UnwindTests(Vec<usize>, Vec<String>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
@@ -2057,7 +2069,10 @@ impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
         let should_panic = f.attrs.iter().any(|a| a.path().is_ident("should_panic"));
         if is_test
             && !crate::uyum::off_in_rattle(&f.attrs)
-            && (should_panic || quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+            && (should_panic || {
+                let body = quote::ToTokens::to_token_stream(&f.block).to_string();
+                body.contains("catch_unwind") || self.1.iter().any(|h| !word_hits(&body, h).is_empty())
+            })
         {
             let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
             self.0.push(start.min(f.sig.span().start().line));
