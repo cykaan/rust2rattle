@@ -256,6 +256,11 @@ Rust'takinden az test geçmesi hata değil, kapalı testtir: gerçek ağı, dosy
 Rattle'da kapanır (fl0wers-core'da 90 test: harita okuyucusu). fl0wers-cli'nin payı, mcp'den aldığı ağ dosyaları
 artık onun da satırı sayıldığı için %92'den indi.
 
+**quick-xml 0.42** (`port --serdesiz`, elle değişiklik yok) gerçek Rattle'da derleniyor ve 245 testinin 245'i geçiyor
+(kanıtsız). Kayda girince fl0wers-core'un kapalı 90 testi açılıyor: yerel bir kayıt kopyasıyla core 234, cli 16, mcp 20 test
+geçti. `--serdesiz`: isteğe bağlı serde kısmı açılmaz, özellik Rattle'da kapalı kalır. Fark: Rattle'ın `io::Error`'ı
+içindeki hatayı geri vermediği için okuyucudan gelen kodlama hatası `Error::Encoding` yerine `Error::Io` olur.
+
 Programlarda ek olarak (`surum.rs`, `uygulama.rs`, `dizi.rs`): istenen kütüphane sürümü kayıttakine eşitlenir; `#[path]` ile
 başka crate'ten alınan dosya kopyalanır; 128 turu aşan `json!` açılır; açık alanlı yapılar köprüden bayta çevrilip geçer.
 

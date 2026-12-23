@@ -785,6 +785,44 @@ mod tests {
     }
 }
 
+/// `use pretty_assertions::assert_eq;`: yalnız hata çıktısını renklendirir, std'nin makrosuyla aynı adı ve anlamı taşır.
+/// Rattle'da satır kapanır, test std'ninkiyle açık kalır (quick-xml'in 10 test modülü).
+pub(crate) fn drop_pretty_assertions(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut n = 0;
+        for f in files {
+            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let mut new = String::with_capacity(text.len());
+            let mut closed = false;
+            for line in text.split_inclusive('\n') {
+                if line.trim_start().starts_with("use pretty_assertions::") && !line.contains("assert_str_eq") && line.contains(';') && !closed {
+                    let indent = &line[..line.len() - line.trim_start().len()];
+                    new.push_str(&format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: std'nin makrosu yeter\n"));
+                    n += 1;
+                }
+                closed = line.contains(NOT_RATTLE);
+                new.push_str(line);
+            }
+            if new != text {
+                fs::write(&f, new).ok();
+            }
+        }
+        if n > 0 {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            out.push(format!("{}: {n} `use pretty_assertions::..` Rattle'da kapalı, testler std makrosuyla açık", c.name));
+        }
+    }
+    out
+}
+const NOT_RATTLE: &str = "#[cfg(not(feature = \"rattle\"))]";
+
+
 /// Rattle'da bulunmayan bir test bağımlılığını (`rand`, `rstest` gibi yalnız `dev-dependencies`'te olan) kullanan
 /// `#[cfg(test)]` modülleri Rattle derlemesinde kapatır: öznitelik `#[cfg(all(test, not(feature = "rattle")))]`
 /// olur. Rust'taki testler aynen çalışır; Rattle'ın test hedefi bu modüller olmadan derlenir. Kapanan bir test
@@ -795,13 +833,20 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
     for c in crates.iter() {
-        let dev = dev_only_deps(&c.dir.join("Cargo.toml"));
+        let mut dev = dev_only_deps(&c.dir.join("Cargo.toml"));
         if dev.is_empty() {
             continue;
         }
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let (enabled, _, _) = crate::port::default_features(&c.dir);
+        // `use` satırları `drop_pretty_assertions`'ta kapandı; yolla çağrılmıyorsa modülü kapatmaya gerek yok.
+        let by_path = |f: &PathBuf| {
+            fs::read_to_string(f).is_ok_and(|t| t.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("pretty_assertions::") && (l.contains('!') || l.contains("assert_str_eq"))))
+        };
+        if !files.iter().any(by_path) {
+            dev.remove("pretty_assertions");
+        }
         // (dosya, öznitelik satırı, modül adı, içerik)
         let mut mods: Vec<(PathBuf, usize, String, String)> = vec![];
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
