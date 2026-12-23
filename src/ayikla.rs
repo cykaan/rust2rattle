@@ -61,8 +61,15 @@ pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {
 fn rewrite_utf8(text: &str) -> (String, usize, usize) {
     let (mut n_str, mut n_string) = (0, 0);
     let mut lines = Vec::new();
+    // `const fn` içinde (utf_types) denetimli `from_utf8` çağrılamaz; asıl çağrı iki dilde de `const`, olduğu gibi kalır.
+    let mut in_const = false;
     for line in text.lines() {
-        if line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
+        if !line.trim_start().starts_with("//")
+            && let Some(at) = line.find("fn ")
+        {
+            in_const = line[..at].split_whitespace().any(|w| w == "const");
+        }
+        if in_const || line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
             lines.push(line.to_string());
             continue;
         }
@@ -90,7 +97,7 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     let mut m = format!(
         "\n// rust2rattle: denetimsiz UTF-8 dönüşümleri. Rust'ta aynı çağrı; Rattle derlemesinde denetimli\n\
          // `from_utf8` (girdi geçerli UTF-8, sonuç aynı; denetimsiz yol Rattle'da elle kanıt istiyor).\n\
-         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe)]\npub(crate) mod {MOD} {{\n"
+         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe, unsafe_code)]\npub(crate) mod {MOD} {{\n"
     );
     if want_str {
         m.push_str(
@@ -2144,7 +2151,7 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = SliceCasts { lets: Default::default(), edits: vec![] };
+            let mut v = SliceCasts { lets: Default::default(), blocks: vec![], edits: vec![] };
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.edits.is_empty() {
                 continue;
@@ -2175,6 +2182,8 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
 struct SliceCasts {
     /// `let p = <dilim> as *mut [U];` → p → (dilim ifadesi, U, değiştirilebilir mi, `let`'in yeri)
     lets: std::collections::HashMap<String, (String, String, bool)>,
+    /// İçinde olunan blokların metni.
+    blocks: Vec<String>,
     edits: Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String)>,
 }
 
@@ -2193,8 +2202,25 @@ fn slice_source(e: &syn::Expr) -> Option<String> {
         // `addr_of!(self.raw[..n]) as *const [u8]` (hyper): yer bir dilim.
         syn::Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "addr_of") => Some(format!("&{}", m.mac.tokens)),
         syn::Expr::Path(_) | syn::Expr::Field(_) => Some(tok(e)),
+        // `&slices[..n] as *const [MaybeUninit<T>]` (anstyle-parse).
+        syn::Expr::Reference(r) if matches!(&*r.expr, syn::Expr::Index(i) if matches!(&*i.index, syn::Expr::Range(_))) => Some(tok(e)),
         _ => None,
     }
+}
+
+/// `v as *const [u8] as *const u8` (unicode-bidi) → `(v).as_ptr()`: dilimin ilk öğesi, iki dilde aynı.
+fn slice_start(e: &syn::Expr) -> Option<String> {
+    let syn::Expr::Cast(outer) = e else { return None };
+    let syn::Type::Ptr(to) = &*outer.ty else { return None };
+    if matches!(&*to.elem, syn::Type::Slice(_)) {
+        return None;
+    }
+    let (src, elem, mutable) = slice_cast(&outer.expr)?;
+    // Yalnız öğe tipinin kendisine: `*mut UninitSlice` (bytes) boyutsuz bir yapıdır, ilk öğesi değildir.
+    if quote::ToTokens::to_token_stream(&*to.elem).to_string() != elem {
+        return None;
+    }
+    Some(format!("({src}).{}()", if mutable { "as_mut_ptr" } else { "as_ptr" }))
 }
 
 /// `x as *mut [U]` → (kaynak dilim, U, mut).
@@ -2214,11 +2240,27 @@ fn from_raw(src: &str, elem: &str, mutable: bool) -> String {
     }
 }
 
+impl SliceCasts {
+    /// Bloktaki her kullanımı `*p` mi: değilse (`entries` alana konuyor, http) `let` silinemez.
+    fn only_read_back(&self, name: &str) -> bool {
+        let Some(block) = self.blocks.last() else { return true };
+        // `let ptr = ptr::from_mut(..)` (getrandom): modülün adı kullanım değil.
+        let all = word_hits(block, name).len() - block.matches(&format!("{name} ::")).count();
+        all == 1 + block.matches(&format!("* {name} ")).count() + block.matches(&format!("* {name})")).count() + block.matches(&format!("* {name};")).count()
+    }
+}
+
 impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.blocks.push(quote::ToTokens::to_token_stream(b).to_string());
+        syn::visit::visit_block(self, b);
+        self.blocks.pop();
+    }
     fn visit_local(&mut self, l: &'ast syn::Local) {
         if let syn::Pat::Ident(pi) = &l.pat
             && let Some(init) = &l.init
             && let Some(cast) = slice_cast(&init.expr)
+            && self.only_read_back(&pi.ident.to_string())
         {
             // `let p = ..;` silinir; `&mut *p` yerine dilim yazılır.
             self.lets.insert(pi.ident.to_string(), cast);
@@ -2229,6 +2271,11 @@ impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
         syn::visit::visit_local(self, l);
     }
     fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        if let Some(new) = slice_start(e) {
+            let sp = e.span();
+            self.edits.push((sp.start(), sp.end(), new));
+            return;
+        }
         // `&mut *p` / `&*p` (p yukarıdaki `let`) ya da `&*(s as *const [T] as *const [U])`.
         if let syn::Expr::Reference(r) = e
             && let syn::Expr::Unary(u) = &*r.expr

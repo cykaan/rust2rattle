@@ -467,7 +467,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
     fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
         // Rattle derlemesinde kapalı metot (kısmi taşıma) denetlenmez.
-        if off_in_rattle(&f.attrs) && f.sig.ident != "clone_from" {
+        if (off_in_rattle(&f.attrs) && f.sig.ident != "clone_from") || crate::attrs_off(&f.attrs, self.enabled) {
             return;
         }
         // Kapalı özelliğin metodu hiç derlenmez (quick-xml'in `serialize`'ı).
@@ -688,6 +688,10 @@ pub(crate) fn unknown_assoc(
 
 /// Dosyada std'nin boyutsuz tiplerinin yolu geçiyor mu.
 pub(crate) fn names_std_unsized(text: &str) -> bool {
+    // Dosya aynı adı kendisi tanımlıyorsa (clap_builder'ın `struct OsStr`'i) `impl .. for OsStr` onunkidir.
+    if text.lines().any(|l| !l.trim_start().starts_with("//") && ["OsStr", "CStr", "Path"].iter().any(|n| l.contains(&format!("struct {n} ")) || l.contains(&format!("struct {n}(")))) {
+        return false;
+    }
     let t = text.replace(' ', "");
     ["std::path", "std::ffi", "core::ffi", "alloc::ffi", "std::{"].iter().any(|p| t.contains(p))
 }
