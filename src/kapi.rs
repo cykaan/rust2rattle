@@ -338,6 +338,29 @@ fn plain(attrs: &mut Vec<syn::Attribute>) {
     });
 }
 
+/// Kapı bağlı değilken ne olur. `Result<_, String>` dönen iş hatasını söyler, program sürer (fl0wers: harita indirilemezse
+/// tahminle devam eder). Dış tip (`ureq::Agent`) içi boş bir numara olarak döner; onu kullanan iş de kapıdadır. Gerisi durur.
+fn unwired_arm(ret: &syn::ReturnType, id: &str) -> proc_macro2::TokenStream {
+    let stop = format!("kapı bağlı değil: {id}");
+    if let syn::ReturnType::Type(_, t) = ret
+        && let syn::Type::Path(p) = &**t
+        && let Some(last) = p.path.segments.last()
+    {
+        if last.ident == "Result"
+            && let syn::PathArguments::AngleBracketed(a) = &last.arguments
+            && a.args.len() == 2
+            && a.args[1].to_token_stream().to_string() == "String"
+        {
+            let say = format!("not in the Rattle build yet: {id} (kapı bağlı değil)");
+            return quote!(Err(#say.to_string()));
+        }
+        if p.path.segments.iter().any(|s| s.ident == "r2r_dis") {
+            return quote!(#p { no: 0 });
+        }
+    }
+    quote!(panic!(#stop))
+}
+
 /// Fonksiyonun göstericisi ve onu çağıran gövdesi.
 fn gate(
     attrs: &[syn::Attribute],
@@ -402,7 +425,7 @@ fn gate(
     let owner = ty.map(|t| t.to_token_stream().to_string().replace(|c: char| !c.is_alphanumeric(), "_").to_uppercase() + "_");
     let slot = format_ident!("KAPI_{}{}", owner.unwrap_or_default(), id.to_string().trim_start_matches("r#").to_uppercase());
     let binder = if generics.params.is_empty() { quote!() } else { quote!(for #generics) };
-    let missing = format!("kapı bağlı değil: {id}");
+    let unwired = unwired_arm(&sig.output, &id.to_string());
     Some((
         quote! {
             #(#cfgs)*
@@ -413,7 +436,7 @@ fn gate(
             #vis fn #id #generics (#(#params),*) #out {
                 match #slot.get() {
                     Some(f) => f(#(#names),*),
-                    None => panic!(#missing),
+                    None => #unwired,
                 }
             }
         },

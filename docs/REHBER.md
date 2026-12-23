@@ -263,8 +263,10 @@ henüz denenmedi. Aşağıdaki kütüphaneler kayda girmiş gibi, yerel bir kay�
 - **kımıltı:** kapı kalmadı, program bütünüyle Rattle. 64 örnekten 50'si sonuç üretti (öbürleri iki sürümde de aynı hatayı
   verir ya da girdisi yok): 34'ünün bütün çıktısı bayt bayt aynı, 16'sında `.glb`'deki yüz binlerce sayıdan en çok 88'i
   farklı (en büyük fark 2e-9); PNG ve GIF hepsinde aynı. MP3'ten tempo aynı. Ağır örneklerde Rust'tan ~1,4 kat yavaş.
-- **fl0wers-cli:** 13 haritada `.glb`, PNG ve ekran çıktısı bayt bayt aynı. Ağdan indirme ve fotoğraf okuma (zune-jpeg)
-  kapıda. Rust'tan ~1,6 kat hızlı, ama Rust sürümü boyut için derleniyor (`opt-level = "z"`).
+- **fl0wers-cli:** 13 haritada `.glb`, PNG ve ekran çıktısı bayt bayt aynı. Ağdan indirme
+  kapıda; fotoğraftan açıklık bulma (JPEG, aşamalı JPEG, PNG) üç dosyada aynı (zune-jpeg 0.4.21). Rust'tan ~1,6 kat hızlı, ama Rust sürümü boyut için derleniyor (`opt-level = "z"`).
+- **fl0wers-mcp:** 15 iletilik bir oturumda yanıtlar (süre yazısı hariç) ve üretilen 26 dosya bayt bayt aynı; ağ isteyen
+  seçenekler kapalıyken. Bağlı olmayan kapı, `Result<_, String>` dönen işte programı durdurmaz, hata döndürür.
 - **brug:** derleniyor, clap olmadığı için ilk satırda duruyor.
 
 Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),
