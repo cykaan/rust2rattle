@@ -428,7 +428,7 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
 
 // ---------------------------------------------------------------- Index<I: SliceIndex<[X]>>
 
-fn index_by_position(text: &str) -> Vec<Edit> {
+pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
     struct At(String, syn::Type);
     impl syn::visit_mut::VisitMut for At {
         fn visit_type_mut(&mut self, t: &mut syn::Type) {
