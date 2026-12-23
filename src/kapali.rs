@@ -31,6 +31,97 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out
 }
 
+/// Kabuklamadan önce, kütüphanelerde: testin gömdüğü ikili dosya (`include_bytes!("x.mp3")`) Rattle'da yok. O sabit ve onu
+/// kullanan testler Rattle'da kapanır; öteki testler açık, kütüphane de kabuksuz kalır (nanomp3-core). Programlarda
+/// dosyayı `metin` sabite çevirir.
+pub(crate) fn before_shelling(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let mut out = vec![];
+    for c in crates.iter().filter(|c| !crate::program::is_program(&c.dir)) {
+        let src = c.dir.join("src");
+        let mut files = Vec::new();
+        rust_files_all(&src, &HashSet::new(), &mut files);
+        let texts: Vec<(PathBuf, String)> = files.into_iter().filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
+        let test_files = test_only_files(&texts);
+        let mut n = 0;
+        for (f, text) in texts.iter().filter(|(_, t)| t.contains("include_bytes!")) {
+            let edits = byte_tests(text, test_files.contains(f));
+            n += edits.len();
+            if !edits.is_empty() {
+                fs::write(f, crate::soyut::apply(text, edits)).ok();
+            }
+        }
+        if n > 0 {
+            kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            out.push(format!("{}: gömülü ikili dosya kullanan {n} test öğesi Rattle'da kapalı", c.name));
+        }
+    }
+    out
+}
+
+/// `#[cfg(test)] mod tests;` ile bağlanan dosyalar.
+fn test_only_files(texts: &[(PathBuf, String)]) -> HashSet<PathBuf> {
+    let mut out = HashSet::new();
+    for (f, t) in texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let dir = f.parent().unwrap_or(Path::new(""));
+        let own = match f.file_stem().and_then(|s| s.to_str()) {
+            Some("lib" | "main" | "mod") | None => dir.to_path_buf(),
+            Some(s) => dir.join(s),
+        };
+        for i in &ast.items {
+            if let syn::Item::Mod(m) = i
+                && m.content.is_none()
+                && m.attrs.iter().any(|a| a.path().is_ident("cfg") && toks(a).contains("test"))
+            {
+                out.insert(own.join(format!("{}.rs", m.ident)));
+                out.insert(own.join(m.ident.to_string()).join("mod.rs"));
+            }
+        }
+    }
+    out
+}
+
+fn byte_tests(text: &str, whole: bool) -> Vec<Edit> {
+    fn collect<'a>(items: &'a [syn::Item], test: bool, out: &mut Vec<(String, String, std::ops::Range<usize>)>) {
+        for i in items {
+            let name = match i {
+                syn::Item::Fn(f) => f.sig.ident.to_string(),
+                syn::Item::Const(c) => c.ident.to_string(),
+                syn::Item::Static(s) => s.ident.to_string(),
+                syn::Item::Mod(m) => {
+                    if let Some((_, inner)) = &m.content {
+                        collect(inner, test || m.attrs.iter().any(|a| a.path().is_ident("cfg") && toks(a).contains("test")), out);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            if test {
+                out.push((name, toks(i), i.span().byte_range()));
+            }
+        }
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut all = vec![];
+    collect(&ast.items, whole, &mut all);
+    let mut closed: HashSet<&str> = HashSet::new();
+    loop {
+        let n = closed.len();
+        for (name, body, _) in &all {
+            let uses = |c: &&str| body.split(|x: char| !(x.is_alphanumeric() || x == '_')).any(|w| w == *c);
+            if body.contains("include_bytes !") || closed.iter().any(uses) {
+                closed.insert(name);
+            }
+        }
+        if closed.len() == n {
+            break;
+        }
+    }
+    all.iter().filter(|(n, b, _)| closed.contains(n.as_str()) && !b.contains("\"rattle\"")).map(|(_, _, r)| (r.start..r.start, format!("{OFF}\n"))).collect()
+}
+
 fn off(attrs: &[syn::Attribute], enabled: &[String]) -> bool {
     attrs.iter().any(|a| a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().ok().and_then(|m| crate::cfg_value(&m, enabled)) == Some(false))
 }
@@ -103,6 +194,13 @@ mod tests {
         assert_eq!(e.len(), 1);
         assert_eq!(e[0].0.start, 0);
         assert!(empty_impls(t, &["s".to_string()]).is_empty());
+    }
+
+    #[test]
+    fn ikili_dosyali_test_kapanir() {
+        let t = "const M: &[u8] = include_bytes!(\"a.mp3\");\n#[test]\nfn a() { f(M); }\n#[test]\nfn b() {}\n";
+        assert_eq!(byte_tests(t, true).len(), 2);
+        assert!(byte_tests(t, false).is_empty());
     }
 
     #[test]

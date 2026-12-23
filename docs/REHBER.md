@@ -256,6 +256,20 @@ Rust'takinden az test geçmesi hata değil, kapalı testtir: gerçek ağı, dosy
 Rattle'da kapanır (fl0wers-core'da 90 test: harita okuyucusu). fl0wers-cli'nin payı, mcp'den aldığı ağ dosyaları
 artık onun da satırı sayıldığı için %92'den indi.
 
+**Programın kendisi Rattle'da (23 Aralık 2026, kanıtsız, yerel derleyici):** `port` artık `main.rs`'i Rattle'da da programa
+bağlar ve BUILD'e `rattle_binary` (`<ad>_program`) yazar; bazel'siz derlemek için `scripts/yerel-ikili.py`. Bazel hedefi
+henüz denenmedi. Aşağıdaki kütüphaneler kayda girmiş gibi, yerel bir kayıt kopyasıyla ölçüldü:
+
+- **kımıltı:** kapı kalmadı, program bütünüyle Rattle. 64 örnekten 50'si sonuç üretti (öbürleri iki sürümde de aynı hatayı
+  verir ya da girdisi yok): 34'ünün bütün çıktısı bayt bayt aynı, 16'sında `.glb`'deki yüz binlerce sayıdan en çok 88'i
+  farklı (en büyük fark 2e-9); PNG ve GIF hepsinde aynı. MP3'ten tempo aynı. Ağır örneklerde Rust'tan ~1,4 kat yavaş.
+- **fl0wers-cli:** 13 haritada `.glb`, PNG ve ekran çıktısı bayt bayt aynı. Ağdan indirme ve fotoğraf okuma (zune-jpeg)
+  kapıda. Rust'tan ~1,6 kat hızlı, ama Rust sürümü boyut için derleniyor (`opt-level = "z"`).
+- **brug:** derleniyor, clap olmadığı için ilk satırda duruyor.
+
+Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),
+nanomp3-core (4), nanomp3 (3), sys-locale (3), zune-core (testi yok).
+
 **quick-xml 0.42** (`port --serdesiz`, elle değişiklik yok) gerçek Rattle'da derleniyor ve 245 testinin 245'i geçiyor
 (kanıtsız). Kayda girince fl0wers-core'un kapalı 90 testi açılıyor: yerel bir kayıt kopyasıyla core 234, cli 16, mcp 20 test
 geçti. `--serdesiz`: isteğe bağlı serde kısmı açılmaz, özellik Rattle'da kapalı kalır. Fark: Rattle'ın `io::Error`'ı

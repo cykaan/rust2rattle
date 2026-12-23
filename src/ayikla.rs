@@ -2289,7 +2289,10 @@ fn pin_env_text(text: &str) -> (String, usize) {
     // `target_feature = "x"`: Rattle'da hepsi yanlış (Rust'ın makinesinde `sse2` doğru; zmij'in SIMD yolu).
     let (t, a) = pin_key(text, "target_env", |v| v.is_empty());
     let (t, b) = pin_key(&t, "target_feature", |_| false);
-    (t, a + b)
+    // Vektörlü komut yazan dosyada işlemci koşulu da yanlış: `#[target_feature(enable = ..)]` Rattle'da yok, crate'in
+    // kendi yazdığı yedek yol (`not(all(.., target_arch = ..))` → `None`) seçilir (simd-adler32).
+    let (t, c) = if text.contains("#[target_feature(") || text.contains("_feature_detected!(") { pin_key(&t, "target_arch", |_| false) } else { (t, 0) };
+    (t, a + b + c)
 }
 
 const PIN_OFF: &str = ", not(feature = \"rattle\"))";

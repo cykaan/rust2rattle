@@ -53,6 +53,7 @@ mod sistem;
 mod tipyaz;
 mod turet;
 mod soyut;
+mod surec;
 mod surum;
 mod uygulama;
 mod yerel;
