@@ -87,6 +87,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, unproved_self_bounds));
     out.extend(each_crate(root, looping_methods));
     out.extend(each_crate(root, hidden_constructors));
+    out.extend(each_crate(root, crate::tablo::split_tables));
     out
 }
 
@@ -226,8 +227,64 @@ fn hidden_constructor_edits(text: &str, variants: &HashSet<String>) -> Vec<Edit>
     edits
 }
 
+/// Öbür kuralların yazdığı `slice::from_raw_parts`'lara da bakar, o yüzden en sonda.
+pub(crate) fn late(root: &Path) -> Vec<String> {
+    each_crate(root, unused_casts)
+}
+
+/// `pub fn from_slice_unchecked(v: &[u8]) -> &[Level] { .. slice::from_raw_parts(v.as_ptr() as *const Level, v.len()) }`
+/// (unicode-bidi): ham gösterici dönüşümü elle kanıt ister. Crate'in kendisi hiç çağırmıyorsa kanıtlı hedefte bulunmaz;
+/// çağıran bir bağımlı orada derlenmez, yani eksik sessiz kalmaz.
+fn unused_casts(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let all: String = before.iter().map(|(_, t)| t.as_str()).collect::<Vec<_>>().join("\n");
+    let mut texts = before.clone();
+    let mut names = vec![];
+    for (_, t) in &mut texts {
+        let edits = unused_cast_edits(t, &all, &mut names);
+        *t = apply(t, edits);
+    }
+    if names.is_empty() {
+        return None;
+    }
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("kullanılmayan ham dilim dönüşümü ayrılamadı"));
+    }
+    Some(Ok(format!("ham dilim dönüşümü yapan, crate içinde çağrılmayan işlev yalnız kanıtlı hedefte kapalı: `{}`", names.join("`, `"))))
+}
+
+fn unused_cast_edits(text: &str, all: &str, names: &mut Vec<String>) -> Vec<Edit> {
+    if !text.contains("from_raw_parts(") {
+        return vec![];
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut edits = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        if i.trait_.is_some() {
+            continue;
+        }
+        for f in &i.items {
+            let syn::ImplItem::Fn(f) = f else { continue };
+            let (name, body) = (f.sig.ident.to_string(), toks(&f.block).replace(' ', ""));
+            let cast = body.contains("slice::from_raw_parts(") && body.contains(".as_ptr()as*const") && f.sig.unsafety.is_none();
+            let own = |n: &str| words(all).filter(|w| *w == n).count();
+            // Belge yorumundaki ad da sayılır: emin olunmayan kapatılmaz.
+            if !cast || own(&name) != 1 || crate::uyum::off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
+                continue;
+            }
+            let at = crate::sargi::start_of(&f.attrs, f.span());
+            edits.push((at..at, format!("#[cfg(not(feature = \"{PROOF_FEATURE}\"))] // rattle-tr: ham gösterici dönüşümü elle kanıt ister; yalnız kanıtlı hedefte kapalı\n    ")));
+            names.push(name);
+        }
+    }
+    edits
+}
+
 /// Özelliği `Cargo.toml`'a yazar.
-fn proof_feature(before: &Texts, li: usize) -> Option<()> {
+pub(crate) fn proof_feature(before: &Texts, li: usize) -> Option<()> {
     let toml = before[li].0.parent().and_then(Path::parent).map(|d| d.join("Cargo.toml"))?;
     crate::kapat::ensure_rattle_feature(&toml);
     if let Ok(m) = fs::read_to_string(&toml)
@@ -1654,6 +1711,14 @@ mod proof_tests {
         assert!(hits("trait P<I> { fn a<G>(self, g: G) where Self: core::marker::Sized, G: P<I> {} }"));
         assert!(hits("trait P { fn a<G: x::P>(self, g: G) {} }"));
         assert!(!hits("trait P { fn a<G: Q>(self, g: G) where Self: P {} }"));
+    }
+
+    #[test]
+    fn unused_cast_is_closed() {
+        let s = "impl L { pub fn cast(v: &[u8]) -> &[L] { unsafe { slice::from_raw_parts((v).as_ptr() as *const L, v.len()) } } }";
+        let mut n = vec![];
+        assert_eq!(unused_cast_edits(s, s, &mut n).len(), 1);
+        assert_eq!(unused_cast_edits(s, &format!("{s} L::cast(b);"), &mut n).len(), 0);
     }
 
     #[test]
