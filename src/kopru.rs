@@ -8,6 +8,7 @@
 //! `Metin`; `Copy` yapı → `u64` numara (Rust tarafında bir tabloda). Gerisi elle yazılacak diye
 //! işaretlenir (`unimplemented!`), derleme yine geçer.
 
+use quote::ToTokens;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -959,7 +960,7 @@ pub struct Bridged {
 
 /// Kabuk dosyasının crate içindeki kimliği: `src/`'ye göre yolu, `/` yerine `_` (`motor/fizik_kabuk.rs`
 /// → `motor_fizik_kabuk`). Rattle'da modül adı `kopru_<kimlik>` olur.
-fn shell_id(src: &Path, shell: &Path) -> String {
+pub(crate) fn shell_id(src: &Path, shell: &Path) -> String {
     shell
         .strip_prefix(src)
         .unwrap_or(shell)
@@ -970,7 +971,7 @@ fn shell_id(src: &Path, shell: &Path) -> String {
 
 /// `lib.rs`'ten kabuğa giden modül zinciri: (bildiren dosya, modülün adı) sırasıyla; sonuncusu
 /// kabuğun kendisini bildirir.
-fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> Option<Vec<(PathBuf, String)>> {
+pub(crate) fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> Option<Vec<(PathBuf, String)>> {
     if depth > 12 {
         return None;
     }
@@ -982,6 +983,15 @@ fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> Option<Vec<(
             continue;
         }
         let name = m.ident.to_string();
+        // Kapı: `#[cfg_attr(feature = "rattle", path = "x_kapi.rs")] mod kabuk;`
+        let gate = m.attrs.iter().find_map(|a| {
+            let t = a.to_token_stream().to_string().replace(' ', "");
+            let p = t.strip_prefix("#[cfg_attr(feature=\"rattle\",path=\"")?;
+            Some(dir.join(&p[..p.find('"')?]))
+        });
+        if gate.is_some_and(|g| std::fs::canonicalize(g).is_ok_and(|g| g == target)) {
+            return Some(vec![(file.to_path_buf(), name)]);
+        }
         let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
             syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
                 syn::Expr::Lit(syn::ExprLit {

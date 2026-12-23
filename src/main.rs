@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
 mod ayikla;
+mod bagla;
 mod betik;
 mod bicim;
 mod guvenli;
@@ -192,6 +193,7 @@ fn main() {
             "expand" | "aç" => "ac",
             "cast" => "tipyaz",
             "pin" => "betik",
+            "wire" => "bagla",
             "cevir" | "çevir" => "port",
             _ => "",
         };
@@ -229,6 +231,16 @@ fn main() {
         if let Err(e) = kopru::run(Path::new(shell)) {
             eprintln!("rust2rattle kopru: {e}");
             std::process::exit(1);
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "bagla") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut have = Vec::new();
+        find_crates(&root, &mut have);
+        program::find_parts(&root, &have.into_iter().flat_map(|c| c.external).collect());
+        for line in bagla::run(&root) {
+            println!("- {line}");
         }
         return;
     }

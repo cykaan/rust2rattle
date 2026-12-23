@@ -336,7 +336,7 @@ pub(crate) fn settle_rattle_main(root: &Path) -> Vec<String> {
     let mut out = vec![];
     for c in crates.iter().filter(|c| runs_in_rattle(&c.dir)) {
         if port::cargo_ok(root, &c.pkg, &["--bins", "--features", "rattle"]) {
-            out.push(format!("`{}`: program Rattle'da da çalıştırılabilir (`{}_program`); kapıdaki işler orada durur", c.name, c.name));
+            out.push(format!("`{}`: program Rattle'da da çalıştırılabilir (`{}_program`)", c.name, c.name));
             continue;
         }
         let main = c.dir.join("src/main.rs");

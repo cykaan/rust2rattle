@@ -14,6 +14,7 @@ ayırır; geri kalan saf Rust, Rattle'da olduğu gibi derlenip kanıtlanabilir h
 | `rust2rattle uyum --rattle <rattle-tr> <proje>` | Rattle derleyicisi olmadan, takılacağı yerleri işaretler |
 | `rust2rattle port --rattle <rattle-tr> <proje>` | Hepsi bir arada: kabuklar, inceltir, denetler, köprüleri kurar, `cargo check` ile sınar, Bazel dosyalarını yazar |
 | `rust2rattle kopru <kabuk.rs>` | Kabukla Rattle arasındaki köprüyü üretir: Rust tarafı, `kopru.rt`, Rattle tarafı |
+| `rust2rattle bagla <proje>` | Rust'ta kalan işleri Rattle programına bağlar (`port` kendisi yapar) |
 | `rust2rattle betik <proje>` | Derleme betiğini bir kez çalıştırır, açtığı `cfg`'leri `rattle` özelliğine bağlar |
 | `rust2rattle tipyaz <proje>` | `as *const _` / `as *mut _` dönüşümlerinde `_` yerine hedef tipi yazar (rust-analyzer) |
 
@@ -274,7 +275,23 @@ henüz denenmedi. Aşağıdaki kütüphaneler kayda girmiş gibi, yerel bir kay�
   kapıda; fotoğraftan açıklık bulma (JPEG, aşamalı JPEG, PNG) üç dosyada aynı (zune-jpeg 0.4.21). Rust'tan ~1,6 kat hızlı, ama Rust sürümü boyut için derleniyor (`opt-level = "z"`).
 - **fl0wers-mcp:** 15 iletilik bir oturumda yanıtlar (süre yazısı hariç) ve üretilen 26 dosya bayt bayt aynı; ağ isteyen
   seçenekler kapalıyken. Bağlı olmayan kapı, `Result<_, String>` dönen işte programı durdurmaz, hata döndürür.
-- **brug:** derleniyor, clap olmadığı için ilk satırda duruyor.
+- **brug:** aşağıda, dış işleri bağlıyken.
+
+**Rust'ta kalan işler programa bağlanır (24 Aralık 2026, `bagla`):** ağ isteği ve komut çalıştırma gibi kabukta kalan işler
+artık programda durmaz. `port` programın Rust hâlini (`r2r-bag` özelliği) Rattle'ın dış kod imgesine koyar; aradaki tek dış
+fonksiyon bayt alır, bayt verir (`r2r_kopru.rt`, yalnız `main`'de). Kütüphaneler dış kod görmez, kanıtları ve testleri
+değişmez. BUILD'deki `<ad>_program` hedefi buna göre yazılır (bazel'de henüz DENENMEDİ); yerelde `scripts/yerel-ikili.py`
+cargo ile bağlar. Eski bir çeviride: `rust2rattle bagla .` (BUILD'i yenilemez). Sınırlar: genel tip ve kapanış taşınmaz,
+o kapı eskisi gibi durur; `anyhow` hatası iletileriyle taşınır (`downcast` olmaz); `set_var` ile sonradan değişen ortam Rust
+tarafında görünmez.
+
+- **brug:** sahte bir Anthropic ve GitHub sunucusuyla 23 durum (review, pr, push, bench; 400, 404, 422, 429, bozuk JSON,
+  eksik anahtar): çıktı, hata, çıkış kodu ve sunucuya giden istekler (başlıklar dahil) Rust sürümüyle bayt bayt aynı (süreler
+  hariç). `git`'i kendisi çalıştırıyor.
+- **fl0wers:** 12 kapının 12'si bağlı. 13 harita ve MCP oturumu (ağ açık, 30 dosya) aynı. GeoTIFF'ten arazi ve yapılaşma yılı,
+  dış araç (`sculta`) çalıştırma, ağ ve dosya hataları: 13 durum aynı. Gerçek ağla (`build --at 38.35,38.31 --terrain auto
+  --settled auto`) indirip ürettiği `.glb` ve PNG aynı.
+- **Tellforge factory:** komutları bağlandı, ama program çalıştırılmadı: fizik köprüsü yerelde bağlanmıyor.
 
 Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),
 nanomp3-core (4), nanomp3 (3), sys-locale (3), zune-core (testi yok).

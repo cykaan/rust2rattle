@@ -129,6 +129,11 @@ impl Types {
         })
     }
 
+    /// Şimdiye kadar kurulan yapılar: tam yol → alanlar.
+    pub fn built(&self) -> Vec<(String, Vec<(String, String)>)> {
+        self.structs.borrow().iter().map(|(p, f)| (p.clone(), f.clone())).collect()
+    }
+
     /// `r2r_dizi_*.rs`'in metni.
     pub fn code(&self) -> String {
         let mut s = CODEC.to_string();
@@ -143,21 +148,34 @@ impl Types {
     }
 }
 
+/// `module` dosyasında `pub mod name;` var mı.
+fn declares(files: &[(Vec<String>, syn::File)], module: &[String], name: &str) -> bool {
+    files.iter().filter(|(m, _)| m == module).flat_map(|(_, f)| &f.items).any(|i| {
+        matches!(i, syn::Item::Mod(m) if m.ident == name && matches!(m.vis, syn::Visibility::Public(_))
+            && !m.attrs.iter().any(|a| a.path().is_ident("cfg")))
+    })
+}
+
 fn place(prefix: &str, dir: &Path, root_only: bool) -> Place {
     let src = dir.join("src");
     let mut files = Vec::new();
     crate::rust_files_all(&src, &Default::default(), &mut files);
-    files.retain(|f| !crate::is_shell(&f.display().to_string()) && (!root_only || f.ends_with("src/lib.rs")));
+    files.retain(|f| !crate::is_shell(&f.display().to_string()));
     files.sort_by_key(|f| (!f.ends_with("src/lib.rs"), f.clone()));
-    let files = files
+    let mut files: Vec<(Vec<String>, syn::File)> = files
         .iter()
         .filter_map(|f| Some((crate::turet::module_path(&src, f), syn::parse_file(&std::fs::read_to_string(f).ok()?).ok()?)))
         .collect();
+    if root_only {
+        // Başka crate'te yalnız kökten `pub mod` ile görünen modüller.
+        let open: Vec<Vec<String>> = files.iter().filter(|(m, _)| (0..m.len()).all(|n| declares(&files, &m[..n], &m[n]))).map(|(m, _)| m.clone()).collect();
+        files.retain(|(m, _)| open.contains(m));
+    }
     Place { prefix: prefix.to_string(), files }
 }
 
 /// `[dependencies]`'te `path = ..` ile (ya da çalışma alanından) bağlanan kütüphaneler.
-fn path_deps(dir: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn path_deps(dir: &Path) -> Vec<(String, PathBuf)> {
     let read = |p: &Path| -> toml::Table { std::fs::read_to_string(p).ok().and_then(|t| t.parse().ok()).unwrap_or_default() };
     let own = read(&dir.join("Cargo.toml"));
     let shared = dir.ancestors().skip(1).find_map(|d| {

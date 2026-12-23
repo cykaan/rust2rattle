@@ -372,6 +372,7 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 | `rust2rattle shell <project>` | Move code that uses other crates into `*_kabuk.rs` |
 | `rust2rattle thin <project>` | Move pure code back out of the shells (uses rust-analyzer) |
 | `rust2rattle bridge <shell.rs>` | The FFI layer between a shell and Rattle |
+| `rust2rattle wire <project>` | Link the code left in Rust into the Rattle program (`port` does this) |
 | `rust2rattle expand <project>` | Expand `thiserror` / `serde` derives into plain Rust |
 | `rust2rattle bicim --serde <cycle-free serde> <project>` | Connect every crate that writes its own serde format (toml, serde_json, csv, ...), the project's and its dependencies', to a serde without proof cycles. `port --serde <dir>` does the same on the way |
 | `rust2rattle cast <project>` | Write the target type into `as *const _` / `as *mut _` |
@@ -397,8 +398,11 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 ## Limits
 
 - A program is split into a library and a thin `main`. Code that touches the network or a library Rattle doesn't have
-  stays in Rust, behind function pointers with the same signatures, and the rest enters Rattle. The program you run is
-  still the one Rust builds. In four applications
+  stays in Rust, behind function pointers with the same signatures, and the rest enters Rattle. `port` also builds the
+  program itself in Rattle and links that Rust code in as foreign code, so requests and child processes work; three
+  applications run this way and matched their Rust builds in our comparisons, except for 16 of 50 kımıltı examples, whose
+  models differ in a few numbers (2e-9 at most). The generated Bazel target for it is untested; we linked with
+  `scripts/yerel-ikili.py`. A function that takes a closure or a generic stays unlinked. In four applications
   (twelve crates) 88 to 100% of the function lines are in the core, not counting one crate that is mostly a bridge. All
   twelve compile in Rattle itself, without proofs; ten of them ran and passed their Rattle tests. The other two call Rust
   through the bridge and haven't been run in Rattle yet. Tests that need the network or a Rust-only library are off there.
