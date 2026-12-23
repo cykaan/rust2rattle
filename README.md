@@ -178,7 +178,9 @@ undefined behaviour, went through with no hand-written contracts.
 | futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
 | adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
 | tinyvec 1.13.3, unicode-normalization 0.1.26, percent-encoding 2.3.2, anstyle 1.0.15, anstyle-query 1.1.6, colorchoice 1.0.6, strsim 0.11.1 | yes | yes | yes | ported with no hand edits; proved 23 Dec 2026 on a small machine, with no server. In tinyvec's proved build `count`, `last` and `nth` are the trait's own versions instead of the crate's faster ones, and the `tiny_vec!` macro is not available |
-| unicode-ident 1.0.27, utf8parse 0.2.2, clap_lex 1.1.2, form_urlencoded 1.2.3, is_terminal_polyfill 1.70.2, chacha20 0.10.2, thiserror 2.0.21, itoa 1.0.19, zmij, equivalent 1.0.3 | yes | none to run in Rattle | yes | ported with no hand edits; proved 23 Dec 2026 |
+| quick-xml 0.42.0, simd-adler32 0.3.10, nanomp3 0.2.0, nanomp3-core 0.2.0, jpeg-decoder 0.3.2, sys-locale 0.3.2 | yes | yes | yes | ported with no hand edits; measured and proved 23 Dec 2026 (245, 7, 3, 4, 5 and 3 tests). quick-xml has no `serde` feature under `rattle` (`port --serdesiz`), and jpeg-decoder runs without `rayon` |
+| png 0.18.1 | yes | yes (22) | own code only | its own code passes the prover; the full proof waits on flate2 and miniz_oxide, which have three places left that need a hand proof |
+| unicode-ident 1.0.27, fdeflate 0.3.7, zune-core 0.4.12, utf8parse 0.2.2, clap_lex 1.1.2, form_urlencoded 1.2.3, is_terminal_polyfill 1.70.2, chacha20 0.10.2, thiserror 2.0.21, itoa 1.0.19, zmij, equivalent 1.0.3 | yes | none to run in Rattle | yes | ported with no hand edits; proved 23 Dec 2026 |
 | miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
 | syn 3.0.10, semver 1.0.28, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
 | url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
@@ -187,7 +189,7 @@ undefined behaviour, went through with no hand-written contracts.
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | foldhash, getrandom, lazy_static | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 90 crates so far, live in
+The ported libraries, 99 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
