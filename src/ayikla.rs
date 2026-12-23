@@ -2334,15 +2334,33 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     let mut out = vec![];
     for c in crates.iter() {
         let mut files = Vec::new();
-        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
-            let Ok(text) = fs::read_to_string(f) else { continue };
-            let (new, n) = pin_env_text(&text);
-            if n == 0 {
-                continue;
+        // Kapalı özelliğin modülü de: `--varsayilansiz`'da bile denetimlerin biri varsayılan özelliklerle koşar.
+        crate::rust_files_all(&c.dir.join("src"), &crate_dirs, &mut files);
+        files.retain(|f| !crate::is_shell(&f.display().to_string()));
+        let old: Vec<(PathBuf, String)> = files.into_iter().filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
+        let vector = old.iter().any(|(_, t)| writes_vectors(t));
+        let pin = |whole: bool| -> Vec<(&PathBuf, String, usize)> {
+            old.iter().map(|(f, t)| { let (new, n) = pin_env_text(t, whole); (f, new, n) }).filter(|x| x.2 > 0).collect()
+        };
+        let write = |v: &[(&PathBuf, String, usize)]| v.iter().for_each(|(f, t, _)| drop(fs::write(f, t)));
+        let mut done = pin(false);
+        if done.is_empty() {
+            continue;
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        write(&done);
+        // İşlemci koşulu öteki dosyalarda da geçiyorsa (zune-jpeg: `pub use avx::..`) yarım kapanma derlenmez: hepsi kapanır.
+        if vector && !crate::port::cargo_ok(root, &c.pkg, &["--features", "rattle"]) {
+            let whole = pin(true);
+            write(&whole);
+            if crate::port::cargo_ok(root, &c.pkg, &["--features", "rattle"]) {
+                done = whole;
+            } else {
+                old.iter().for_each(|(f, t)| drop(fs::write(f, t)));
+                write(&done);
             }
-            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-            let _ = fs::write(f, new);
+        }
+        for (f, _, n) in &done {
             out.push(format!(
                 "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)",
                 c.name,
@@ -2353,14 +2371,19 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     out
 }
 
+/// Vektörlü komut yazan ya da işlemciye soran dosya.
+fn writes_vectors(text: &str) -> bool {
+    text.contains("#[target_feature(") || text.contains("_feature_detected!(")
+}
+
 /// `target_env = "x"` → `all()` / `any()`; değişen yer sayısıyla.
-fn pin_env_text(text: &str) -> (String, usize) {
+fn pin_env_text(text: &str, whole: bool) -> (String, usize) {
     // `target_feature = "x"`: Rattle'da hepsi yanlış (Rust'ın makinesinde `sse2` doğru; zmij'in SIMD yolu).
     let (t, a) = pin_key(text, "target_env", |v| v.is_empty());
     let (t, b) = pin_key(&t, "target_feature", |_| false);
     // Vektörlü komut yazan dosyada işlemci koşulu da yanlış: `#[target_feature(enable = ..)]` Rattle'da yok, crate'in
     // kendi yazdığı yedek yol (`not(all(.., target_arch = ..))` → `None`) seçilir (simd-adler32).
-    let (t, c) = if text.contains("#[target_feature(") || text.contains("_feature_detected!(") { pin_key(&t, "target_arch", |_| false) } else { (t, 0) };
+    let (t, c) = if whole || writes_vectors(text) { pin_key(&t, "target_arch", |_| false) } else { (t, 0) };
     (t, a + b + c)
 }
 

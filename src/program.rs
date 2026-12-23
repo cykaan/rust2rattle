@@ -257,8 +257,8 @@ fn split(text: &str, name: &str) -> Result<(String, String), String> {
         })
         .ok_or("`fn main` dosyanın kendisinde değil")?;
     let mut lib = text.to_string();
-    // Rattle değer döndüren `main` adlı kök fonksiyonu çağıramıyor ("calls of `main` .. aren't supported yet"): adı değişir.
-    let renamed = main.sig.asyncness.is_none() && matches!(main.sig.output, syn::ReturnType::Type(..));
+    // Rattle kökteki `main` adlı fonksiyonu çağıramıyor ("calls of `main` .. aren't supported yet"): adı değişir.
+    let renamed = main.sig.asyncness.is_none();
     let entry = if renamed { ENTRY } else { "main" };
     if renamed {
         lib.replace_range(main.sig.ident.span().byte_range(), ENTRY);
@@ -300,7 +300,7 @@ fn split(text: &str, name: &str) -> Result<(String, String), String> {
 /// Rattle'ın `main`'i `impl Trait` döndüremez; dönüş tipine göre aynı sonucu veren giriş. Tanınmayan tipte boş kalır.
 fn rattle_main(ret: &syn::ReturnType, name: &str) -> String {
     let last = match ret {
-        syn::ReturnType::Default => return format!("fn main() {{\n    {name}::main();\n}}\n"),
+        syn::ReturnType::Default => return format!("fn main() {{\n    {name}::{ENTRY}();\n}}\n"),
         syn::ReturnType::Type(_, t) => match &**t {
             syn::Type::Path(p) => p.path.segments.last().cloned(),
             _ => None,

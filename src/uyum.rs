@@ -35,6 +35,39 @@ pub(crate) struct Findings {
     pub(crate) notes: Vec<(String, String)>,
 }
 
+/// Yöntem adını parametre alan makronun (`pub fn $ad(..)`) çağrılarındaki adlar: `get_single_type!(get_u16_be_err, ..)`
+/// (zune-core). Metinde `fn get_u16_be_err` geçmediği için ayrıca toplanır.
+fn macro_fn_names(text: &str) -> Vec<String> {
+    struct V(HashSet<String>, Vec<String>);
+    impl V {
+        fn names(&mut self, m: &syn::Macro) {
+            if !m.path.segments.last().is_some_and(|s| self.0.contains(&s.ident.to_string())) {
+                return;
+            }
+            let args = m.tokens.to_string();
+            self.1.extend(args.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && w.len() > 1).map(String::from));
+        }
+    }
+    impl<'a> Visit<'a> for V {
+        fn visit_item_macro(&mut self, i: &'a syn::ItemMacro) {
+            if i.ident.is_none() {
+                self.names(&i.mac);
+            }
+        }
+        fn visit_impl_item_macro(&mut self, i: &'a syn::ImplItemMacro) {
+            self.names(&i.mac);
+        }
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let makers = ast.items.iter().filter_map(|i| match i {
+        syn::Item::Macro(m) if m.mac.tokens.to_string().contains("fn $") => m.ident.as_ref().map(|n| n.to_string()),
+        _ => None,
+    });
+    let mut v = V(makers.collect(), vec![]);
+    v.visit_file(&ast);
+    v.1
+}
+
 /// Rattle'ın kütüphanesinde ve deponun `kutuphaneler/` klasöründe tanımlı bütün fonksiyon adları.
 pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
     fn walk(d: &Path, out: &mut HashSet<String>) {
@@ -68,6 +101,9 @@ pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
                             }
                         }
                     }
+                }
+                if t.contains("fn $") {
+                    out.extend(macro_fn_names(&t));
                 }
                 let mut rest = t.as_str();
                 while let Some(i) = rest.find("fn ") {
@@ -816,6 +852,10 @@ pub(crate) fn check(
             .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
     }
     for (rel, ast) in files.iter().filter(|(rel, _)| !is_shell(rel)) {
+        // Bütünü kapalı dosya: başında `#![cfg(feature = "x86")]`, özellik kapalı (zune-jpeg'in işlemciye özel yolları).
+        if crate::attrs_off(&ast.attrs, &enabled) || off_in_rattle(&ast.attrs) {
+            continue;
+        }
         // Dış crate'ten adıyla alınan tipler (`use proc_macro2::Literal`): fonksiyonları o crate'in kaydında.
         let mut external = c.external.clone();
         imported_names(ast, &deps, &mut external);
@@ -894,4 +934,13 @@ pub(crate) fn non_ascii_ident(text: &str) -> Option<String> {
         None
     }
     walk(text.parse().ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn makroyla_uretilen_yontem_adlari() {
+        let n = super::macro_fn_names("macro_rules! g { ($a:tt, $t:ty) => { impl R { pub fn $a(&self) -> $t { 0 } } } }\nmacro_rules! h { ($a:tt) => {} }\ng!(get_u16_be_err, u16);\nh!(baska);\n");
+        assert_eq!(n, ["get_u16_be_err", "u16"]);
+    }
 }
