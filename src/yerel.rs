@@ -28,15 +28,55 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(shared_slice_args, "`Arc<[T]>` başvurusu `AsRef` ile açık verildi");
     rule(simd_probes, "testteki işlemci sorusu Rattle'da `false` (vektörlü yol orada kapalı)");
     rule(promoted_consts, "adlı sabitlerden kurulan kalıcı dizi `const { .. }` ile");
+    rule(self_derefs, "`self.deref()` yerine `&**self`");
+    rule(field_derefs, "`self.alan.deref()` yerine `&**self.alan`");
+    rule(projected_outlives, "ilişkili tipi ödünç tutan yapının parametresine ömür sınırı yazıldı");
+    rule(foreign_ranges_by_ref, "başka crate'in kabı (başvuruyla) aralıkla dizinlenirken dilimi üzerinden (`(**v)[..]`)");
+    rule(foreign_ranges, "başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)");
+    rule(byte_cows, "bayt metninden `Cow` dilim olarak yazıldı");
+    rule(racy_reads, "iyimser (`read_volatile`) okuma yolu Rattle'da kapalı, kilitli yol kullanılır");
+    rule(caught_panics, "yakalanan panikleri toplayan dal Rattle'da ulaşılmaz (panik programı durdurur)");
+    rule(opaque_debug, "`thread::Builder` taşıyan yapının `Debug`'ı Rattle'da alan adsız");
     // Kimlik tiplerini tanımlayan crate'in kendisini `gercek::indexed_by_ids` çevirdi.
     let foreign = |b: &Texts| !b.iter().any(|(_, t)| t.contains("fn as_usize("));
     out.extend(each_crate(root, |b, _, a| foreign(b).then(|| each_edit(b, a, foreign_ids, "`PatternID` türü kimlikle dizinleme `as_usize()` ile")).flatten()));
     out.extend(each_crate(root, |b, _, a| foreign(b).then(|| each_edit(b, a, foreign_spans, "`Span` ile dizinleme `range()` ile")).flatten()));
+    out.extend(each_crate(root, inferred_views));
     out.extend(each_crate(root, slices_dropped));
     out.extend(each_crate(root, borrowed_params));
     out.extend(each_crate(root, unsized_outputs));
     out.extend(each_crate(root, forwarded_ranges));
     out
+}
+
+/// `ayikla::rewrite_unsized_impls` ikizleri yazdıktan sonra.
+pub(crate) fn after_unsized_impls(root: &std::path::Path) -> Vec<String> {
+    let mut out = each_crate(root, borrowed_text_traits);
+    out.extend(each_crate(root, |b, _, a| each_edit(b, a, dyn_writers, "`dyn Write` için impl'in Rattle ikizi kaldırıldı (orada `&dyn Write` yazıcı değil)")));
+    out
+}
+
+/// `trait RawStream: std::io::Write + ..` ve ikiz `impl<'r2r> RawStream for &'r2r (dyn Write)` (anstream): üst trait
+/// `&mut self` ister, salt okunur başvuru onu karşılamaz. O biçim Rattle'da kullanılamaz, ikiz yazılmaz.
+fn dyn_writers(text: &str) -> Vec<Edit> {
+    if !text.contains("impl<'r2r> ") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let writers: Vec<String> = items
+        .iter()
+        .filter_map(|i| if let syn::Item::Trait(t) = i { Some(t) } else { None })
+        .filter(|t| t.supertraits.iter().any(|b| ["Write", "Read", "Iterator"].iter().any(|n| toks(b).ends_with(n))) || t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_some()))))
+        .map(|t| t.ident.to_string())
+        .collect();
+    items
+        .iter()
+        .filter_map(|i| if let syn::Item::Impl(im) = i { Some(im) } else { None })
+        .filter(|im| toks(&im.self_ty).starts_with("& 'r2r (dyn ") && im.trait_.as_ref().is_some_and(|t| writers.contains(&toks(&t.1))))
+        .map(|im| (start_of(&im.attrs, im.span())..im.span().byte_range().end, String::new()))
+        .collect()
 }
 
 fn parse(text: &str) -> Option<syn::File> {
@@ -623,6 +663,356 @@ pub mod __r2r_basvuru {
         crate::dilim::write_all(before);
     }
     r
+}
+
+/// `fn index(&self, i) { &self.deref()[i] }`, `self.deref_mut()` (tinyvec): Rattle adıyla çağrılan `deref`'i başvurunun
+/// kendisinde arıyor. `&**self` iki dilde de aynı dilim; `self` başvuru değilse derlenmez, dokunulmaz.
+fn self_derefs(text: &str) -> Vec<Edit> {
+    named_derefs(text, |r| toks(r) == "self")
+}
+/// `self.parent.deref_mut()[..]`, `parent: &mut SliceVec` (tinyvec'in `drain`'i).
+fn field_derefs(text: &str) -> Vec<Edit> {
+    named_derefs(text, |r| matches!(r, syn::Expr::Field(f) if toks(&f.base) == "self"))
+}
+fn named_derefs(text: &str, on: fn(&syn::Expr) -> bool) -> Vec<Edit> {
+    if !text.contains("Deref") {
+        return vec![];
+    }
+    struct V(Vec<Edit>, fn(&syn::Expr) -> bool);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            if self.1(&m.receiver) && m.args.is_empty() {
+                let r = m.span().byte_range();
+                let of = toks(&m.receiver).replace(' ', "");
+                match m.method.to_string().as_str() {
+                    "deref" => self.0.push((r, format!("(&**{of})"))),
+                    "deref_mut" => self.0.push((r, format!("(&mut **{of})"))),
+                    _ => {}
+                }
+            }
+            visit::visit_expr_method_call(self, m);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![], on);
+    v.visit_file(&ast);
+    v.0
+}
+
+/// `enum TinyVecDrain<'p, A: Array> { Inline(ArrayVecDrain<'p, A::Item>) }` (tinyvec): rustc `A::Item: 'p`'yi alanlardan
+/// çıkarır, Rattle `A: 'p` yazılmasını ister.
+fn projected_outlives(text: &str) -> Vec<Edit> {
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        let (g, body) = match i {
+            syn::Item::Struct(s) => (&s.generics, toks(&s.fields)),
+            syn::Item::Enum(e) => (&e.generics, toks(&e.variants)),
+            _ => continue,
+        };
+        for l in g.lifetimes() {
+            let l = l.lifetime.to_string();
+            for p in g.type_params() {
+                let n = p.ident.to_string();
+                let bounded = p.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(_)));
+                if !bounded && !p.bounds.is_empty() && body.contains(&format!("< {l} , {n} :: ")) {
+                    let at = p.bounds.last().unwrap().span().byte_range().end;
+                    out.push((at..at, format!(" + {l}")));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `self.buffer[self.ready.end..]`, `buffer: TinyVec<..>` (unicode-normalization): bağımlılığın kabı Rattle'da yalnız `usize`
+/// ile dizinlenir. Dilimin kendisi (`*v`) iki dilde de aralıkla dizinlenir; kap değilse yazım derlenmez, dokunulmaz.
+fn foreign_ranges(text: &str) -> Vec<Edit> {
+    through_slice(text, "*")
+}
+/// `domain_buffer: &mut SmallVec<..>` (idna): önce bu denenir, kabın kendisi olan yerlerde derlenmez.
+fn foreign_ranges_by_ref(text: &str) -> Vec<Edit> {
+    through_slice(text, "**")
+}
+fn through_slice(text: &str, stars: &'static str) -> Vec<Edit> {
+    if !["tinyvec::", "smallvec::", "arrayvec::"].iter().any(|c| text.contains(c)) {
+        return vec![];
+    }
+    struct V<'a>(&'a str, Vec<Edit>, &'static str);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_index(&mut self, e: &'ast syn::ExprIndex) {
+            if matches!(&*e.index, syn::Expr::Range(_)) && matches!(&*e.expr, syn::Expr::Path(_) | syn::Expr::Field(_)) {
+                let r = e.expr.span().byte_range();
+                self.1.push((r.clone(), format!("({}{})", self.2, &self.0[r])));
+            }
+            visit::visit_expr_index(self, e);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, vec![], stars);
+    v.visit_file(&ast);
+    v.1
+}
+
+/// `assert_eq!(Cow::from(x), Cow::Borrowed(b"foo"))` (percent-encoding): Rattle'da `Cow<[u8; 3]>` yok, dilim olarak yazılır.
+fn byte_cows(text: &str) -> Vec<Edit> {
+    text.match_indices("Cow::Borrowed(b\"")
+        .filter_map(|(i, m)| {
+            let from = i + m.len() - 2;
+            let end = from + 2 + text[from + 2..].find('"')? + 1;
+            text[end..].starts_with(')').then(|| (from..end, format!("&{}[..]", &text[from..end])))
+        })
+        .collect()
+}
+
+/// `if let Some(stamp) = lock.optimistic_read() { let val = ptr::read_volatile(..); if lock.validate_read(stamp) { return .. } }`
+/// (crossbeam-utils'in `AtomicCell`'i): Rattle'da `read_volatile` yok. Dal yalnız hızlandırmadır; arkasından gelen kilitli
+/// yol her zaman doğrudur.
+fn racy_reads(text: &str) -> Vec<Edit> {
+    if !text.contains("read_volatile(") {
+        return vec![];
+    }
+    // Makro gövdesinde de olabilir: metinde `if`'in başı ve ayracının sonu.
+    text.match_indices("if let Some(stamp) = ")
+        .filter_map(|(i, _)| {
+            let open = i + text[i..].find('{')?;
+            let mut depth = 0;
+            let close = text[open..].char_indices().find_map(|(j, c)| {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(open + j + 1)
+            })?;
+            let body = &text[open..close];
+            let quick = body.contains("read_volatile(") && body.contains("return ") && !text[close..].trim_start().starts_with("else");
+            quick.then(|| (i..i, "#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `read_volatile` yok\n            ".into()))
+        })
+        .collect()
+}
+
+/// `fn scope(..) -> thread::Result<R> { .. Err(Box::new(panics)) }` (crossbeam-utils): Rattle'da panik programı durdurur,
+/// `thread::Result`'ın hatası boş bir tiptir. O dala Rust'ta yalnız yakalanmış panikle gelinir.
+fn caught_panics(text: &str) -> Vec<Edit> {
+    if !text.contains("thread::Result<") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        let syn::Item::Fn(f) = i else { continue };
+        if off_in_rattle(&f.attrs) || !toks(&f.sig.output).contains("thread :: Result <") {
+            continue;
+        }
+        let mut v = Calls(
+            text,
+            |c: &syn::ExprCall, src: &str| {
+                (toks(&c.func) == "Err" && c.args.first().is_some_and(|a| toks(a).starts_with("Box :: new ("))).then(|| {
+                    let r = c.span().byte_range();
+                    (r.clone(), format!("{{\n                    #[cfg(not(feature = \"rattle\"))]\n                    {{ {} }}\n                    #[cfg(feature = \"rattle\")]\n                    {{ unreachable!() }}\n                }}", &src[r]))
+                })
+            },
+            vec![],
+        );
+        v.visit_block(&f.block);
+        out.extend(v.2);
+    }
+    out
+}
+
+/// `#[derive(Debug)] struct ScopedThreadBuilder { scope: .., builder: thread::Builder }`: Rattle'ın `Builder`'ı `Debug` değil.
+fn opaque_debug(text: &str) -> Vec<Edit> {
+    if !text.contains("thread::Builder") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        let syn::Item::Struct(s) = i else { continue };
+        let Some(d) = s.attrs.iter().find(|a| toks(*a).replace(' ', "") == "#[derive(Debug)]") else { continue };
+        if !s.fields.iter().any(|f| toks(&f.ty) == "thread :: Builder") {
+            continue;
+        }
+        let (gi, gt, gw) = s.generics.split_for_impl();
+        let (n, end) = (&s.ident, s.span().byte_range().end);
+        out.push((d.span().byte_range(), "#[cfg_attr(not(feature = \"rattle\"), derive(Debug))]".into()));
+        out.push((end..end, format!("\n\n#[cfg(feature = \"rattle\")]\nimpl{} ::core::fmt::Debug for {n}{} {} {{\n    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n        f.write_str(\"{n} {{ .. }}\")\n    }}\n}}", toks(&gi), toks(&gt), toks(&gw))));
+    }
+    // Öznitelik ile impl birlikte denenir.
+    match (out.first(), out.last()) {
+        (Some(a), Some(b)) if out.len() == 2 => {
+            let whole = a.0.start..b.0.end;
+            let mid = &text[a.0.end..b.0.start];
+            vec![(whole, format!("{}{mid}{}", a.1, b.1))]
+        }
+        _ => vec![],
+    }
+}
+
+/// `let a: &AtomicU8; .. a = &*(dst as *const _ as *const _);` (crossbeam-utils): tipi yalnız atanan yerden belli olan
+/// dönüşümü Rattle bulamıyor; dönüş tipinden bulunan küçük bir fonksiyonla yazılır (iki dilde aynı).
+fn inferred_views(before: &Texts, li: usize, attempt: Attempt) -> Outcome {
+    const MODULE: &str = r#"
+// rust2rattle: `a = &*(p as *const _ as *const _)`; tip dönüşten bulunur.
+#[doc(hidden)]
+#[allow(dead_code)]
+pub(crate) mod __r2r_bakis {
+    #[inline(always)]
+    pub(crate) unsafe fn view<'a, T>(at: *const u8) -> &'a T {
+        unsafe { &*at.cast::<T>() }
+    }
+}
+"#;
+    const TAIL: &str = " as *const _ as *const _)";
+    let found = |text: &str| -> Vec<Edit> {
+        text.match_indices(TAIL)
+            .filter_map(|(i, _)| {
+                let from = text[..i].rfind("&*(")?;
+                let p = &text[from + 3..i];
+                let assigned = text[..from].trim_end().ends_with('=') && !text[..from].trim_end().ends_with("==");
+                (assigned && p.chars().all(|c| c.is_alphanumeric() || c == '_')).then(|| (from..i + TAIL.len(), format!("crate::__r2r_bakis::view({p}.cast::<u8>())")))
+            })
+            .collect()
+    };
+    if before.iter().all(|(_, t)| found(t).is_empty()) {
+        return None;
+    }
+    let mut withal = before.clone();
+    withal[li].1.push_str(MODULE);
+    let r = each_edit(&withal, attempt, found, "tipi atamadan belli olan gösterici dönüşümü fonksiyonla yazıldı");
+    if !matches!(r, Some(Ok(_))) {
+        crate::dilim::write_all(before);
+    }
+    r
+}
+
+/// `trait OsStrExt { fn strip_prefix(&self, ..) -> Option<&OsStr>; }` ve Rattle ikizi `impl<'r2r> OsStrExt for &'r2r OsStr`
+/// (clap_lex): orada `&self` başvurunun başvurusu olur, sonuç yerel değişkenin ömrüne bağlanır. Trait'in ikizi ömrü taşır,
+/// yöntemler `self` alır (`Copy` başvuru); çağrılar aynı kalır.
+fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
+    let rattle_only = |attrs: &[syn::Attribute]| attrs.iter().any(|a| toks(a).replace(' ', "") == crate::kalici::RATTLE.replace(' ', ""));
+    let mut names: Vec<String> = vec![];
+    let mut asts = vec![];
+    for (_, t) in before {
+        if !t.contains("impl<'r2r> ") {
+            continue;
+        }
+        let Some(ast) = parse(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for i in items {
+            if let syn::Item::Impl(im) = i
+                && let Some((None, p, _)) = &im.trait_
+                && let Some(n) = p.get_ident()
+                && rattle_only(&im.attrs)
+                && toks(&im.self_ty).starts_with("& 'r2r ")
+            {
+                names.push(n.to_string());
+            }
+        }
+        asts.push(ast);
+    }
+    /// Yazılmamış ömürler ve `'s` (kendi `&'s self`'inin ömrü) → `'r2r`.
+    struct Life(Option<String>);
+    impl syn::visit_mut::VisitMut for Life {
+        fn visit_type_reference_mut(&mut self, r: &mut syn::TypeReference) {
+            if r.lifetime.is_none() {
+                r.lifetime = Some(syn::parse_quote!('r2r));
+            }
+            syn::visit_mut::visit_type_reference_mut(self, r);
+        }
+        fn visit_lifetime_mut(&mut self, l: &mut syn::Lifetime) {
+            if self.0.as_deref() == Some(&l.to_string()) || l.ident == "_" {
+                *l = syn::parse_quote!('r2r);
+            }
+        }
+    }
+    fn owned_self(sig: &mut syn::Signature) -> bool {
+        let Some(syn::FnArg::Receiver(r)) = sig.inputs.first() else { return false };
+        let Some((_, life)) = &r.reference else { return false };
+        if r.mutability.is_some() {
+            return false;
+        }
+        let life = life.as_ref().map(|l| l.to_string());
+        sig.inputs[0] = syn::parse_quote!(self);
+        syn::visit_mut::VisitMut::visit_return_type_mut(&mut Life(life.clone()), &mut sig.output);
+        if let Some(l) = life {
+            sig.generics.params = sig.generics.params.clone().into_iter().filter(|p| !matches!(p, syn::GenericParam::Lifetime(x) if x.lifetime.to_string() == l)).collect();
+        }
+        true
+    }
+    let mut texts = before.clone();
+    let mut done = 0;
+    for name in &names {
+        // Sınır olarak kullanılıyorsa (`T: OsStrExt`) ömür parametresi eksik kalırdı.
+        let mut edits: Vec<(usize, Edit)> = vec![];
+        let (mut traits, mut twins, mut returns) = (0, 0, false);
+        for (k, (_, t)) in before.iter().enumerate() {
+            let Some(ast) = parse(t) else { continue };
+            let mut items = vec![];
+            items_deep(&ast.items, &mut items);
+            for i in items {
+                match i {
+                    syn::Item::Trait(tr) if tr.ident == *name && !off_in_rattle(&tr.attrs) && tr.generics.params.is_empty() => {
+                        let mut twin = tr.clone();
+                        twin.attrs.retain(|a| !a.path().is_ident("doc"));
+                        twin.generics.params.push(syn::parse_quote!('r2r));
+                        let mut ok = true;
+                        for x in &mut twin.items {
+                            let syn::TraitItem::Fn(f) = x else { ok = false; continue };
+                            f.attrs.retain(|a| !a.path().is_ident("doc"));
+                            returns |= toks(&f.sig.output).contains('&') || toks(&f.sig.output).contains('\'');
+                            ok &= f.default.is_none() && owned_self(&mut f.sig);
+                        }
+                        if ok {
+                            traits += 1;
+                            let r = start_of(&tr.attrs, tr.span())..tr.span().byte_range().end;
+                            edits.push((k, (r.clone(), format!("{}\n{}\n\n// rattle-tr: Rattle'da yalnız başvurusu olan tipin trait'i; sonuçlar o başvurunun ömrünü taşır\n{}\n#[allow(missing_docs)]\n{}", crate::kalici::RUST, &t[r], crate::kalici::RATTLE, toks(&twin)))));
+                        }
+                    }
+                    syn::Item::Impl(im) if rattle_only(&im.attrs) && im.trait_.as_ref().is_some_and(|x| x.1.is_ident(name.as_str())) => {
+                        let mut twin = im.clone();
+                        twin.trait_.as_mut().unwrap().1 = syn::parse_str(&format!("{name}<'r2r>")).unwrap();
+                        for x in &mut twin.items {
+                            if let syn::ImplItem::Fn(f) = x {
+                                owned_self(&mut f.sig);
+                            }
+                        }
+                        twins += 1;
+                        edits.push((k, (start_of(&im.attrs, im.span())..im.span().byte_range().end, toks(&twin))));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let bound = before.iter().any(|(_, t)| t.contains(&format!(": {name}")) || t.contains(&format!("+ {name}")) || t.contains(&format!("impl {name} ")) && !t.contains(&format!("impl {name} for")));
+        if traits != 1 || twins != 1 || !returns || bound {
+            continue;
+        }
+        for (k, t) in texts.iter_mut().enumerate() {
+            let e: Vec<Edit> = edits.iter().filter(|(j, _)| *j == k).map(|(_, e)| e.clone()).collect();
+            if !e.is_empty() {
+                t.1 = apply(&t.1, e);
+            }
+        }
+        done += 1;
+        break;
+    }
+    if done == 0 {
+        return None;
+    }
+    need_feature(before);
+    if !attempt(&texts) {
+        return Some(Err("başvuru tipinin trait'i ömürlü yazılamadı"));
+    }
+    Some(Ok("yalnız başvurusu olan tipin (`OsStr`) trait'i Rattle'da ömrü taşıyor".into()))
 }
 
 /// Hatanın gösterdiği dizinleme: tabanı ve dizini (ağaçtan, makro içindeyse metinden).

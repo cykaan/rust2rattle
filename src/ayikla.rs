@@ -61,8 +61,15 @@ pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {
 fn rewrite_utf8(text: &str) -> (String, usize, usize) {
     let (mut n_str, mut n_string) = (0, 0);
     let mut lines = Vec::new();
+    // `const fn` içinde (utf_types) denetimli `from_utf8` çağrılamaz; asıl çağrı iki dilde de `const`, olduğu gibi kalır.
+    let mut in_const = false;
     for line in text.lines() {
-        if line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
+        if !line.trim_start().starts_with("//")
+            && let Some(at) = line.find("fn ")
+        {
+            in_const = line[..at].split_whitespace().any(|w| w == "const");
+        }
+        if in_const || line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
             lines.push(line.to_string());
             continue;
         }
@@ -90,7 +97,7 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     let mut m = format!(
         "\n// rust2rattle: denetimsiz UTF-8 dönüşümleri. Rust'ta aynı çağrı; Rattle derlemesinde denetimli\n\
          // `from_utf8` (girdi geçerli UTF-8, sonuç aynı; denetimsiz yol Rattle'da elle kanıt istiyor).\n\
-         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe)]\npub(crate) mod {MOD} {{\n"
+         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe, unsafe_code)]\npub(crate) mod {MOD} {{\n"
     );
     if want_str {
         m.push_str(
@@ -2148,8 +2155,23 @@ fn slice_source(e: &syn::Expr) -> Option<String> {
         // `addr_of!(self.raw[..n]) as *const [u8]` (hyper): yer bir dilim.
         syn::Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "addr_of") => Some(format!("&{}", m.mac.tokens)),
         syn::Expr::Path(_) | syn::Expr::Field(_) => Some(tok(e)),
+        // `&slices[..n] as *const [MaybeUninit<T>]` (anstyle-parse).
+        syn::Expr::Reference(r) if matches!(&*r.expr, syn::Expr::Index(i) if matches!(&*i.index, syn::Expr::Range(_))) => Some(tok(e)),
         _ => None,
     }
+}
+
+/// `v as *const [u8] as *const u8` (unicode-bidi) → `(v).as_ptr()`: dilimin ilk öğesi, iki dilde aynı.
+fn slice_start(e: &syn::Expr) -> Option<String> {
+    let syn::Expr::Cast(outer) = e else { return None };
+    let syn::Type::Ptr(to) = &*outer.ty else { return None };
+    if matches!(&*to.elem, syn::Type::Slice(_)) {
+        return None;
+    }
+    let (src, elem, mutable) = slice_cast(&outer.expr)?;
+    let to = quote::ToTokens::to_token_stream(&*to.elem).to_string();
+    let cast = if to == elem { String::new() } else { format!(".cast::<{to}>()") };
+    Some(format!("({src}).{}(){cast}", if mutable { "as_mut_ptr" } else { "as_ptr" }))
 }
 
 /// `x as *mut [U]` → (kaynak dilim, U, mut).
@@ -2184,6 +2206,11 @@ impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
         syn::visit::visit_local(self, l);
     }
     fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        if let Some(new) = slice_start(e) {
+            let sp = e.span();
+            self.edits.push((sp.start(), sp.end(), new));
+            return;
+        }
         // `&mut *p` / `&*p` (p yukarıdaki `let`) ya da `&*(s as *const [T] as *const [U])`.
         if let syn::Expr::Reference(r) = e
             && let syn::Expr::Unary(u) = &*r.expr

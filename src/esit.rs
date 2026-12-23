@@ -438,7 +438,7 @@ pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
             let now = toks(t);
             if now == self.0 {
                 *t = syn::parse_quote!(usize);
-            } else if now == format!("{} :: Output", self.0) {
+            } else if now == format!("{} :: Output", self.0) || (now.starts_with(&format!("< {} as SliceIndex < [", self.0)) && now.ends_with("] > > :: Output")) {
                 *t = self.1.clone();
             } else {
                 syn::visit_mut::visit_type_mut(self, t);
@@ -457,7 +457,12 @@ pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
         }
         // Tek sınırı `SliceIndex<[X]>` olan tip parametresi.
         let found = i.generics.type_params().find_map(|p| {
-            let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().collect::<Vec<_>>()[..] else { return None };
+            // Sınır parametrede ya da `where`'de (tinyvec'in `SliceVec`'i).
+            let more = i.generics.where_clause.iter().flat_map(|w| &w.predicates).filter_map(|w| match w {
+                syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == p.ident.to_string() => Some(t.bounds.iter()),
+                _ => None,
+            });
+            let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().chain(more.flatten()).collect::<Vec<_>>()[..] else { return None };
             let last = b.path.segments.last().filter(|s| s.ident == "SliceIndex")?;
             let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
             let Some(syn::GenericArgument::Type(syn::Type::Slice(x))) = a.args.first() else { return None };
@@ -466,6 +471,9 @@ pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
         let Some((name, elem)) = found else { continue };
         let mut twin = i.clone();
         twin.generics.params = twin.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == name)).collect();
+        if let Some(w) = &mut twin.generics.where_clause {
+            w.predicates = w.predicates.clone().into_iter().filter(|p| !matches!(p, syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == name)).collect();
+        }
         let mut at = At(name, elem);
         syn::visit_mut::VisitMut::visit_item_impl_mut(&mut at, &mut twin);
         let r = i.span().byte_range();

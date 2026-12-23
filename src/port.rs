@@ -111,6 +111,7 @@ pub(crate) fn run(
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
+    gated.extend(crate::betik::inline_includes(&root));
     // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
     // Rust'ın bir uyarısı): sonraki denetimde kabuklama suçlanmasın, yalnız kütüphane denetlensin.
     let tests_broken_before: HashSet<String> = all
@@ -200,6 +201,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_unsized_trait_arg_macros(&root));
     gated.extend(crate::ayikla::gate_packed(&root));
     gated.extend(crate::ayikla::rewrite_unsized_impls(&root));
+    gated.extend(crate::yerel::after_unsized_impls(&root));
     gated.extend(crate::ayikla::type_self_casts(&root));
     gated.extend(crate::ayikla::gate_arch_uses(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
@@ -212,7 +214,10 @@ pub(crate) fn run(
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
-        .map(|(n, f)| (n, f.blockers.len()))
+        .map(|(n, f)| {
+            gated.extend(f.blockers.iter().take(5).map(|(at, what)| format!("{n} ENGEL {at}: {what}")));
+            (n, f.blockers.len())
+        })
         .collect();
 
     eprintln!("4/6 Rattle'a girecek crate'ler");

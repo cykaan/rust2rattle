@@ -167,7 +167,8 @@ fn expanded(root: &Path, pkg: &str, features: &[String]) -> Result<Blocks, Strin
                     .join(" / ")
             ));
         }
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        // serde_derive'ın eski yardımcı makrosu `r#try` ayrılmış addır; derleyici çıktısında işareti düşüyor.
+        let text = String::from_utf8_lossy(&out.stdout).replace("macro_rules! try ", "macro_rules! r#try ");
         let ast = syn::parse_file(&text).map_err(|e| format!("açılmış kod okunamadı: {e}"))?;
         let starts = line_starts(&text);
         let mut b = Blocks::new();
