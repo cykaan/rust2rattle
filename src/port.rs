@@ -917,11 +917,24 @@ pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
 fn has_open_test(text: &str) -> bool {
     let closed = "#[cfg(not(feature = \"rattle\"))]";
     text.match_indices("#[test]").any(|(at, _)| {
+        // Belgede geçen `#[test]` (syn) test değildir: satır onunla başlamalı.
+        if !text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim().is_empty() {
+            return false;
+        }
         // Bir üst satır kapıysa ya da kapı makroya alınan öğenin önündeyse kapalı.
         let above = text[..at].trim_end();
         let above = above.strip_suffix("__r2r_oge! {").unwrap_or(above).trim_end();
         !above.ends_with(closed)
     })
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn acik_test() {
+        assert!(!super::has_open_test("/// `#[test]`\nfn a() {}\n#[cfg(not(feature = \"rattle\"))]\n#[test]\nfn b() {}"));
+        assert!(super::has_open_test("mod t {\n    #[test]\n    fn a() {}\n}"));
+    }
 }
 
 fn has_rattle_feature(dir: &Path) -> bool {
