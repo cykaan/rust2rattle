@@ -190,6 +190,7 @@ pub(crate) fn run(
     // önce karşılaştırmalar.
     gated.extend(crate::kiyas::run(&root));
     gated.extend(crate::beklenen::run(&root));
+    gated.extend(crate::imza::run(&root));
     gated.extend(crate::metin::run(&root));
     // `utf8_checked`'ten önce: metni hazır olan yerde denetim hiç gerekmez.
     gated.extend(crate::guvenli::run(&root));

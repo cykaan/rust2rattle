@@ -48,6 +48,7 @@ mod duz;
 mod esit;
 mod gercek;
 mod sargi;
+mod imza;
 mod inek;
 mod sabit;
 mod sistem;
@@ -245,7 +246,7 @@ fn main() {
         let mut all = Vec::new();
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
-        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(beklenen::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(beklenen::run(&root)).chain(imza::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
             println!("{line}");
         }
         return;
