@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Çevrilmiş bir crate'i sunucusuz, bazel'siz gerçek Rattle derleyicisiyle denetler (tipler, ödünç alma, gövdeler).
+
+  yerel-rattle.py <crate dizini> [--kayit <rattle-tr>/kutuphaneler] [--derleyici <dizin>] [--test] [--ham]
+
+<dizin>: scripts/derleyici-paketi.sh çıktısının açılmış hâli (rattle, std/). Bağlama ve kanıt yapılmaz; bir crate'in
+buradan geçmesi "derlenir" demektir, "testleri geçer" demek değildir.
+"""
+import argparse, hashlib, os, re, subprocess, sys, time
+ap = argparse.ArgumentParser()
+ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', '/home/claude/derleyici'))
+ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
+A = ap.parse_args()
+KAYIT = A.kayit if A.kayit.endswith('kutuphaneler') or not A.kayit else os.path.join(A.kayit, 'kutuphaneler')
+R = os.path.join(A.derleyici, 'rattle'); STD = os.path.join(A.derleyici, 'std/external/rattle+/library')
+ONB = os.path.join(A.derleyici, 'onbellek'); os.makedirs(ONB, exist_ok=True)
+
+def hedefler(d):
+    """BUILD.bazel'deki rattle_library'ler."""
+    out = []
+    class G(dict):
+        def __missing__(self, k):
+            return lambda *a, **kw: out.append((k, kw))
+    exec(open(os.path.join(d, 'BUILD.bazel')).read(), G(glob=lambda *a, **k: [], load=lambda *a: None, package=lambda **k: None, True_=True))
+    return [kw for k, kw in out if k == 'rattle_library']
+
+def kaynak_ozeti(d):
+    h = hashlib.sha256()
+    for r, ds, fs in os.walk(d):
+        ds[:] = sorted(x for x in ds if x not in ('target', '.git'))
+        for f in sorted(fs):
+            if f.endswith(('.rs', '.rt', '.bazel', '.md')):
+                h.update(f.encode()); h.update(open(os.path.join(r, f), 'rb').read())
+    return h.hexdigest()
+
+def kosul(kw, d, test=False):
+    ad = kw.get('crate_name') or kw['name'].split('.')[0]
+    w = ['--crate-name', ad]
+    for f in kw.get('crate_features', []): w += ['--feature', f'{ad}/{f}']
+    if kw.get('debug_assertions') is False: w += ['--no-debug-assertions', ad]
+    if kw.get('crate_edition'): w += ['--edition', f"{ad}/{kw['crate_edition']}"]
+    for k, v in kw.get('crate_env', {}).items(): w += ['--env', f'{ad}/{k}={v}']
+    return w + (['--tests'] if test else [])
+
+yapilan = {}
+def kos(adim, w, cikti, d, kok, ek=()):
+    komut = [R, adim, *w, '--threads', '2', '--output', cikti, *ek, kok]
+    p = subprocess.run(komut, cwd=d, capture_output=True, text=True, errors='replace')
+    return p.returncode, p.stdout + p.stderr
+
+def arayuz(etiket, d):
+    """Bir bağımlılığın (.rti, .rtc) yolu; gerekirse üretilir."""
+    m = re.match(r'@rattle//library/(\w+)', etiket)
+    if m: return f'{STD}/{m[1]}/{m[1]}'
+    if etiket.startswith('@rattle_kutuphaneler//'):
+        e = etiket.split('//', 1)[1]; yol, _, ad = e.partition(':'); dd = os.path.join(KAYIT, yol)
+    elif etiket.startswith('//'):
+        e = etiket[2:]; yol, _, ad = e.partition(':'); kok = d
+        while not os.path.exists(os.path.join(kok, 'MODULE.bazel')) and kok != '/': kok = os.path.dirname(kok)
+        dd = os.path.join(kok, yol)
+    else: dd, ad = d, etiket.lstrip(':')
+    hs = hedefler(dd); kw = next((h for h in hs if h['name'] == (ad or os.path.basename(yol))), None) or hs[0]
+    if (dd, kw['name']) in yapilan: return yapilan[dd, kw['name']]
+    b = bagimliliklar(kw, dd)
+    oz = hashlib.sha256((kaynak_ozeti(dd) + kw['name'] + ''.join(ozet(x) for x in b)).encode()).hexdigest()[:20]
+    o = os.path.join(ONB, f"{kw['name']}-{oz}")
+    if not os.path.exists(o + '.rti'):
+        k, c = kos('interface', kosul(kw, dd), o + '.rti', dd, kw['root'], [*secenek(b), '--codegen-output', o + '.rtc'])
+        if k: print(f"BAĞIMLILIK {kw['name']} düştü:"); yaz(c); sys.exit(2)
+    yapilan[dd, kw['name']] = o
+    return o
+def ozet(o): return hashlib.sha256(open(o + '.rti', 'rb').read()).hexdigest()
+def bagimliliklar(kw, d): return [arayuz(x, d) for x in kw.get('deps', [])]
+def secenek(b):
+    s = []
+    for x in b: s += ['--interface', x + '.rti']
+    for x in b: s += ['--codegen-interface', x + '.rtc']
+    return s
+def yaz(c):
+    if A.ham: print(c); return
+    gor = set(); ls = c.split('\n')
+    for i, l in enumerate(ls):
+        if l.startswith('error'):
+            y = next((x.split('--> ')[1].strip() for x in ls[i+1:i+4] if '-->' in x), '')
+            s = next((x.split('|', 1)[1].strip()[:110] for x in ls[i+1:i+6] if re.match(r'\s*\d+ \|', x)), '')
+            if (y, l) not in gor: gor.add((y, l)); print(f'  {y} | {l[7:190]}\n      {s}')
+
+d = os.path.abspath(A.crate); son = 0
+kw = next(h for h in hedefler(d) if not h['name'].endswith('.kanitli'))
+b = bagimliliklar(kw, d)
+for test in ([False, True] if A.test else [False]):
+    t = time.time(); o = os.path.join(ONB, 'son')
+    k, c = kos('bodies', kosul(kw, d, test), o + '.rtb', d, kw['root'], [*secenek(b), '--export-output', o + '.rtg'])
+    print(f"{kw['name']}{' (testleriyle)' if test else ''}: {'DERLENİR' if k == 0 else 'düştü'} ({time.time()-t:.0f} sn)"); son |= k
+    if k: yaz(c)
+sys.exit(1 if son else 0)

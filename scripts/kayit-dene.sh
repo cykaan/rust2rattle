@@ -76,6 +76,12 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     hatalar "$S/$k.bazel" > "$S/$k.hatalar"
     continue ;;
   esac
+  # "paket - -": derleyiciyi ve std arayüzlerini indirilecek tek dosyada toplar (önünde derlenmiş bir crate olmalı).
+  if [ "$ad" = paket ]; then
+    kok=$(dirname "$(ls "$D"/*/MODULE.bazel 2>/dev/null | head -1)")
+    bash "$BURASI/scripts/derleyici-paketi.sh" "$kok" "$S/derleyici.tar.gz" > "$S/paket.log" 2>&1 < /dev/null
+    continue
+  fi
   case "$ad" in git:*)
     depo=${ad#git:}; k=uygulama_$(basename "$depo"); y=$D/$k
     rm -rf "${y:?}"
