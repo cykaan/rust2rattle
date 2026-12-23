@@ -55,6 +55,8 @@ pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Text
         match rule(&before, li, &attempt) {
             Some(Ok(m)) => out.push(format!("{}: {m}", c.name)),
             Some(Err(m)) => {
+                let tried: Texts = crate_texts(&c.dir, &dirs);
+                crate::sargi::trace(&format!("r2r_{}", m.replace(|x: char| !x.is_ascii_alphanumeric(), "")), &c.dir, &tried);
                 write_all(&before);
                 if let Some(m) = manifest {
                     fs::write(&toml, m).ok();
@@ -70,7 +72,13 @@ pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Text
 pub(crate) fn run(root: &Path) -> Vec<String> {
     // Önce sınırlar: tablo kuralı da tipin kimliğini sorar.
     let mut out = each_crate(root, type_id_bounds);
+    out.extend(each_crate(root, const_tables));
     out.extend(each_crate(root, lasting_tables));
+    // Tablo da tipin kimliğini sorar: onu kullanan `'static` parametreler (bytes'ın `from_owner<T>`'si).
+    out.extend(each_crate(root, type_id_bounds));
+    out.extend(each_crate(root, drop_bounds));
+    out.extend(each_crate(root, borrowed_bounds));
+    out.extend(each_crate(root, missing_os_modules));
     out.extend(each_crate(root, dyn_pointers));
     out.extend(each_crate(root, deref_to_dyn));
     out.extend(each_crate(root, unsized_trait_args));
@@ -78,6 +86,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, pointer_blankets));
     out.extend(each_crate(root, unproved_self_bounds));
     out.extend(each_crate(root, looping_methods));
+    out.extend(each_crate(root, hidden_constructors));
     out
 }
 
@@ -141,6 +150,84 @@ fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, w
     if n == 0 {
         return None;
     }
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
+    }
+    Some(Ok(format!("{n} hazır yöntem ({why}) yalnız kanıtlı hedefte kapalı")))
+}
+
+/// `#[doc(hidden)] pub fn constructor_for_capacity(..) -> TinyVecConstructor<A> { .. Inline(TinyVec::Inline) .. }`
+/// (tinyvec; makrosunun iç yardımcısı): genel bir enum'un kurucusunu fonksiyon göstericisi olarak saklar. Rattle derler,
+/// ama "no proof can be generated yet for a pointer to a function that needs `T` .. to last". Yalnız gizli yardımcılar kapanır.
+fn hidden_constructors(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut variants: HashSet<String> = HashSet::new();
+    for (_, t) in before {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for it in items {
+            if let syn::Item::Enum(e) = it
+                && e.generics.type_params().next().is_some()
+            {
+                variants.extend(e.variants.iter().filter(|v| matches!(v.fields, syn::Fields::Unnamed(_))).map(|v| format!("{}::{}", e.ident, v.ident)));
+            }
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let edits = hidden_constructor_edits(t, &variants);
+        n += edits.len();
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("gizli kurucu yardımcıları ayrılamadı"));
+    }
+    Some(Ok(format!("{n} gizli yardımcı (genel enum kurucusunu fonksiyon olarak saklıyor) yalnız kanıtlı hedefte kapalı")))
+}
+
+fn hidden_constructor_edits(text: &str, variants: &HashSet<String>) -> Vec<Edit> {
+    struct Passed<'a>(&'a HashSet<String>, bool);
+    impl<'v> syn::visit::Visit<'v> for Passed<'_> {
+        fn visit_expr_call(&mut self, c: &'v syn::ExprCall) {
+            self.1 |= c.args.iter().any(|a| matches!(a, syn::Expr::Path(p) if self.0.contains(&toks(&p.path).replace(' ', ""))));
+            syn::visit::visit_expr_call(self, c);
+        }
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut edits: Vec<Edit> = vec![];
+    for it in items {
+        let syn::Item::Impl(i) = it else { continue };
+        if i.trait_.is_some() {
+            continue;
+        }
+        for f in &i.items {
+            let syn::ImplItem::Fn(f) = f else { continue };
+            let hidden = f.attrs.iter().any(|a| toks(a).replace(' ', "").contains("doc(hidden)"));
+            if !hidden || crate::uyum::off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains(PROOF_FEATURE)) {
+                continue;
+            }
+            let mut p = Passed(variants, false);
+            syn::visit::Visit::visit_block(&mut p, &f.block);
+            if p.1 {
+                let r = f.span().byte_range().start;
+                let first = f.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
+                edits.push((first..first, format!("#[cfg(not(feature = \"{PROOF_FEATURE}\"))] // rattle-tr: Rattle derler, kanıtlayamaz; yalnız kanıtlı hedefte kapalı\n    ")));
+            }
+        }
+    }
+    edits
+}
+
+/// Özelliği `Cargo.toml`'a yazar.
+fn proof_feature(before: &Texts, li: usize) -> Option<()> {
     let toml = before[li].0.parent().and_then(Path::parent).map(|d| d.join("Cargo.toml"))?;
     crate::kapat::ensure_rattle_feature(&toml);
     if let Ok(m) = fs::read_to_string(&toml)
@@ -148,10 +235,7 @@ fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, w
     {
         fs::write(&toml, m.replacen("[features]\n", &format!("[features]\n{PROOF_FEATURE} = []\n"), 1)).ok();
     }
-    if !attempt(&texts) {
-        return Some(Err("kanıtsız hazır yöntemler ayrılamadı"));
-    }
-    Some(Ok(format!("{n} hazır yöntem ({why}) yalnız kanıtlı hedefte kapalı")))
+    Some(())
 }
 
 // ---------------------------------------------------------------- göstericilere genel impl
@@ -174,12 +258,21 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
                     continue;
                 }
                 let Some((param, unique, bounds)) = pointer_blanket(i) else { continue };
+                let pinned = toks(&i.self_ty) != param;
+                let others: String = i.generics.params.iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == param)).map(|p| format!("{}, ", toks(p))).collect();
                 let whole = i.span().byte_range();
                 let start = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(whole.start).min(whole.start);
                 let body_at = i.brace_token.span.open().byte_range().start;
-                let body = target_paths(&t[body_at..whole.end], &param)
+                // `<P as ops::Deref>::Target` = `P::Target`.
+                let mut raw = t[body_at..whole.end].to_string();
+                for d in ["ops::Deref", "Deref", "core::ops::Deref", "std::ops::Deref"] {
+                    raw = raw.replace(&format!("<{param} as {d}>::Target"), &format!("{param}::Target"));
+                }
+                let body = target_paths(&raw, &param)
                     .replace("self.deref_mut()", "(&mut **self)")
                     .replace("self.deref()", "(&**self)");
+                // `Pin::as_ref` Rattle'ın `PinBox`'ında yok; `Deref` ikisinde de var (http-body).
+                let body = if pinned { body.replace("self.as_ref().", "(**self).") } else { body };
                 let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
                 let tr = target_paths(&toks(&i.trait_.as_ref().unwrap().1), &param);
                 let un = if i.unsafety.is_some() { "unsafe " } else { "" };
@@ -189,10 +282,14 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
                     kinds.push(format!("::{std_}::rc::Rc<R2rT>"));
                     kinds.push(format!("::{std_}::sync::Arc<R2rT>"));
                 }
+                if pinned {
+                    // Rattle'da `Pin<P>` bir takma ad; `Pin<&mut T>` ve `Pin<Box<T>>` ayrı tipler (futures-core).
+                    kinds = kinds.into_iter().filter(|k| !k.contains("::rc::") && !k.contains("::sync::")).map(|k| format!("::core::pin::Pin<{k}>")).collect();
+                }
                 let mut twins = String::new();
                 for k in kinds {
-                    let lt = if k.starts_with('&') { "'r2r, " } else { "" };
-                    twins.push_str(&format!("\n{rattle}\n{attrs}\n{un}impl<{lt}R2rT: ?Sized + {bounds}> {tr} for {k} {body}\n"));
+                    let lt = if k.contains("'r2r") { "'r2r, " } else { "" };
+                    twins.push_str(&format!("\n{rattle}\n{attrs}\n{un}impl<{lt}{others}R2rT: ?Sized + {bounds}> {tr} for {k} {body}\n"));
                 }
                 edits.push((start..start, format!("{rust} // rattle-tr: göstericiye genel impl Rattle'da tek tek yazılır (rust2rattle)\n")));
                 edits.push((whole.end..whole.end, format!("\n{twins}")));
@@ -209,6 +306,10 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
     let failed = Some(Err("göstericiye genel impl tek tek yazılamadı"));
     let h = crate::kuresel::header_end(&trial[li].1);
     trial[li].1.insert_str(h, "extern crate std as __r2r_deneme;\n");
+    // Denemede özgün impl kapalı, onun `use`'ları boşta kalır: uyarı hata sayılmasın (http-body'nin testi).
+    for (_, t) in &mut trial {
+        *t = t.replace("deny(warnings", "warn(warnings");
+    }
     if !attempt(&trial) {
         return failed;
     }
@@ -225,8 +326,10 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
 /// (tip parametresi, `DerefMut` mı, `R::Target`'ın sınırları); başka sınırı ya da parametresi olan impl kapsam dışı.
 fn pointer_blanket(i: &syn::ItemImpl) -> Option<(String, bool, String)> {
     i.trait_.as_ref()?;
-    let param = toks(&i.self_ty);
-    if i.generics.params.len() != 1 || !type_params(&i.generics).contains(&param) {
+    let ty = toks(&i.self_ty);
+    let pinned = ty.strip_prefix("Pin < ").and_then(|t| t.strip_suffix(" >"));
+    let param = pinned.unwrap_or(&ty).to_string();
+    if (pinned.is_none() && i.generics.params.len() != 1) || !type_params(&i.generics).contains(&param) {
         return None;
     }
     let mut own: Vec<String> = i.generics.type_params().flat_map(|p| p.bounds.iter().map(toks)).collect();
@@ -241,6 +344,9 @@ fn pointer_blanket(i: &syn::ItemImpl) -> Option<(String, bool, String)> {
         } else {
             return None;
         }
+    }
+    if pinned.is_some() {
+        own.retain(|b| words(b).last() != Some("Unpin"));
     }
     let [one] = &own[..] else { return None };
     let unique = match words(one).last()? {
@@ -282,8 +388,58 @@ fn target_paths(s: &str, param: &str) -> String {
 /// `TypeId::of::<E>()` için Rattle'da `E: 'static` yetmez: "Generic code has to ask for `T: Any`". Rust'ta her
 /// `'static` tip `Any`'dir, yani sınır aynı kalır; iki derlemede de yazılır. Yalnız `TypeId::of` kullanan crate.
 fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    struct Bounds(Vec<Edit>);
-    impl Bounds {
+    // Kapanış tutabilen tip (`F: Fn(..)` ve `F`'nin uyguladığı kendi trait'i): Rattle'da kapanış `Any` değildir.
+    let callable = |b: &str| matches!(b, "Fn" | "FnMut" | "FnOnce");
+    let mut closures: HashSet<String> = HashSet::new();
+    // (trait, ilişkili tip): genel impl onu `T: Any` olarak kullanıyor.
+    let mut carried: HashSet<(String, String)> = HashSet::new();
+    for (_, t) in before {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for i in items {
+            let syn::Item::Impl(i) = i else { continue };
+            let Some(tr) = i.trait_.as_ref().and_then(|t| t.1.segments.last()) else { continue };
+            if i.generics.type_params().any(|p| crate::metinsi::bounds_of(&i.generics, &p.ident.to_string()).iter().any(|b| callable(b))) {
+                closures.insert(tr.ident.to_string());
+            }
+            for p in i.generics.where_clause.iter().flat_map(|w| &w.predicates) {
+                let syn::WherePredicate::Type(p) = p else { continue };
+                for b in &p.bounds {
+                    let syn::TypeParamBound::Trait(b) = b else { continue };
+                    let Some(s) = b.path.segments.last() else { continue };
+                    let syn::PathArguments::AngleBracketed(a) = &s.arguments else { continue };
+                    for x in &a.args {
+                        if let syn::GenericArgument::AssocType(x) = x
+                            && crate::metinsi::bounds_of(&i.generics, &toks(&x.ty)).iter().any(|b| b == "Any")
+                        {
+                            carried.insert((s.ident.to_string(), x.ident.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    carried.retain(|(t, _)| closures.contains(t));
+    struct Bounds<'a>(Vec<Edit>, &'a HashSet<String>, &'a HashSet<(String, String)>);
+    impl Bounds<'_> {
+        /// `name`'in sınırlarının sonuna, `'static` yazmasa da.
+        fn force(&mut self, g: &syn::Generics, name: &str) {
+            if crate::metinsi::bounds_of(g, name).iter().any(|b| b == "Any") {
+                return;
+            }
+            let own = g.type_params().find(|p| p.ident == name).and_then(|p| p.bounds.last());
+            let wh = g.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| if let syn::WherePredicate::Type(t) = p && toks(&t.bounded_ty) == name { t.bounds.last() } else { None });
+            if let Some(b) = own.or(wh) {
+                let end = b.span().byte_range().end;
+                if !self.0.iter().any(|(r, _)| r.start == end) {
+                    self.0.push((end..end, " + ::core::any::Any".into()));
+                }
+            }
+        }
+        fn may_be_closure(&self, g: &syn::Generics, name: &str) -> bool {
+            crate::metinsi::bounds_of(g, name).iter().any(|b| matches!(b.as_str(), "Fn" | "FnMut" | "FnOnce") || self.1.contains(b))
+        }
         fn add(&mut self, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>) {
             let last = bounds.iter().find(|b| matches!(b, syn::TypeParamBound::Lifetime(l) if l.ident == "static"));
             let has = bounds.iter().any(|b| words(&toks(b)).any(|w| w == "Any"));
@@ -295,29 +451,54 @@ fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
             }
         }
     }
-    impl<'ast> Visit<'ast> for Bounds {
+    impl<'ast> Visit<'ast> for Bounds<'_> {
+        fn visit_item_trait(&mut self, t: &'ast syn::ItemTrait) {
+            for i in &t.items {
+                if let syn::TraitItem::Type(a) = i
+                    && self.2.contains(&(t.ident.to_string(), a.ident.to_string()))
+                    && let Some(b) = a.bounds.last()
+                    && !a.bounds.iter().any(|b| words(&toks(b)).any(|w| w == "Any"))
+                {
+                    let end = b.span().byte_range().end;
+                    self.0.push((end..end, " + ::core::any::Any".into()));
+                }
+            }
+            syn::visit::visit_item_trait(self, t);
+        }
+        fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
+            syn::visit::visit_item_impl(self, i);
+            let Some(tr) = i.trait_.as_ref().and_then(|t| t.1.segments.last()).map(|s| s.ident.to_string()) else { return };
+            for x in &i.items {
+                if let syn::ImplItem::Type(a) = x
+                    && self.2.contains(&(tr.clone(), a.ident.to_string()))
+                {
+                    self.force(&i.generics, &toks(&a.ty));
+                }
+            }
+        }
         fn visit_generics(&mut self, g: &'ast syn::Generics) {
-            for p in g.type_params() {
+            for p in g.type_params().filter(|p| !self.may_be_closure(g, &p.ident.to_string())).collect::<Vec<_>>() {
                 self.add(&p.bounds);
             }
             let params = type_params(g);
             for p in g.where_clause.iter().flat_map(|w| &w.predicates) {
                 if let syn::WherePredicate::Type(t) = p
                     && params.contains(&toks(&t.bounded_ty))
+                    && !self.may_be_closure(g, &toks(&t.bounded_ty))
                 {
                     self.add(&t.bounds);
                 }
             }
         }
     }
-    if !before.iter().any(|(_, t)| t.contains("TypeId::of::<")) {
+    if !before.iter().any(|(_, t)| t.contains("TypeId::of::<") || t.contains("__r2r_tablo!(")) {
         return None;
     }
     let mut texts = before.clone();
     let mut n = 0;
     for (_, t) in &mut texts {
         let Ok(ast) = syn::parse_file(t) else { continue };
-        let mut b = Bounds(vec![]);
+        let mut b = Bounds(vec![], &closures, &carried);
         b.visit_file(&ast);
         n += b.0.len();
         *t = apply(t, b.0);
@@ -506,6 +687,274 @@ impl<'ast> Visit<'ast> for Tables {
     }
 }
 
+/// `impl<T> Owned<T> { const VTABLE: Vtable = Vtable { clone: owned_clone::<T>, .. }; }` ve `&Owned::<T>::VTABLE`
+/// (bytes): Rattle'da sabit tip parametresine bağlı olamaz. Değer kullanıldığı yere yazılır (Rust'ta da aynı
+/// kalıcı ödünç); genel tablo kuralı oradan alır.
+fn const_tables(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    // (tip, sabit) → (tip parametreleri, değer, yeri)
+    let mut found: BTreeMap<(String, String), (Vec<String>, syn::Expr, usize, Range<usize>)> = BTreeMap::new();
+    for (k, (_, t)) in before.iter().enumerate() {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        for it in items {
+            let syn::Item::Impl(i) = it else { continue };
+            let syn::Type::Path(ty) = &*i.self_ty else { continue };
+            if i.trait_.is_some() || i.generics.type_params().next().is_none() {
+                continue;
+            }
+            let params: Vec<String> = i.generics.type_params().map(|p| p.ident.to_string()).collect();
+            for x in &i.items {
+                let syn::ImplItem::Const(c) = x else { continue };
+                if matches!(c.vis, syn::Visibility::Inherited) && matches!(c.expr, syn::Expr::Struct(_)) && words(&toks(&c.expr)).any(|w| params.iter().any(|p| p == w)) {
+                    let name = ty.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+                    found.insert((name, c.ident.to_string()), (params.clone(), c.expr.clone(), k, c.span().byte_range()));
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    /// Tip parametresi → verilen tip.
+    struct Put<'a>(&'a [String], &'a [syn::Type]);
+    impl syn::visit_mut::VisitMut for Put<'_> {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            if let syn::Type::Path(p) = t
+                && let Some(k) = p.path.get_ident().and_then(|i| self.0.iter().position(|x| i == x))
+            {
+                *t = self.1[k].clone();
+                return;
+            }
+            syn::visit_mut::visit_type_mut(self, t);
+        }
+    }
+    type Found = BTreeMap<(String, String), (Vec<String>, syn::Expr, usize, Range<usize>)>;
+    struct Uses<'a>(&'a Found, Vec<Edit>);
+    impl<'ast> Visit<'ast> for Uses<'_> {
+        fn visit_expr_path(&mut self, e: &'ast syn::ExprPath) {
+            let s: Vec<&syn::PathSegment> = e.path.segments.iter().collect();
+            if let [.., ty, c] = &s[..]
+                && let Some((params, value, _, _)) = self.0.get(&(ty.ident.to_string(), c.ident.to_string()))
+                && let syn::PathArguments::AngleBracketed(a) = &ty.arguments
+            {
+                let given: Vec<syn::Type> = a.args.iter().filter_map(|x| if let syn::GenericArgument::Type(t) = x { Some(t.clone()) } else { None }).collect();
+                if given.len() == params.len() {
+                    let mut v = value.clone();
+                    syn::visit_mut::VisitMut::visit_expr_mut(&mut Put(params, &given), &mut v);
+                    self.1.push((e.span().byte_range(), toks(&v)));
+                }
+            }
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (k, (_, t)) in texts.iter_mut().enumerate() {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut u = Uses(&found, vec![]);
+        u.visit_file(&ast);
+        n += u.1.len();
+        u.1.extend(found.values().filter(|v| v.2 == k).map(|v| (v.3.clone(), String::new())));
+        *t = apply(t, u.1);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("tip parametresine bağlı sabit tablo yerine yazılamadı"));
+    }
+    Some(Ok(format!("tip parametresine bağlı {} sabit tablo kullanıldığı {n} yere yazıldı", found.len())))
+}
+
+/// `fn iter(&self) -> Either<<&L as IntoIterator>::IntoIter, ..> where for<'a> &'a L: IntoIterator` (either):
+/// `for<..>` sınırının ilişkili tipi Rattle'da başlıkta desteklenmiyor. Rattle'da ömür adıyla yazılır:
+/// `fn iter<'r2r>(&'r2r self) where &'r2r L: IntoIterator`.
+fn borrowed_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    struct Fns<'a>(&'a str, Vec<Edit>, usize);
+    impl<'ast> Visit<'ast> for Fns<'_> {
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if let Some(twin) = named(self.0, f) {
+                let at = crate::sargi::start_of(&f.attrs, f.span());
+                self.1.push((at..at, "#[cfg(not(feature = \"rattle\"))]\n    ".into()));
+                let end = f.span().byte_range().end;
+                self.1.push((end..end, format!("\n\n    // rattle-tr: `for<'a> &'a T: ..` sınırının ilişkili tipi Rattle'da desteklenmiyor; ömür adıyla\n    #[cfg(feature = \"rattle\")]\n    {twin}")));
+                self.2 += 1;
+            }
+        }
+    }
+    /// Alıcının ömrü adlandırılmış ikiz.
+    fn named(text: &str, f: &syn::ImplItemFn) -> Option<String> {
+        if off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains("feature = \"rattle\"")) {
+            return None;
+        }
+        let r = f.sig.receiver()?;
+        let (amp, None) = r.reference.as_ref()? else { return None };
+        // Dönüş tipinde ilişkili tip yoksa sınır olduğu gibi desteklenir.
+        let syn::ReturnType::Type(_, out) = &f.sig.output else { return None };
+        if !toks(out).contains(" as ") {
+            return None;
+        }
+        let base = f.span().byte_range().start;
+        let mut edits: Vec<Edit> = vec![];
+        for p in &f.sig.generics.where_clause.as_ref()?.predicates {
+            let syn::WherePredicate::Type(t) = p else { continue };
+            let Some(l) = &t.lifetimes else { continue };
+            let [syn::GenericParam::Lifetime(a)] = &l.lifetimes.iter().collect::<Vec<_>>()[..] else { return None };
+            if !matches!(&t.bounded_ty, syn::Type::Reference(r) if r.lifetime.as_ref() == Some(&a.lifetime)) {
+                return None;
+            }
+            let whole = p.span().byte_range();
+            let from = l.span().byte_range().end;
+            let named = text[from..whole.end].trim_start().replace(&format!("{} ", a.lifetime), "'r2r ");
+            edits.push((whole, named));
+        }
+        if edits.is_empty() {
+            return None;
+        }
+        let amp = amp.span().byte_range().end;
+        edits.push((amp..amp, "'r2r ".into()));
+        // Dönüş tipindeki adsız ömürler alıcınınki.
+        struct Refs(Vec<usize>);
+        impl<'ast> Visit<'ast> for Refs {
+            fn visit_type_reference(&mut self, r: &'ast syn::TypeReference) {
+                if r.lifetime.is_none() {
+                    self.0.push(r.and_token.span().byte_range().end);
+                }
+                syn::visit::visit_type_reference(self, r);
+            }
+        }
+        let mut refs = Refs(vec![]);
+        refs.visit_type(out);
+        edits.extend(refs.0.into_iter().map(|p| (p..p, "'r2r ".to_string())));
+        match f.sig.generics.lt_token {
+            Some(lt) => {
+                let p = lt.span().byte_range().end;
+                edits.push((p..p, "'r2r, ".into()));
+            }
+            None => {
+                let p = f.sig.ident.span().byte_range().end;
+                edits.push((p..p, "<'r2r>".into()));
+            }
+        }
+        // Belge yorumları özgün yöntemde kalır; öbür öznitelikler kopyalanır.
+        let start = f.attrs.iter().filter(|a| a.path().is_ident("doc")).map(|a| a.span().byte_range().end).max().unwrap_or(base);
+        let end = f.span().byte_range().end;
+        let edits = edits.into_iter().map(|(r, n)| (r.start - start..r.end - start, n)).collect();
+        Some(apply(&text[start..end], edits).trim_start().to_string())
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut v = Fns(t, vec![], 0);
+        v.visit_file(&ast);
+        n += v.2;
+        let edits = v.1;
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("`for<'a> &'a T` sınırlı yöntem ömür adıyla yazılamadı"));
+    }
+    Some(Ok(format!("`for<'a> &'a T` sınırlı {n} yöntem Rattle'da ömür adıyla")))
+}
+
+/// Rattle'ın std'sinde olmayan `std::os` modülleri (`rattle/library/std/src/os`: fd, linux::{fs, net}, raw,
+/// unix::{ffi, fs, io, net, prelude}).
+fn missing_os(path: &str) -> bool {
+    let p = path.replace(' ', "");
+    let p = p.trim_start_matches("::");
+    ["std::os::unix::thread", "std::os::unix::process", "std::os::linux::process", "std::os::linux::thread", "std::os::linux::raw"]
+        .iter()
+        .any(|m| p.strip_prefix(m).is_some_and(|r| r.is_empty() || r.starts_with("::")))
+}
+
+/// `#[cfg(unix)] mod unix { use std::os::unix::thread::{JoinHandleExt, RawPthread}; impl JoinHandleExt for .. }`
+/// (crossbeam-utils): modül Rattle'ın std'sinde yok; onu içe aktaran iç modül Rattle'da kapanır.
+fn missing_os_modules(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    fn uses_missing(t: &syn::UseTree, at: &str) -> bool {
+        match t {
+            syn::UseTree::Path(p) => uses_missing(&p.tree, &format!("{at}{}::", p.ident)),
+            syn::UseTree::Group(g) => g.items.iter().any(|t| uses_missing(t, at)),
+            syn::UseTree::Name(n) => missing_os(&format!("{at}{}", n.ident)),
+            syn::UseTree::Rename(r) => missing_os(&format!("{at}{}", r.ident)),
+            syn::UseTree::Glob(_) => missing_os(at.trim_end_matches("::")),
+        }
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let mut edits: Vec<Edit> = vec![];
+        for it in items {
+            let syn::Item::Mod(m) = it else { continue };
+            let Some((_, inner)) = &m.content else { continue };
+            if off_in_rattle(&m.attrs) || !inner.iter().any(|i| matches!(i, syn::Item::Use(u) if !off_in_rattle(&u.attrs) && uses_missing(&u.tree, ""))) {
+                continue;
+            }
+            let at = crate::sargi::start_of(&m.attrs, m.span());
+            edits.push((at..at, "#[cfg(not(feature = \"rattle\"))] // rattle-tr: kullandığı `std::os` modülü Rattle'da yok\n".into()));
+            n += 1;
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("Rattle'da olmayan `std::os` modülünü kullanan modül kapatılamadı"));
+    }
+    Some(Ok(format!("Rattle'da olmayan `std::os` modülünü kullanan {n} modül kapalı")))
+}
+
+/// `impl<T: ?Sized + Drop> Index<usize> for DetectDrop<T>` (pin-project-lite): Rattle'da her tip `Drop`, bu sınır
+/// yazılamaz. Yalnız `Drop`'u elle yazılmış tipi ayırmaya yarar; Rattle'da kapanır.
+fn drop_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let mut n = 0;
+    for (_, t) in &mut texts {
+        let Ok(ast) = syn::parse_file(t) else { continue };
+        let mut items = vec![];
+        items_deep(&ast.items, &mut items);
+        let mut edits: Vec<Edit> = vec![];
+        for it in items {
+            let syn::Item::Impl(i) = it else { continue };
+            let bounded = |b: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| b.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == "Drop")));
+            if off_in_rattle(&i.attrs) || !i.generics.type_params().any(|p| bounded(&p.bounds)) {
+                continue;
+            }
+            let at = crate::sargi::start_of(&i.attrs, i.span());
+            edits.push((at..at, format!("{RUST} // rattle-tr: Rattle'da her tip `Drop`, sınır olarak yazılamıyor\n    ")));
+            n += 1;
+        }
+        *t = apply(t, edits);
+    }
+    if n == 0 {
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("`Drop` sınırlı impl kapatılamadı"));
+    }
+    Some(Ok(format!("{n} `Drop` sınırlı impl Rattle'da kapalı")))
+}
+
+/// E0310 "the parameter type `T` may not live long enough": önerilen `: 'static`.
+fn static_bound(dir: &Path, m: &serde_json::Value) -> Option<crate::sargi::Fix> {
+    if m.get("code")?.get("code")?.as_str()? != "E0310" {
+        return None;
+    }
+    let s = m.get("children")?.as_array()?.iter().flat_map(|c| c.get("spans").and_then(|s| s.as_array()).cloned().unwrap_or_default()).find(|s| {
+        s.get("suggested_replacement").and_then(|x| x.as_str()).is_some_and(|x| x.contains("'static"))
+    })?;
+    let at = (s.get("byte_start")?.as_u64()? as usize, s.get("byte_end")?.as_u64()? as usize);
+    let new = s.get("suggested_replacement")?.as_str()?.replace("'static", "'static + ::core::any::Any");
+    Some((dir.join(s.get("file_name")?.as_str()?), at, new))
+}
+
 fn lasting_tables(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
     if before[li].1.contains("macro_rules! __r2r_tablo") {
         return None;
@@ -537,9 +986,32 @@ fn lasting_tables(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -
     // Önce Rattle biçimi Rust'ta denenir (`'static` tip parametresi, `Sync` tablo).
     let trial = format!("extern crate std as __r2r_deneme;\n{}", mac("", &TABLE_ARM.replace("__r2r_std", "__r2r_deneme")));
     let failed = Some(Err("genel tipli kalıcı tablo saklanan biçime çevrilemedi"));
-    if !attempt(&with(trial)) {
-        return failed;
+    if !attempt(&with(trial.clone())) {
+        // Tabloyu kuran fonksiyonların tip parametresi `'static` istiyor olabilir (bytes'ın özel `owned_clone<T>`'si):
+        // rustc'nin önerdiği yerlere yazılır.
+        let dir = before[li].0.parent()?.parent()?.to_path_buf();
+        write_all(&with(trial.clone()));
+        crate::sargi::follow(&dir, &|m| static_bound(&dir, m));
+        for (f, t) in &mut texts {
+            *t = fs::read_to_string(f).unwrap_or_default();
+        }
+        texts[li].1 = texts[li].1.replacen(&trial, "", 1);
+        let again = {
+            let mut x = texts.clone();
+            let h = crate::kuresel::header_end(&x[li].1);
+            x[li].1.insert_str(h, &trial);
+            x
+        };
+        if !attempt(&again) {
+            return failed;
+        }
     }
+    let with = |head: String| {
+        let mut x = texts.clone();
+        let h = crate::kuresel::header_end(&x[li].1);
+        x[li].1.insert_str(h, &head);
+        x
+    };
     let head = format!(
         "// rust2rattle: Rattle genel tipli değeri `'static` ödünç veremiyor; tablo her tip için bir kez kurulup saklanır.\n{}{}",
         mac(RUST, "($t:ty, ($($g:ty),*), $e:expr) => { &$e };"),
@@ -1182,5 +1654,13 @@ mod proof_tests {
         assert!(hits("trait P<I> { fn a<G>(self, g: G) where Self: core::marker::Sized, G: P<I> {} }"));
         assert!(hits("trait P { fn a<G: x::P>(self, g: G) {} }"));
         assert!(!hits("trait P { fn a<G: Q>(self, g: G) where Self: P {} }"));
+    }
+
+    #[test]
+    fn hidden_constructor_is_closed() {
+        let v: HashSet<String> = ["T::A".to_string()].into();
+        let n = |s: &str| hidden_constructor_edits(s, &v).len();
+        assert_eq!(n("impl<X> T<X> { #[doc(hidden)] pub fn c() -> K<X> { K::I(T::A) } }"), 1);
+        assert_eq!(n("impl<X> T<X> { pub fn c() -> K<X> { K::I(T::A) } #[doc(hidden)] fn d(x: X) -> Self { T::A(x) } }"), 0);
     }
 }

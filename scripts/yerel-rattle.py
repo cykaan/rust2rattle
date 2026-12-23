@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Çevrilmiş bir crate'i sunucusuz, bazel'siz gerçek Rattle derleyicisiyle derler; `--test` ile testlerini de çalıştırır.
+
+  yerel-rattle.py <crate dizini> [--kayit <rattle-tr>/kutuphaneler] [--derleyici <dizin>] [--rattle <rattle-tr>/rattle] [--test] [--ham]
+
+<derleyici>: scripts/derleyici-paketi.sh çıktısının açılmış hâli (rattle, std/). <rattle>: std ve test sürücüsünün
+kaynağı, derleyiciyle aynı commit'ten (nesneleri bir kez üretilip önbelleğe konur). `--kanit`: `.kanitli` hedefinin
+teoremi denetlenir (yerel-mantik.py'nin çıktısıyla); testlerin ve programın kanıtı (verdict) yapılmaz. Kod en basit üreticiyle (`--baseline`) derlenir, yavaş çalışır; süre testleri yanıltır.
+Bir projenin (uygulama) paketi de verilebilir: `yerel-rattle.py proje/crates/x`.
+"""
+import argparse, atexit, hashlib, os, re, shutil, subprocess, sys, tempfile, time
+ap = argparse.ArgumentParser()
+ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', '/home/claude/derleyici'))
+ap.add_argument('--rattle', default=os.environ.get('RATTLE_KAYNAK', '/home/claude/src/rattle-tr/rattle'))
+ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözleşme, teorem, tip denetimi (önce yerel-mantik.py)')
+ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
+ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
+ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
+ap.add_argument('--sure', default='60')
+ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
+A = ap.parse_args()
+KAYIT = A.kayit if A.kayit.endswith('kutuphaneler') or not A.kayit else os.path.join(A.kayit, 'kutuphaneler')
+R = os.path.join(A.derleyici, 'rattle'); STD = os.path.join(A.derleyici, 'std/external/rattle+/library')
+ONB = os.path.join(A.derleyici, 'onbellek'); os.makedirs(ONB, exist_ok=True)
+GECICI = tempfile.mkdtemp(prefix='yerel_'); atexit.register(shutil.rmtree, GECICI, True)
+
+def hedefler(d):
+    """BUILD.bazel'deki rattle_library'ler."""
+    out = []
+    class G(dict):
+        def __missing__(self, k):
+            return lambda *a, **kw: out.append((k, kw))
+    exec(open(os.path.join(d, 'BUILD.bazel')).read(), G(glob=lambda *a, **k: [], load=lambda *a: None, package=lambda **k: None, True_=True))
+    kws = [kw for k, kw in out if k == 'rattle_library']
+    if A.zorla and kws and not any(k['name'].endswith('.kanitli') for k in kws):
+        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', []))
+        if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
+        kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]
+        kws.append(kw)
+    return kws
+
+def kaynak_ozeti(d):
+    h = hashlib.sha256()
+    for r, ds, fs in os.walk(d):
+        ds[:] = sorted(x for x in ds if x not in ('target', '.git'))
+        for f in sorted(fs):
+            if f.endswith(('.rs', '.rt', '.bazel', '.md')):
+                h.update(f.encode()); h.update(open(os.path.join(r, f), 'rb').read())
+    return h.hexdigest()
+
+def kosul(kw, d, test=False):
+    ad = kw.get('crate_name') or kw['name'].split('.')[0]
+    w = ['--crate-name', ad]
+    for f in kw.get('crate_features', []): w += ['--feature', f'{ad}/{f}']
+    if kw.get('debug_assertions') is False: w += ['--no-debug-assertions', ad]
+    if kw.get('crate_edition'): w += ['--edition', f"{ad}/{kw['crate_edition']}"]
+    for k, v in kw.get('crate_env', {}).items(): w += ['--env', f'{ad}/{k}={v}']
+    return w + (['--tests'] if test else [])
+
+yapilan = {}
+def kos(adim, w, cikti, d, kok, ek=()):
+    komut = [R, adim, *w, '--threads', '2', '--output', cikti, *ek, kok]
+    p = subprocess.run(komut, cwd=d, capture_output=True, text=True, errors='replace')
+    return p.returncode, p.stdout + p.stderr
+
+def arayuz(etiket, d):
+    """Bir bağımlılığın (.rti, .rtc) yolu; gerekirse üretilir."""
+    m = re.match(r'@rattle//library/(\w+)', etiket)
+    if m: return f'{STD}/{m[1]}/{m[1]}'
+    if etiket.startswith('@rattle_kutuphaneler//'):
+        e = etiket.split('//', 1)[1]; yol, _, ad = e.partition(':'); dd = os.path.join(KAYIT, yol)
+    elif etiket.startswith('//'):
+        e = etiket[2:]; yol, _, ad = e.partition(':'); kok = d
+        while not os.path.exists(os.path.join(kok, 'MODULE.bazel')) and kok != '/': kok = os.path.dirname(kok)
+        dd = os.path.join(kok, yol)
+    else: dd, ad = d, etiket.lstrip(':')
+    hs = hedefler(dd); kw = next((h for h in hs if h['name'] == (ad or os.path.basename(yol))), None) or hs[0]
+    if (dd, kw['name']) in yapilan: return yapilan[dd, kw['name']]
+    b = bagimliliklar(kw, dd)
+    oz = hashlib.sha256((kaynak_ozeti(dd) + kw['name'] + ''.join(ozet(x) for x in b)).encode()).hexdigest()[:20]
+    o = os.path.join(ONB, f"{kw['name']}-{oz}")
+    if not os.path.exists(o + '.rti'):
+        k, c = kos('interface', kosul(kw, dd), o + '.rti', dd, kw['root'], [*secenek(b), '--codegen-output', o + '.rtc'])
+        if k: print(f"BAĞIMLILIK {kw['name']} düştü:"); yaz(c); sys.exit(2)
+    yapilan[dd, kw['name']] = o; alt[o] = b; nesne_kaynagi[o] = (kw, dd, b)
+    return o
+def ozet(o): return hashlib.sha256(open(o + '.rti', 'rb').read()).hexdigest()
+alt = {}
+def bagimliliklar(kw, d):
+    """Doğrudan ve dolaylı bütün bağımlılıklar, alttakiler önce; std'nin altındakiler de."""
+    out = []
+    def ekle(o):
+        for x in alt.get(o, []): ekle(x)
+        if o not in out: out.append(o)
+    for x in kw.get('deps', []):
+        o = arayuz(x, d)
+        if o == f'{STD}/std/std':
+            for y in STDALT: ekle(f'{STD}/{y}/{y}')
+        ekle(o)
+    return out
+STDALT = os.environ.get('RATTLE_STD', 'core').split(',')
+def secenek(b):
+    s = []
+    for x in b: s += ['--interface', x + '.rti']
+    for x in b: s += ['--codegen-interface', x + '.rtc']
+    return s
+def yaz(c):
+    if A.ham: print(c); return
+    gor = set(); ls = c.split('\n')
+    for i, l in enumerate(ls):
+        if l.startswith('error'):
+            y = next((x.split('--> ')[1].strip() for x in ls[i+1:i+4] if '-->' in x), '')
+            s = next((x.split('|', 1)[1].strip()[:110] for x in ls[i+1:i+6] if re.match(r'\s*\d+ \|', x)), '')
+            if (y, l) not in gor: gor.add((y, l)); print(f'  {y} | {l[7:190]}\n      {s}')
+
+
+STDSIRA = {'core': [], 'os': ['core'], 'access': ['core', 'os'], 'heap': ['core', 'access', 'os'], 'global': ['core'], 'alloc': ['core', 'global'], 'std': ['core', 'access', 'alloc', 'global', 'heap', 'os']}
+def std_nesneleri():
+    out = []
+    for n, alti in STDSIRA.items():
+        o = os.path.join(ONB, f'std_{n}.rto'); out.append(o)
+        if not os.path.exists(o):
+            k, c = kos('object', ['--baseline', '--crate-name', n, '--library-crates', ','.join(STDSIRA)], o, A.rattle, f'library/{n}/src/lib.rt', secenek([f'{STD}/{x}/{x}' for x in alti]))
+            if k: print(f'std ({n}) derlenmedi:'); yaz(c); sys.exit(2)
+    return out
+
+nesne_kaynagi = {}
+def nesne(o):
+    """Bağımlılığın makine kodu (`o`: arayüzünün yolu)."""
+    r = o + '.rto'
+    if not os.path.exists(r):
+        kw, dd, b = nesne_kaynagi[o]
+        k, c = kos('object', ['--baseline', *kosul(kw, dd)], r, dd, kw['root'], secenek(b))
+        if k: print(f"BAĞIMLILIK {kw['name']} (kod) düştü:"); yaz(c); sys.exit(2)
+    return r
+
+def testler(kw, d, b):
+    w = kosul(kw, d, True); o = os.path.join(GECICI, 'test')
+    for adim, uz, ek in [('interface', '.rti', ['--codegen-output', o + '.rtc']), ('test-list', '.list', []), ('object', '.rto', ['--baseline'])]:
+        k, c = kos(adim, w, o + uz, d, kw['root'], [*ek, *secenek(b)])
+        if k: print(f'test ({adim}) düştü:'); yaz(c); return 1
+    if not os.path.getsize(o + '.list'): print(f"{kw['name']}: test yok"); return 0
+    alt_std = [f'{STD}/core/core', f'{STD}/std/std']; nesneler = [*std_nesneleri(), *[nesne(x) for x in b if not x.startswith(STD)], o + '.rto']
+    exe = []
+    for h in ('plain', 'with_io'):
+        e = f'{o}_{h}'; exe.append(e)
+        k, c = kos('object', ['--baseline', '--crate-name', f'{h}_h'], e + '.rto', A.rattle, f'bazel/harness/{h}.rt', secenek([*alt_std, *[x for x in b if x not in alt_std], o]))
+        if not k:
+            p = subprocess.run([R, 'link', '--unproved', '--crate-name', f'{h}_h', '--output', e, *nesneler, e + '.rto'], capture_output=True, text=True, errors='replace'); k, c = p.returncode, p.stdout + p.stderr
+        if k: print(f'test sürücüsü ({h}) düştü:'); yaz(c); return 1
+    p = subprocess.run(['bash', os.path.join(A.rattle, 'bazel/run_tests.sh'), *exe, o + '.list', A.sure], cwd=d, capture_output=True, text=True, errors='replace')
+    ls = (p.stderr + p.stdout).split('\n')
+    kotu = [l for l in ls if l.strip() and not l.startswith(('ok ', 'ignored '))]
+    print('\n'.join(ls if A.ham else kotu[-40:]))
+    return p.returncode
+
+K = os.path.join(A.derleyici, 'kanit')
+def kanit_adimi(adim, kw, d, b, alt_soz, cikti, ek):
+    m = open(f'{K}/secenekler').read().split('\n')
+    os.makedirs(os.path.dirname(cikti), exist_ok=True)
+    w = [*kosul(kw, d), '--threads', '2', '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
+    if adim != 'typing': w += [*secenek(b), *[y for x in alt_soz for y in ('--contracts', x)], *ek, '--untracked', kw['root']]
+    else: w += [*[y for x in alt_soz for y in ('--contracts', x)], *ek]
+    p = subprocess.run([R, adim, *w], cwd=d, capture_output=True, text=True, errors='replace')
+    shutil.rmtree(cikti + '.cache', True)  # yalnız aynı adım yinelenirse işe yarar, crate başına ~90 MB
+    return p.returncode, p.stdout + p.stderr
+def antt(kw, d, kok, sec, sec2=None):
+    out = []
+    for r, _, fs in os.walk(os.path.join(d, kok)):
+        for f in sorted(fs):
+            y = os.path.relpath(os.path.join(r, f), os.path.join(d, kok))
+            if f.endswith('.antt') and (sec2 is None or sec2(y)): out += [sec, f"{'../proofs/' if kok == 'proofs' and sec == '--antt' and sec2 else ''}{y}={d}/{kok}/{y}"]
+    return out
+def sozlesme(o):
+    """Bağımlılığın sözleşmesi ve onun altındakiler (std hepsinin altında)."""
+    if o.startswith(STD): return f"{K}/{os.path.basename(o)}.contracts"
+    kw, d, b = nesne_kaynagi[o]; c = f'{o}.contracts'
+    if not (os.path.exists(c) and os.path.exists(c + '.tamam')):
+        ek = antt(kw, d, 'specs', '--antt') + antt(kw, d, 'proofs', '--antt', lambda y: y == 'Impls.antt' or y.startswith('Impls/'))
+        k, m = kanit_adimi('contracts', kw, d, b, altlar(kw, d), c, ek)
+        if k: print(f"{kw['name']}: sözleşme DÜŞTÜ (çıkış {k})"); yaz(m); sys.exit(2)
+        open(c + '.tamam', 'w')
+    return c
+def altlar(kw, d):
+    return [f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in bagimliliklar(kw, d) if not x.startswith(STD)]  # dolaylılar da
+def otomatik():
+    if not A.otomatik: return []
+    y = os.path.join(GECICI, 'Lib.antt'); open(y, 'w').write('pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n')
+    return ['--antt', f'Lib.antt={y}']
+def hedef_yaz(kw, d):
+    y = os.path.join(d, 'BUILD.bazel'); s = open(y).read()
+    if '.kanitli"' in s: return
+    s = s.replace("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n", '\n')
+    L = lambda a, xs: f"    {a} = [\n" + ''.join(f'        "{x}",\n' for x in xs) + '    ],\n' if xs else ''
+    ek = ''.join(f'    {a} = {kw[a]!r},\n'.replace("'", '"') for a in ('crate_edition', 'debug_assertions', 'crate_env') if a in kw)
+    s = s.rstrip() + f"""\n\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez). yerel-rattle.py --kanit ile geçti.
+rattle_library(
+    name = "{kw['name']}",
+    const_eval = True,
+{L('crate_features', kw.get('crate_features', []))}{ek}    root = "{kw['root']}",
+    visibility = ["//visibility:public"],
+{L('deps', kw.get('deps', []))})
+"""
+    open(y, 'w').write(s); print(f'  hedef yazıldı: {y}')
+def kanitla(kw, d):
+    b = bagimliliklar(kw, d); t = time.time(); o = arayuz(':' + kw['name'], d); c = sozlesme(o); alt_soz = altlar(kw, d)
+    k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', antt(kw, d, 'proofs', '--antt') or otomatik())
+    if not k:
+        hepsi = list(dict.fromkeys([f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in b if not x.startswith(STD)] + [c]))
+        k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem'])
+    print(f"{kw['name']}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
+    if k: yaz(m)
+    elif A.yaz: hedef_yaz(kw, d)
+    # Her biri yüzlerce MB. Kayıtta başka bir crate'in kullandığı sözleşme kalır (onun altındakiler de bunu okur).
+    ad = '//' + os.path.basename(d) + ':'; kullanan = KAYIT and any(ad in open(os.path.join(KAYIT, x, 'BUILD.bazel')).read() for x in os.listdir(KAYIT) if os.path.exists(os.path.join(KAYIT, x, 'BUILD.bazel')))
+    for f in (f'{o}.theorem', f'{o}.typing') if kullanan else (f'{o}.theorem', f'{o}.typing', c, c + '.tamam', c + '.below', c + '.layouts', c + '.records'):
+        if os.path.isfile(f): os.remove(f)
+    return k
+
+d = os.path.abspath(A.crate); son = 0
+if A.kanit:
+    kw = next((h for h in hedefler(d) if h['name'].endswith('.kanitli')), None)
+    if not kw: print(f'{os.path.basename(d)}: kanıt hedefi yok'); sys.exit(0)
+    sys.exit(1 if kanitla(kw, d) else 0)
+kw = next(h for h in hedefler(d) if not h['name'].endswith('.kanitli'))
+b = bagimliliklar(kw, d)
+for test in ([False, True] if A.test else [False]):
+    t = time.time(); o = os.path.join(GECICI, 'son')
+    k, c = kos('bodies', kosul(kw, d, test), o + '.rtb', d, kw['root'], [*secenek(b), '--export-output', o + '.rtg'])
+    print(f"{kw['name']}{' (testleriyle)' if test else ''}: {'DERLENİR' if k == 0 else 'düştü'} ({time.time()-t:.0f} sn)"); son |= k
+    if k: yaz(c)
+    elif test: son |= testler(kw, d, b)
+sys.exit(1 if son else 0)

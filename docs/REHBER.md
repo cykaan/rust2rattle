@@ -239,17 +239,46 @@ kapıya verebilir. `include_str!`/`include_bytes!` ile gömülen dosya Rattle'da
 programın `path = ..` ile bağlandığı kendi kütüphaneleri de programın parçasıdır; tiplerinde dış kütüphane tipi tutan
 (rapier'li fizik) köprüyle girer.
 
-22 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü (uygulamalar **gerçek Rattle'da henüz
-derlenmedi**; kullandıkları serde_json ve toml derlendi):
+**Gerçek Rattle'da (23 Aralık 2026, kanıtsız):** dört uygulamanın on iki parçası da derleniyor ve testleri derleniyor.
+Onunun Rattle testleri çalıştı ve geçti (aşağıdaki sayılar). Tellforge'un `physics` ile `factory` parçaları köprüyle
+Rust'a (rapier) bağlandığı için testleri sunucusuz çalıştırılamıyor; bu hâlleri Rattle'da henüz çalıştırılmadı. Sunucuda
+(ölçüm 9) brug, kımıltı, fl0wers-core ve Tellforge'un beş parçası geçti; kalanlar yerel derleyiciyle (`yerel-rattle.py`).
 
-| Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
+| Uygulama | Çekirdeğin payı | Rust testleri | Gerçek Rattle'da geçen testler |
 |---|---|---|---|
-| kımıltı | %95 (28.445 / 29.753 satır) | 174 geçiyor; 63 örneğin çıktısı aslıyla birebir aynı | 8 |
-| Tellforge fabrikası / açıcısı / oyuncu kütüphanesi | %94 / %100 / %99 | 253 testin 252'si; biri kopyalanan `toml_edit`'te telif satırı arıyor | fabrika 24, açıcı 2 |
-| brug | %94 | 25 / 25 | 16; kapıya gerçek `git` bağlanınca 25 / 25 |
-| fl0wers-core / cli / mcp | %95 / %92 / %87 | 277 / 277 | 180 (aşağıdaki kütüphanelerle) |
+| kımıltı | %99 (29.668 / 29.745 satır) | 174 / 174; karşılaştırılan 50 örneğin çıktısı aslıyla birebir aynı | 10 |
+| Tellforge anim / format / nav / open / players/common | %100, son parça %99 | 253 testin 251'i; biri kopyalanan `toml_edit`'te telif satırı arıyor, öteki 8 ms süre sınırı (aslı da aynı makinede 8,3 ms ile kalıyor) | 7 / 8 / 22 / 2 / 171 |
+| Tellforge factory / physics | %95 / köprü | yukarıdaki sayının içinde; physics köprüden geçerek 6 / 6 | derleniyor, çalıştırılmadı |
+| brug | %94 | 25 / 25 | 16 |
+| fl0wers-core / cli / mcp | %99 / %88 / %92 | 277 / 277 | 144 / 15 / 19 |
 
-Bu araçla çevrilen `miniz_oxide`, `earcutr`, `adler2`, `crc32fast` ve `flate2` kayda girerse fl0wers %99 / %92 / %92 olur.
+Rust'takinden az test geçmesi hata değil, kapalı testtir: gerçek ağı, dosyayı ya da Rust'ta kalan kütüphaneyi isteyen test
+Rattle'da kapanır (fl0wers-core'da 90 test: harita okuyucusu). fl0wers-cli'nin payı, mcp'den aldığı ağ dosyaları
+artık onun da satırı sayıldığı için %92'den indi.
+
+**Programın kendisi Rattle'da (23 Aralık 2026, kanıtsız, yerel derleyici):** `port` artık `main.rs`'i Rattle'da da programa
+bağlar ve BUILD'e `rattle_binary` (`<ad>_program`) yazar; bazel'siz derlemek için `scripts/yerel-ikili.py`. Bazel hedefi
+henüz denenmedi. Aşağıdaki kütüphaneler kayda girmiş gibi, yerel bir kayıt kopyasıyla ölçüldü:
+
+- **kımıltı:** kapı kalmadı, program bütünüyle Rattle. 64 örnekten 50'si sonuç üretti (öbürleri iki sürümde de aynı hatayı
+  verir ya da girdisi yok): 34'ünün bütün çıktısı bayt bayt aynı, 16'sında `.glb`'deki yüz binlerce sayıdan en çok 88'i
+  farklı (en büyük fark 2e-9); PNG ve GIF hepsinde aynı. MP3'ten tempo aynı. Ağır örneklerde Rust'tan ~1,4 kat yavaş.
+- **fl0wers-cli:** 13 haritada `.glb`, PNG ve ekran çıktısı bayt bayt aynı. Ağdan indirme
+  kapıda; fotoğraftan açıklık bulma (JPEG, aşamalı JPEG, PNG) üç dosyada aynı (zune-jpeg 0.4.21). Rust'tan ~1,6 kat hızlı, ama Rust sürümü boyut için derleniyor (`opt-level = "z"`).
+- **fl0wers-mcp:** 15 iletilik bir oturumda yanıtlar (süre yazısı hariç) ve üretilen 26 dosya bayt bayt aynı; ağ isteyen
+  seçenekler kapalıyken. Bağlı olmayan kapı, `Result<_, String>` dönen işte programı durdurmaz, hata döndürür.
+- **brug:** derleniyor, clap olmadığı için ilk satırda duruyor.
+
+Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),
+nanomp3-core (4), nanomp3 (3), sys-locale (3), zune-core (testi yok).
+
+**quick-xml 0.42** (`port --serdesiz`, elle değişiklik yok) gerçek Rattle'da derleniyor ve 245 testinin 245'i geçiyor
+(kanıtsız). Kayda girince fl0wers-core'un kapalı 90 testi açılıyor: yerel bir kayıt kopyasıyla core 234, cli 16, mcp 20 test
+geçti. `--serdesiz`: isteğe bağlı serde kısmı açılmaz, özellik Rattle'da kapalı kalır. Fark: Rattle'ın `io::Error`'ı
+içindeki hatayı geri vermediği için okuyucudan gelen kodlama hatası `Error::Encoding` yerine `Error::Io` olur.
+
+Programlarda ek olarak (`surum.rs`, `uygulama.rs`, `dizi.rs`): istenen kütüphane sürümü kayıttakine eşitlenir; `#[path]` ile
+başka crate'ten alınan dosya kopyalanır; 128 turu aşan `json!` açılır; açık alanlı yapılar köprüden bayta çevrilip geçer.
 
 Sınır: binlerce satırlık tek bir fonksiyon kabuğa düşerse inceltme çok yavaş (parça başına ~12 sn). `--no-thin` ile
 atlanabilir.

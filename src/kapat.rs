@@ -183,9 +183,29 @@ fn dev_only(manifest: &Path) -> HashSet<String> {
         .collect()
 }
 
+/// Rattle'da dilimde `const`, metinde değil: `split_at` (quick-xml'in `trim_xml_start`'ı).
+fn text_non_const_fns(rattle: &Path) -> HashSet<String> {
+    let text = fs::read_to_string(rattle.join("rattle/library/core/src/str.rt")).unwrap_or_default();
+    let consts = const_fn_names(&text);
+    text.lines()
+        .filter_map(|l| l.trim_start().strip_prefix("pub fn "))
+        .map(|l| l.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect::<String>())
+        .filter(|n| !n.is_empty() && !consts.contains(n))
+        .collect()
+}
+
+/// `start` satırındaki fonksiyonun parametrelerinde metin var, dilim yok.
+fn takes_text(text: &str, start: usize) -> bool {
+    let sig: String = text.lines().skip(start - 1).take(12).filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join(" ");
+    let Some(i) = sig.find("fn ") else { return false };
+    let sig = sig[i..].split("->").next().unwrap_or("").split('{').next().unwrap_or("");
+    sig.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == "str") && !sig.contains("&[") && !sig.contains(" [")
+}
+
 /// Rattle derlemesi için yukarıdaki iki değişikliği yapar; ne yapıldığını satır satır verir.
 pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> Vec<String> {
     let lib_const = library_const_fns(rattle);
+    let text_only = text_non_const_fns(rattle);
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
@@ -211,6 +231,30 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
         for (_, t, _) in &parsed {
             own_const.extend(const_fn_names(t));
         }
+        // `const`'suz kalan fonksiyonu çağıran `const fn` de `const` kalamaz (`trim_xml` → `trim_xml_start`).
+        loop {
+            let mut lost = HashSet::new();
+            for (_, text, ast) in &parsed {
+                let mut fns = Fns(vec![]);
+                fns.visit_file(ast);
+                for (is_const, name, start, _, calls) in fns.0 {
+                    let bad = |n: &String| !own_const.contains(n) && (!lib_const.contains(n) || text_only.contains(n) && takes_text(text, start));
+                    if is_const && own_const.contains(&name) && calls.iter().any(bad) {
+                        lost.insert(name);
+                    }
+                }
+            }
+            // Aynı adlı başka bir `const fn` kitaplıkta varsa ad `const` sayılmaya devam eder; yalnız kendi adları düşer.
+            if lost.is_empty() {
+                break;
+            }
+            own_const.retain(|n| !lost.contains(n));
+        }
+        // `use pretty_assertions::..` satırları kapandıysa (`ayikla::drop_pretty_assertions`) test std makrosuyla açık kalır.
+        let mut missing = missing;
+        if parsed.iter().any(|(_, t, _)| t.contains("rattle-tr: std'nin makrosu yeter")) {
+            missing.remove("pretty_assertions");
+        }
         let mut touched = false;
         for (f, text, ast) in &parsed {
             let rel = f.strip_prefix(root).unwrap_or(f).display().to_string();
@@ -232,7 +276,7 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
                 }
                 let bad: Vec<&String> = calls
                     .iter()
-                    .filter(|n| !lib_const.contains(*n) && !own_const.contains(*n))
+                    .filter(|n| !own_const.contains(*n) && (!lib_const.contains(*n) || text_only.contains(*n) && takes_text(text, start)))
                     .collect();
                 if bad.is_empty() {
                     continue;

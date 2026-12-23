@@ -165,21 +165,32 @@ undefined behaviour, went through with no hand-written contracts.
 | glam | yes | yes | yes | SIMD and pointer casts gated |
 | rustc-hash | yes | yes | yes | unchanged |
 | indexmap | yes | yes | yes | a small safe reimplementation on `HashMap`, not the real crate |
-| regex | yes | yes | yes | this is regex-lite under the name `regex`: no `bytes`, no `RegexSet`, no `\p{..}` |
-| unicode-ident | yes | (no tests) | | |
+| regex 1.13.2, regex-automata 0.4.19, aho-corasick 1.1.5, smallvec 1.16.7, itertools 0.16.0, earcutr 0.5.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 (7, 197, 130, 52, 4 and 27 tests). This is the real regex, with `bytes`, `RegexSet` and `\p{..}`; SIMD search is off under `rattle`, so it gives the same answers more slowly. `caps["name"]` can't be written there (`Index` can't return `str`): use `caps.name("name")` |
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
 | serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
 | rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type |
 | rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
-| regex-syntax 0.8.12 (the real regex chain) | yes | yes | not yet | aho-corasick, regex-automata and regex 1.x port too; their Rattle builds wait for the next compiler build |
-| base64 0.23.1 | yes | yes | not yet | `simd-unsafe` left off |
 | scopeguard | yes | yes | not yet | |
 | hashbrown 0.17.2, anyhow 1.0.105, log 0.4.35, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
+| heck 0.5.0 | yes | yes | yes | ported with no hand edits; measured 22 Dec 2026 |
+| bytes 1.12.2, http 1.6.0, http-body 1.1.0, futures-channel 0.3.34 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. http: 133 tests pass; one that compares the text of a type's name is off |
+| futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19, proc-macro2 1.0.107, quote 1.0.47 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
+| adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
+| tinyvec 1.13.3, unicode-normalization 0.1.26, percent-encoding 2.3.2, anstyle 1.0.15, anstyle-query 1.1.6, colorchoice 1.0.6, strsim 0.11.1 | yes | yes | yes | ported with no hand edits; proved 23 Dec 2026 on a small machine, with no server. In tinyvec's proved build `count`, `last` and `nth` are the trait's own versions instead of the crate's faster ones, and the `tiny_vec!` macro is not available |
+| quick-xml 0.42.0, simd-adler32 0.3.10, nanomp3 0.2.0, nanomp3-core 0.2.0, jpeg-decoder 0.3.2, sys-locale 0.3.2 | yes | yes | yes | ported with no hand edits; measured and proved 23 Dec 2026 (245, 7, 3, 4, 5 and 3 tests). quick-xml has no `serde` feature under `rattle` (`port --serdesiz`), and jpeg-decoder runs without `rayon` |
+| png 0.18.1 | yes | yes (22) | own code only | its own code passes the prover; the full proof waits on flate2 and miniz_oxide, which have three places left that need a hand proof |
+| unicode-ident 1.0.27, fdeflate 0.3.7, zune-core 0.4.12, utf8parse 0.2.2, clap_lex 1.1.2, form_urlencoded 1.2.3, is_terminal_polyfill 1.70.2, chacha20 0.10.2, thiserror 2.0.21, itoa 1.0.19, zmij, equivalent 1.0.3 | yes | none to run in Rattle | yes | ported with no hand edits; proved 23 Dec 2026 |
+| miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
+| syn 3.0.10, semver 1.0.28, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
+| url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
+| idna_adapter 1.1.0, idna_mapping 1.1.0, anstream 1.0.1, unicode-bidi 0.3.18 | yes | not run | not yet | measured 23 Dec 2026. anstream can't write to a `dyn Write` under `rattle`, so its test doesn't build there; unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm |
+| clap 4.6.10, clap_builder 4.6.10 | yes | yes (79) | not yet | ported with no hand edits; measured 23 Dec 2026, with the `cargo`, `env` and `string` features. `port` writes out `#[derive(Parser, Args, Subcommand, ValueEnum)]`, so a program's command line code runs in Rattle too: brug built as a Rattle program prints the same help, errors and suggestions as its Rust build, byte for byte, on 16 command lines |
+| lock_api, errno | no | | | lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
-| thiserror 2.0.21, chacha20, foldhash, getrandom, lazy_static, zmij | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
+| foldhash, getrandom, lazy_static | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 51 crates so far, live in
+The ported libraries, 101 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).
@@ -188,8 +199,8 @@ at first and now port with no hand edits (serde_core: serde_json output identica
 
 - **The real regex.** Until December the table's `regex` was regex-lite under another name. aho-corasick 1.1.5,
   regex-syntax 0.8.12, regex-automata 0.4.19 and regex 1.13.2 now port with no bridge and no edits to regex's
-  own source; their Rust tests pass unchanged after the port (163, 149, 208 and 7). regex-syntax has compiled
-  and passed its tests in Rattle; the other three are waiting for the next compiler build.
+  own source; their Rust tests pass unchanged after the port (163, 149, 208 and 7), and since 23 December all
+  four compile and pass their tests in Rattle too.
 - **serde_core.** Rattle has no single generic `Cow<T>` or `Box<T>`, only one type per form (`CowStr`,
   `CowSlice`, `BoxPath` and so on), and serde writes its impls with a macro. `port` opens the crate's own
   `macro_rules!` and splits each generic impl into those forms. The result writes and reads JSON exactly like
@@ -222,7 +233,7 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 - `check` lists what Rattle will reject before you build Rattle's compiler (which takes hours).
 - `shell` moves code that depends on other crates or the OS into a separate `*_kabuk.rs` file.
   Rattle treats that file as foreign code; the rest stays plain Rust that Rattle can compile and prove.
-- `expand` replaces `thiserror` and `serde` derives with the code they generate, since Rattle has no proc macros.
+- `expand` replaces `thiserror`, `serde` and `clap` derives with the code they generate, since Rattle has no proc macros.
 - `cast` writes the target type into `x as *const _` and `x as *mut _`, which Rattle rejects when the
   type is settled later. rust-analyzer supplies the type; a cast that then fails `cargo check` is put
   back. On five popular crates it typed 16 of 27 casts (all of them in itertools and bytes, whose
@@ -367,6 +378,13 @@ feature, writes the Bazel files, and checks the Rust build after every change. A
 Each command also has a Turkish name (`çevir`, `uyum`, `kabukla`, `incelt`, `kopru`, `aç`, `tipyaz`, `betik`).
 The detailed guide is [docs/REHBER.md](docs/REHBER.md) (Turkish).
 
+`scripts/yerel-rattle.py <ported crate> --test` checks one crate with the real Rattle compiler, links its tests and
+runs them, with no Bazel and no server: it takes seconds on two cores. It needs the archive that
+`scripts/derleyici-paketi.sh` makes from a Rattle build. With `--kanit` it checks the crate's proof instead: run
+`scripts/yerel-mantik.py` once first (about two and a half minutes), then a crate takes from ten seconds to three
+minutes in 8 GB of RAM. `--kanit --zorla` also tries a crate that has no proved target, and `--yaz` writes the target
+when the proof passes. typenum, serde_core and what depends on them need more memory than that.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only
@@ -378,14 +396,16 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
 
 - A program is split into a library and a thin `main`. Code that touches the network or a library Rattle doesn't have
   stays in Rust, behind function pointers with the same signatures, and the rest enters Rattle. The program you run is
-  still the one Rust builds. Measured on five applications with rustc only (87 to 100% of
-  their function lines are in the core); the applications themselves aren't compiled in Rattle yet.
+  still the one Rust builds. In four applications
+  (twelve crates) 88 to 100% of the function lines are in the core, not counting one crate that is mostly a bridge. All
+  twelve compile in Rattle itself, without proofs; ten of them ran and passed their Rattle tests. The other two call Rust
+  through the bridge and haven't been run in Rattle yet. Tests that need the network or a Rust-only library are off there.
 - It doesn't write proofs or contracts. It only gets code to the point where Rattle accepts it.
 - `check` and the report match names, not types, so they can be wrong in both directions. The
   Rattle compiler has the final word.
 - Safe stand-ins for known `unsafe` code are matched by exact text (serde_json 1.0.157, zmij 1.0.23, winnow 1.0.5). Another version is left
   as it is and gets no proved target. The stand-ins are only on in the Rattle build; under rustc they pass the same tests, and
-  zmij's prints every `f32` like upstream. Rattle has not compiled or proved them yet.
+  zmij's prints every `f32` like upstream. All three compile in Rattle; the winnow and zmij ones are proved too, the serde_json one is not yet.
 - `bicim` checks its work with rustc: the converted crates pass their own tests and write the same bytes, but nothing
   of it has been compiled or proved in Rattle yet. Serializers that hold a borrow and are passed by value (toml's
   `ValueSerializer<'d>`) stay on the slower `dyn` path.

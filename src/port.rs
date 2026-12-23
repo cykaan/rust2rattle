@@ -73,9 +73,12 @@ pub(crate) fn run(
     // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
-    let mut gated = crate::program::run(&root);
+    let mut gated = crate::uygulama::copy_shared(&root);
+    gated.extend(crate::program::run(&root));
     crate::program::find_parts(&root, available);
+    gated.extend(crate::surum::run(&root, &rattle.join("kutuphaneler")));
     gated.extend(crate::komut::run(&root));
+    gated.extend(crate::surec::run(&root));
     let mut all = Vec::new();
     find_crates(&root, &mut all);
     for c in &all {
@@ -88,6 +91,21 @@ pub(crate) fn run(
             ));
         }
         gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+        // clap kayıttaysa komut satırı kodu da Rattle'a girer; değilse kabukta kalır, türetmeye dokunulmaz.
+        if available.contains("clap") && c.name != "clap" {
+            match crate::turet::expand_clap(&root, &c.dir, &c.pkg) {
+                Ok((n, problems)) => {
+                    if n > 0 {
+                        gated.push(format!("`{}`: {n} clap türetmesi (`Parser`, `Args`, `Subcommand`, `ValueEnum`) düz Rust'a açıldı", c.name));
+                    }
+                    gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
+                }
+                Err(e) => gated.push(format!("`{}`: clap türetmeleri açılamadı: {e}", c.name)),
+            }
+        }
+        if crate::kapali::without_serde() {
+            continue;
+        }
         match crate::turet::expand_serde(&root, &c.dir, &c.pkg) {
             Ok((changed, problems)) => {
                 if !changed.is_empty() {
@@ -104,13 +122,14 @@ pub(crate) fn run(
     }
     // Kendi biçimini yazan crate'ler (toml, ron …): döngüsü kesilmiş serde varsa ona bağlanır.
     let serde = crate::bicim::SERDE.get().cloned().unwrap_or_else(|| rattle.join("kutuphaneler"));
-    if crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some() {
+    if !crate::kapali::without_serde() && (crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some()) {
         gated.extend(crate::bicim::run(&root, &serde));
     }
     // Bağlanan biçimlerin yeni yöntemleri (`__grab_*`, `raw_*`) projenin kendi adlarıdır.
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
+    gated.extend(crate::betik::inline_includes(&root));
     // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
     // Rust'ın bir uyarısı): sonraki denetimde kabuklama suçlanmasın, yalnız kütüphane denetlensin.
     let tests_broken_before: HashSet<String> = all
@@ -129,12 +148,15 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
+    gated.extend(crate::ayikla::drop_pretty_assertions(&root));
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::igne::run(&root));
+    gated.extend(crate::kapali::before_shelling(&root));
+    gated.extend(crate::gercek::before_shelling(&root));
     eprintln!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
@@ -151,6 +173,18 @@ pub(crate) fn run(
     }
     gated.extend(crate::esit::deny_only_in_rust(&root));
     let (closed, templates) = gate_slice_impls(&root);
+    // Kapatılan dizinleme impl'lerini kullanan yerler hemen düzelir: Rattle biçimi bozuk kalırsa aradaki kuralların
+    // hiçbiri denetimi geçemez (aho-corasick, regex-automata).
+    if !templates.is_empty() {
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        for c in &all {
+            let n = inline_index_uses(&root, &c.pkg, &templates);
+            if n > 0 {
+                gated.push(format!("{}: {n} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi", c.name));
+            }
+        }
+    }
     gated.extend(closed);
     // Kapanan impl'i crate'in kendisi kullanıyorsa (`*other == *self`) sonraki kuralların bütün denemeleri düşer:
     // önce karşılaştırmalar.
@@ -172,8 +206,15 @@ pub(crate) fn run(
     gated.extend(crate::sabit::trait_consts_to_fns(&root));
     gated.extend(crate::dilim::defaults_into_unsized_impls(&root));
     gated.extend(crate::dilim::slice_size_of_val(&root));
+    // `kalici`'den önce: metin sızdırma orada kutuya sarılırdı.
+    gated.extend(crate::uygulama::run(&root));
     gated.extend(crate::kalici::run(&root));
     gated.extend(crate::soyut::run(&root));
+    gated.extend(crate::gercek::run(&root));
+    gated.extend(crate::yerel::run(&root));
+    gated.extend(crate::metinsi::run(&root));
+    gated.extend(crate::kutu::run(&root));
+    gated.extend(crate::kapali::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -184,6 +225,7 @@ pub(crate) fn run(
     gated.extend(crate::ayikla::gate_unsized_trait_arg_macros(&root));
     gated.extend(crate::ayikla::gate_packed(&root));
     gated.extend(crate::ayikla::rewrite_unsized_impls(&root));
+    gated.extend(crate::yerel::after_unsized_impls(&root));
     gated.extend(crate::ayikla::type_self_casts(&root));
     gated.extend(crate::ayikla::gate_arch_uses(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
@@ -196,7 +238,10 @@ pub(crate) fn run(
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
-        .map(|(n, f)| (n, f.blockers.len()))
+        .map(|(n, f)| {
+            gated.extend(f.blockers.iter().take(5).map(|(at, what)| format!("{n} ENGEL {at}: {what}")));
+            (n, f.blockers.len())
+        })
         .collect();
 
     eprintln!("4/6 Rattle'a girecek crate'ler");
@@ -250,6 +295,12 @@ pub(crate) fn run(
         }
         let mut runs = vec![vec![]];
         if i.bridged {
+            let missing: HashSet<String> = all
+                .iter()
+                .find(|c| c.dir == i.dir)
+                .map(|c| c.external.difference(available).cloned().collect())
+                .unwrap_or_default();
+            kopru::gate_left_imports(&i.dir, &missing);
             runs.push(vec!["--features", "kopru-dene"]);
         } else if has_rattle_feature(&i.dir) {
             // Rattle'da kapatılan dilim uygulamaları olmadan da derlenmeli: kendi kullanımları gömülür.
@@ -335,6 +386,7 @@ pub(crate) fn run(
         }
     }
     exclude_dependents(&mut infos);
+    gated.extend(crate::program::settle_rattle_main(&root));
     for i in infos.iter_mut().filter(|i| i.out.is_none() && crate::program::is_program(&i.dir)) {
         let (inside, total) = crate::program::core_lines(&i.dir);
         i.checked.push(format!(
@@ -866,7 +918,8 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
             }
             continue;
         }
-        if arch.contains(&f) {
+        // Derleyici eklentisi olmak (`extern crate proc_macro`) Rattle'da yok: proc-macro2, quote ve syn onsuz da çalışır.
+        if arch.contains(&f) || f == "proc-macro" {
             continue;
         }
         if let Some(vals) = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array()) {
@@ -896,6 +949,30 @@ pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
     .stderr(std::process::Stdio::null())
     .status()
     .is_ok_and(|s| s.success())
+}
+
+/// Rattle'da açık kalan bir `#[test]` var mı: hepsi kapandıysa (syn) test hedefi "has no tests" ile düşer.
+fn has_open_test(text: &str) -> bool {
+    let closed = "#[cfg(not(feature = \"rattle\"))]";
+    text.match_indices("#[test]").any(|(at, _)| {
+        // Belgede geçen `#[test]` (syn) test değildir: satır onunla başlamalı.
+        if !text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim().is_empty() {
+            return false;
+        }
+        // Bir üst satır kapıysa ya da kapı makroya alınan öğenin önündeyse kapalı.
+        let above = text[..at].trim_end();
+        let above = above.strip_suffix("__r2r_oge! {").unwrap_or(above).trim_end();
+        !above.ends_with(closed)
+    })
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn acik_test() {
+        assert!(!super::has_open_test("/// `#[test]`\nfn a() {}\n#[cfg(not(feature = \"rattle\"))]\n#[test]\nfn b() {}"));
+        assert!(super::has_open_test("mod t {\n    #[test]\n    fn a() {}\n}"));
+    }
 }
 
 fn has_rattle_feature(dir: &Path) -> bool {
@@ -1148,10 +1225,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             rdeps.push(l);
         }
         let n = &i.name;
+        let program = crate::program::runs_in_rattle(&i.dir);
         let mut b = format!(
             "{MARK}; elle değiştirirseniz bu satırı silin (silinmezse yeniden üretilir).\n\n\
-             load(\"@rattle//bazel:rules.bzl\", \"rattle_library\", \"rattle_test\")\n\
-             load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\n"
+             load(\"@rattle//bazel:rules.bzl\", {}\"rattle_library\", \"rattle_test\")\n\
+             load(\"@rules_rust//rust:defs.bzl\", \"rust_library\")\n\n",
+            if program { "\"rattle_binary\", " } else { "" }
         );
         // Yabancı kod çağıran bir crate'in test programı libc ile başlar: Rattle bunu açıkça ister.
         let test_cc = if foreign_below(&i.name, &by_name) {
@@ -1166,7 +1245,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
             let has = fs_
                 .iter()
-                .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("#[test]")));
+                .any(|f| fs::read_to_string(f).is_ok_and(|t| has_open_test(&t)));
             // Kütüphane denetimden geçtiyse ASCII olmayan adlar testlerdedir (bitflags: `const 一`):
             // Rattle onları okuyamaz, testler kurulmaz; kütüphane yine kurulur.
             let odd = fs_.iter().find_map(|f| {
@@ -1228,7 +1307,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         };
         // Sabitlenmiş derleme betiğinin `cargo:rustc-env` değerleri: `env!` bunları bulur.
         let features = {
-            let env = crate::betik::build_env(&i.dir);
+            let mut env = crate::betik::build_env(&i.dir);
+            env.extend(cargo_env(root, &i.dir));
             if env.is_empty() {
                 features
             } else {
@@ -1255,6 +1335,13 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             let _ = write!(
                 b,
                 "\nrattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n"
+            );
+        }
+        if program {
+            let _ = write!(
+                b,
+                "\n# Programın kendisi, Rattle'da derlenmiş hâliyle: `bazel run -c opt //..:{n}_program -- ..`. Rust'ta kalan işler\n# (kapılar) burada bağlı değildir; onlara gelince program durur.\nrattle_binary(\n    name = \"{n}_program\",\n    crate_features = [\"rattle\"],\n    o3 = True,\n{test_cc}    proved = False,\n    root = \"src/main.rs\",\n    deps = {},\n)\n",
+                list(&["@rattle//library/std".to_string(), format!(":{n}")])
             );
         }
         // Köprülü crate de kanıtlanır: kabuğun fonksiyonları kanıtsız kabul edilir (`rust_deps`).
@@ -1330,10 +1417,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 }
             }
         }
+        // Rust tarafı da varsayılan özellikleriyle (http, `std`'siz derlenmiyor); kayıtta olmayan isteğe bağlı bağımlılığı açanlar hariç (flate2, `miniz_oxide`).
         let rust_features = if i.bridged {
-            "    crate_features = [\"kopru\"],\n"
+            "    crate_features = [\"kopru\"],\n".to_string()
         } else {
-            ""
+            let on: Vec<String> = rattle_feature_names(i, kutuphaneler.as_deref().unwrap_or(Path::new("/yok"))).into_iter().filter(|f| f != "rattle").collect();
+            if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
         let alias_text = if aliases.is_empty() {
             String::new()
@@ -1350,6 +1439,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         } else {
             format!("    proc_macro_deps = {},\n", list(&pm_deps))
         };
+        // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
+        if !infos.iter().any(|x| x.bridged) {
+            write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
+            continue;
+        }
         let _ = write!(
             b,
             "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
@@ -1642,6 +1736,46 @@ fn library_feature_gaps(dir: &Path, on: &[String], kutuphaneler: &Path) -> Vec<S
         }
     }
     out
+}
+
+/// Kaynağın `env!`/`option_env!` ile okuduğu `CARGO_PKG_..` değerleri: cargo bunları kendisi verir, Bazel vermez.
+fn cargo_env(root: &Path, dir: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
+    let text: String = files.iter().filter_map(|f| fs::read_to_string(f).ok()).collect();
+    let table = |p: &Path| -> toml::Table {
+        fs::read_to_string(p.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default()
+    };
+    let (own, workspace) = (table(dir), table(root));
+    let field = |k: &str| -> Option<String> {
+        let v = own.get("package")?.get(k)?;
+        let v = match v.get("workspace") {
+            Some(_) => workspace.get("workspace")?.get("package")?.get(k)?,
+            None => v,
+        };
+        match v {
+            toml::Value::Array(a) => Some(a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(":")),
+            v => v.as_str().map(String::from),
+        }
+    };
+    let version = field("version").unwrap_or_default();
+    let part = |n: usize| version.split(['.', '-', '+']).nth(n).map(String::from);
+    [
+        ("NAME", field("name")),
+        ("VERSION", Some(version.clone())),
+        ("VERSION_MAJOR", part(0)),
+        ("VERSION_MINOR", part(1)),
+        ("VERSION_PATCH", part(2)),
+        ("AUTHORS", field("authors")),
+        ("DESCRIPTION", field("description")),
+        ("HOMEPAGE", field("homepage")),
+        ("REPOSITORY", field("repository")),
+        ("LICENSE", field("license")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (format!("CARGO_PKG_{k}"), v.unwrap_or_default()))
+    .filter(|(k, _)| text.contains(&format!("env!(\"{k}\"")))
+    .collect()
 }
 
 /// Rattle derlemesinin özellik listesi (BUILD'deki `crate_features`): `rattle`, varsayılanlar (ya da `--ozellikler`),

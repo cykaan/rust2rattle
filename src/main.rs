@@ -27,12 +27,14 @@ mod incelt;
 mod kabukla;
 mod kalici;
 mod kapat;
+mod kapali;
 mod kapi;
 mod kismi;
 mod komut;
 mod kiyas;
 mod kopru;
 mod kuresel;
+mod kutu;
 mod makro;
 mod metin;
 mod port;
@@ -40,8 +42,10 @@ mod program;
 mod acici;
 mod dilim;
 mod dilimptr;
+mod dizi;
 mod duz;
 mod esit;
+mod gercek;
 mod sargi;
 mod inek;
 mod sabit;
@@ -49,6 +53,11 @@ mod sistem;
 mod tipyaz;
 mod turet;
 mod soyut;
+mod surec;
+mod surum;
+mod metinsi;
+mod uygulama;
+mod yerel;
 mod uyum;
 mod yuva;
 
@@ -235,7 +244,17 @@ fn main() {
         let mut all = Vec::new();
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
-        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)) {
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
+            println!("{line}");
+        }
+        return;
+    }
+    if args.first().is_some_and(|a| a == "yerel") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let mut all = Vec::new();
+        find_crates(&root, &mut all);
+        let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
+        for line in yerel::run(&root) {
             println!("{line}");
         }
         return;
@@ -291,6 +310,10 @@ fn main() {
             args.remove(i);
             kismi::ON.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+        if let Some(i) = args.iter().position(|a| a == "--serdesiz") {
+            args.remove(i);
+            kapali::NO_SERDE.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let no_default = match args.iter().position(|a| a == "--varsayilansiz") {
             Some(i) => {
                 args.remove(i);
@@ -323,7 +346,7 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] [--serdesiz] <project>"
             );
             std::process::exit(2);
         };
@@ -1282,6 +1305,12 @@ impl<'a> BodyVisitor<'a> {
             {
                 self.reasons
                     .insert("std::process::Command: Rattle'da yok".into());
+            } else if program::is_program(&self.c.dir)
+                && full.get(1).is_some_and(|m| m == "os")
+                && full.get(3).is_some_and(|m| m == "process" || m == "thread")
+            {
+                // Rattle'ın `std::os`'unda bunlar yok (`parent_id`, `CommandExt`); programda kapı kurulur.
+                self.reasons.insert(format!("{}: Rattle'da yok", full.join("::")));
             } else if full
                 .get(1)
                 .is_some_and(|m| OS_MODULES.contains(&m.as_str()))

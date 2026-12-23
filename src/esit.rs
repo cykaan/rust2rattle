@@ -62,7 +62,7 @@ pub(crate) fn deny_only_in_rust(root: &Path) -> Vec<String> {
 }
 
 /// Önce hepsini birden dener; olmazsa tek tek, derlenenler kalır.
-fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>, what: &str) -> Outcome {
+pub(crate) fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>, what: &str) -> Outcome {
     let found: Vec<Vec<Edit>> = before.iter().map(|(_, t)| find(t)).collect();
     let total: usize = found.iter().map(Vec::len).sum();
     if total == 0 {
@@ -80,6 +80,9 @@ fn each_edit(before: &Texts, attempt: Attempt, find: impl Fn(&str) -> Vec<Edit>,
     };
     if attempt(&with(&|_, _| true)) {
         return Some(Ok(format!("{total} {what}")));
+    }
+    if let Some(d) = before[0].0.ancestors().find(|p| p.join("Cargo.toml").exists()) {
+        crate::sargi::trace("r2r_hepsi", d, &with(&|_, _| true));
     }
     let mut good = std::collections::HashSet::new();
     for (i, f) in found.iter().enumerate() {
@@ -373,10 +376,40 @@ fn as_query(g: &mut syn::Generics) -> Option<String> {
     let by = match bounds.iter().filter_map(last).collect::<Vec<_>>() {
         l if l.iter().any(|b| b == "Ord") => "LooseComparable",
         l if l.iter().any(|b| b == "Hash") => "LooseEquivalent",
+        // Dizide doğrusal arama (clap_builder'ın `FlatMap`'i): yalnız eşitlik.
+        l if l.iter().any(|b| b == "Eq") => "LooseEquivalent",
         _ => return None,
     };
     w.predicates.push(syn::parse_str(&format!("{name}: ::std::lang::rust::collections::{by}<{key}>")).ok()?);
     Some(name)
+}
+
+/// Arama anahtarıyla karşılaştırma: anahtar artık `&Q` değil, `LooseEquivalent<K>` olan `Q`.
+struct Compared(Vec<String>);
+impl syn::visit_mut::VisitMut for Compared {
+    fn visit_expr_mut(&mut self, e: &mut syn::Expr) {
+        syn::visit_mut::visit_expr_mut(self, e);
+        if let syn::Expr::Binary(b) = e
+            && matches!(b.op, syn::BinOp::Eq(_))
+            && let syn::Expr::MethodCall(m) = &*b.left
+            && m.method == "borrow"
+            && matches!(*m.receiver, syn::Expr::Path(_))
+            && self.0.contains(&toks(&b.right))
+        {
+            let (key, own) = (&b.right, &m.receiver);
+            *e = syn::parse_quote!(#key.equivalent(#own));
+        }
+    }
+    // `some!(.. find_map(|(i, k)| (k.borrow() == key).then_some(i)))`: makronun içi tek ifade ise.
+    fn visit_macro_mut(&mut self, m: &mut syn::Macro) {
+        if let Ok(mut e) = syn::parse2::<syn::Expr>(m.tokens.clone()) {
+            let old = toks(&e);
+            self.visit_expr_mut(&mut e);
+            if toks(&e) != old {
+                m.tokens = quote::ToTokens::to_token_stream(&e);
+            }
+        }
+    }
 }
 
 fn looked_up_by_reference(text: &str) -> Vec<Edit> {
@@ -402,6 +435,10 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
             continue;
         }
         let mut whole = i.clone();
+        // `impl<Q: Ord, K: Borrow<Q>> Comparable<K> for Q` (equivalent) sözlük değil, aramanın trait'inin kendisi.
+        if i.generics.type_params().any(|p| p.ident == toks(&i.self_ty)) {
+            continue;
+        }
         if let Some(q) = as_query(&mut whole.generics) {
             syn::visit_mut::VisitMut::visit_item_impl_mut(&mut Bare(q), &mut whole);
             out.push(twin(i.span().byte_range(), toks(&whole)));
@@ -413,7 +450,10 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
             if let Some(q) = as_query(&mut new.sig.generics)
                 && !crate::uyum::off_in_rattle(&f.attrs)
             {
-                syn::visit_mut::VisitMut::visit_signature_mut(&mut Bare(q), &mut new.sig);
+                syn::visit_mut::VisitMut::visit_signature_mut(&mut Bare(q.clone()), &mut new.sig);
+                // `k.borrow() == key` → `key.equivalent(k)`.
+                let keys: Vec<String> = new.sig.inputs.iter().filter_map(|a| if let syn::FnArg::Typed(a) = a { (toks(&a.ty) == q).then(|| toks(&a.pat)) } else { None }).collect();
+                syn::visit_mut::VisitMut::visit_block_mut(&mut Compared(keys), &mut new.block);
                 new.attrs.retain(|a| !a.path().is_ident("doc"));
                 out.push(twin(f.span().byte_range(), toks(&new)));
             }
@@ -424,14 +464,14 @@ fn looked_up_by_reference(text: &str) -> Vec<Edit> {
 
 // ---------------------------------------------------------------- Index<I: SliceIndex<[X]>>
 
-fn index_by_position(text: &str) -> Vec<Edit> {
+pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
     struct At(String, syn::Type);
     impl syn::visit_mut::VisitMut for At {
         fn visit_type_mut(&mut self, t: &mut syn::Type) {
             let now = toks(t);
             if now == self.0 {
                 *t = syn::parse_quote!(usize);
-            } else if now == format!("{} :: Output", self.0) {
+            } else if now == format!("{} :: Output", self.0) || (now.starts_with(&format!("< {} as SliceIndex < [", self.0)) && now.ends_with("] > > :: Output")) {
                 *t = self.1.clone();
             } else {
                 syn::visit_mut::visit_type_mut(self, t);
@@ -450,7 +490,12 @@ fn index_by_position(text: &str) -> Vec<Edit> {
         }
         // Tek sınırı `SliceIndex<[X]>` olan tip parametresi.
         let found = i.generics.type_params().find_map(|p| {
-            let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().collect::<Vec<_>>()[..] else { return None };
+            // Sınır parametrede ya da `where`'de (tinyvec'in `SliceVec`'i).
+            let more = i.generics.where_clause.iter().flat_map(|w| &w.predicates).filter_map(|w| match w {
+                syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == p.ident.to_string() => Some(t.bounds.iter()),
+                _ => None,
+            });
+            let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().chain(more.flatten()).collect::<Vec<_>>()[..] else { return None };
             let last = b.path.segments.last().filter(|s| s.ident == "SliceIndex")?;
             let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
             let Some(syn::GenericArgument::Type(syn::Type::Slice(x))) = a.args.first() else { return None };
@@ -459,6 +504,9 @@ fn index_by_position(text: &str) -> Vec<Edit> {
         let Some((name, elem)) = found else { continue };
         let mut twin = i.clone();
         twin.generics.params = twin.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == name)).collect();
+        if let Some(w) = &mut twin.generics.where_clause {
+            w.predicates = w.predicates.clone().into_iter().filter(|p| !matches!(p, syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == name)).collect();
+        }
         let mut at = At(name, elem);
         syn::visit_mut::VisitMut::visit_item_impl_mut(&mut at, &mut twin);
         let r = i.span().byte_range();

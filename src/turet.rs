@@ -87,6 +87,15 @@ fn collect(
             syn::Item::Struct(s) => last = Some(s.ident.to_string()),
             syn::Item::Enum(e) => last = Some(e.ident.to_string()),
             syn::Item::Union(u) => last = Some(u.ident.to_string()),
+            syn::Item::Impl(i) if is_clap_impl(i) => {
+                let a = i.attrs.first().map_or(i.span().start(), |x| x.span().start());
+                let code = &text[offset(starts, text, a)..offset(starts, text, i.span().end())];
+                if let syn::Type::Path(p) = &*i.self_ty
+                    && let Some(s) = p.path.segments.last()
+                {
+                    out.entry((path.clone(), format!("{CLAP}{}", s.ident))).or_default().push(plain_clap(code));
+                }
+            }
             syn::Item::Const(c) if c.ident == "_" => {
                 let (a, b) = (
                     offset(starts, text, c.span().start()),
@@ -167,7 +176,8 @@ fn expanded(root: &Path, pkg: &str, features: &[String]) -> Result<Blocks, Strin
                     .join(" / ")
             ));
         }
-        let text = String::from_utf8_lossy(&out.stdout).to_string();
+        // serde_derive'ın eski yardımcı makrosu `r#try` ayrılmış addır; derleyici çıktısında işareti düşüyor.
+        let text = String::from_utf8_lossy(&out.stdout).replace("macro_rules! try ", "macro_rules! r#try ");
         let ast = syn::parse_file(&text).map_err(|e| format!("açılmış kod okunamadı: {e}"))?;
         let starts = line_starts(&text);
         let mut b = Blocks::new();
@@ -177,6 +187,141 @@ fn expanded(root: &Path, pkg: &str, features: &[String]) -> Result<Blocks, Strin
         }
     }
     Ok(blocks)
+}
+
+/// clap bloklarının anahtar öneki (aynı türün serde bloklarıyla karışmasın).
+const CLAP: &str = "clap ";
+const CLAP_DERIVES: [&str; 4] = ["Parser", "Args", "Subcommand", "ValueEnum"];
+const CLAP_ATTRS: [&str; 6] = ["command", "arg", "group", "value", "clap", "structopt"];
+
+/// `#[automatically_derived] impl clap::FromArgMatches for Cli`.
+fn is_clap_impl(i: &syn::ItemImpl) -> bool {
+    i.attrs.iter().any(|a| a.path().is_ident("automatically_derived")) && i.trait_.as_ref().is_some_and(|(_, p, _)| p.segments.first().is_some_and(|s| s.ident == "clap"))
+}
+
+/// Açılmış makroların iç yolları: `value_parser!` `::clap_builder`'ı, `format!` `::alloc`'un gizli işlevini yazar.
+fn plain_clap(code: &str) -> String {
+    code.replace("::clap_builder::", "::clap::").replace("::alloc::__export::must_use(", "::core::convert::identity(").replace("::alloc::", "::std::")
+}
+
+/// `#[derive(.. Parser ..)]`: öznitelik ve kalan türetmeler. `imported`: dosya adları `use clap::..` ile alıyor.
+fn clap_derive(a: &syn::Attribute, imported: bool) -> Option<Vec<String>> {
+    let syn::Meta::List(l) = &a.meta else { return None };
+    if !l.path.is_ident("derive") {
+        return None;
+    }
+    let paths = syn::parse::Parser::parse2(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated, l.tokens.clone()).ok()?;
+    let ours = |p: &syn::Path| {
+        let s: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+        CLAP_DERIVES.contains(&s.last().map_or("", |s| s)) && (s.len() == 1 && imported || s.len() == 2 && s[0] == "clap")
+    };
+    paths.iter().any(ours).then(|| paths.iter().filter(|p| !ours(p)).map(|p| p.to_token_stream().to_string().replace(' ', "")).collect())
+}
+
+/// clap'in türetmelerini (`Parser`, `Args`, `Subcommand`, `ValueEnum`) açar: komut satırı kodu da Rattle'a girer.
+pub(crate) fn expand_clap(root: &Path, dir: &Path, pkg: &str) -> Result<(usize, Vec<String>), String> {
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
+    if !manifest.contains("clap") {
+        return Ok((0, vec![]));
+    }
+    let src = dir.join("src");
+    let mut files = vec![];
+    rs_files(&src, &mut files);
+    files.retain(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("clap::") && CLAP_DERIVES.iter().any(|d| t.contains(d)) && t.contains("derive(")));
+    if files.is_empty() {
+        return Ok((0, vec![]));
+    }
+    let blocks = expanded(root, pkg, &[])?;
+    let (mut n, mut missing) = (0, vec![]);
+    for f in files {
+        let text = fs::read_to_string(&f).map_err(|e| e.to_string())?;
+        let Ok(ast) = syn::parse_file(&text) else { continue };
+        let starts = line_starts(&text);
+        let mut edits = vec![];
+        clap_walk(&text, &starts, &ast.items, &mut module_path(&src, &f), &blocks, &mut edits, &mut missing, &f);
+        n += edits.iter().filter(|e| e.from == e.to).count();
+        edits.sort_by_key(|e| std::cmp::Reverse((e.from, e.to)));
+        let mut out = text;
+        for e in &edits {
+            out.replace_range(e.from..e.to, &e.text);
+        }
+        if !edits.is_empty() {
+            fs::write(&f, out).map_err(|e| e.to_string())?;
+        }
+    }
+    if n > 0 && missing.is_empty() && !derives_left(dir, &src) {
+        let toml = dir.join("Cargo.toml");
+        let new = without_derive(&manifest);
+        if new != manifest {
+            fs::write(&toml, new).map_err(|e| e.to_string())?;
+            // `tests/`'te ya da makroda başka bir türetme kaldıysa özellik geri gelir.
+            if !crate::port::cargo_ok(root, pkg, &["--all-targets"]) {
+                fs::write(&toml, &manifest).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok((n, missing))
+}
+
+/// Kabukta kalan ya da makro içindeki türetmeler.
+fn derives_left(dir: &Path, src: &Path) -> bool {
+    let mut files = vec![];
+    rs_files(src, &mut files);
+    rs_files(&dir.join("tests"), &mut files);
+    files.iter().filter_map(|f| fs::read_to_string(f).ok()).any(|t| t.contains("clap") && t.split("derive(").skip(1).any(|d| CLAP_DERIVES.iter().any(|n| d.split(')').next().unwrap_or("").split(|c: char| !c.is_alphanumeric()).any(|w| w == *n))))
+}
+
+/// `clap = { .., features = ["derive", "env"] }` ya da `[dependencies.clap]` altındaki `features`'tan `derive`'ı çıkarır.
+fn without_derive(manifest: &str) -> String {
+    let mut table = false;
+    let mut out = String::new();
+    for l in manifest.split_inclusive('\n') {
+        let t = l.trim_start();
+        if t.starts_with('[') {
+            table = t.trim_end().ends_with("dependencies.clap]");
+        }
+        let ours = t.starts_with("clap ") || t.starts_with("clap=") || table && t.starts_with("features");
+        if ours && l.contains("\"derive\"") {
+            out.push_str(&l.replace("\"derive\", ", "").replace("\"derive\",", "").replace(", \"derive\"", "").replace("\"derive\"", ""));
+        } else {
+            out.push_str(l);
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn clap_walk(text: &str, starts: &[usize], items: &[syn::Item], module: &mut Vec<String>, blocks: &Blocks, edits: &mut Vec<Edit>, missing: &mut Vec<String>, path: &Path) {
+    let imported = items.iter().any(|i| matches!(i, syn::Item::Use(u) if u.to_token_stream().to_string().replace(' ', "").contains("useclap::")));
+    let range = |s: proc_macro2::Span| (offset(starts, text, s.start()), offset(starts, text, s.end()));
+    for item in items {
+        let (attrs, ident, inner): (&[syn::Attribute], String, Vec<&syn::Attribute>) = match item {
+            syn::Item::Struct(s) => (&s.attrs, s.ident.to_string(), s.fields.iter().flat_map(|f| &f.attrs).collect()),
+            syn::Item::Enum(e) => (&e.attrs, e.ident.to_string(), e.variants.iter().flat_map(|v| v.attrs.iter().chain(v.fields.iter().flat_map(|f| &f.attrs))).collect()),
+            syn::Item::Mod(m) => {
+                if let Some((_, inner)) = &m.content {
+                    module.push(m.ident.to_string());
+                    clap_walk(text, starts, inner, module, blocks, edits, missing, path);
+                    module.pop();
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        let Some((derive, rest)) = attrs.iter().find_map(|a| Some((a, clap_derive(a, imported)?))) else { continue };
+        let Some(code) = blocks.get(&(module.clone(), format!("{CLAP}{ident}"))) else {
+            missing.push(format!("{}: `{ident}`: açılmış kodda clap bloğu bulunamadı", path.display()));
+            continue;
+        };
+        let (from, to) = range(derive.span());
+        edits.push(Edit { from, to, text: if rest.is_empty() { String::new() } else { format!("#[derive({})]", rest.join(", ")) } });
+        for a in attrs.iter().chain(inner).filter(|a| CLAP_ATTRS.iter().any(|n| a.path().is_ident(n))) {
+            let (from, to) = range(a.span());
+            edits.push(Edit { from, to, text: String::new() });
+        }
+        let (_, end) = range(item.span());
+        edits.push(Edit { from: end, to: end, text: format!("\n\n// rust2rattle: clap türetmesi açıldı (Rattle'da proc makro yok).\n{}", code.join("\n\n")) });
+    }
 }
 
 fn is_serde_trait(p: &syn::Path) -> bool {
@@ -612,6 +757,19 @@ mod tests {
         assert!(module_path(s, Path::new("/p/src/lib.rs")).is_empty());
         assert_eq!(module_path(s, Path::new("/p/src/a/b.rs")), ["a", "b"]);
         assert_eq!(module_path(s, Path::new("/p/src/a/mod.rs")), ["a"]);
+    }
+
+    #[test]
+    fn clap_turetmesi() {
+        let a: syn::Attribute = syn::parse_quote!(#[derive(Parser, Debug)]);
+        assert_eq!(clap_derive(&a, true), Some(vec!["Debug".to_string()]));
+        assert_eq!(clap_derive(&a, false), None);
+        assert_eq!(without_derive("clap = { version = \"4\", features = [\"derive\", \"env\"] }\nx = [\"derive\"]\n"), "clap = { version = \"4\", features = [\"env\"] }\nx = [\"derive\"]\n");
+        let open = "struct C; #[automatically_derived] impl clap::Args for C { fn a() { ::clap_builder::b(); } } impl clap::Args for D {}";
+        let mut blocks = Blocks::new();
+        collect(open, &syn::parse_file(open).unwrap().items, &mut vec![], &line_starts(open), &mut blocks);
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[&(vec![], "clap C".to_string())][0].contains("::clap::b()"));
     }
 
     #[test]

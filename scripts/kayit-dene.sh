@@ -2,7 +2,7 @@
 # rust2rattle: kayıt kütüphanelerini çevirip gerçek Rattle'da dener (Hetzner sunucusu ya da CI).
 #
 # Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
-#   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi) ya da "a,b" (--ozellikler a,b).
+#   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi), "s" (--serdesiz) ya da "a,b" (--ozellikler a,b).
 #          "git:sahip/depo commit seçenek": crates.io'da olmayan uygulama; yalnız kanıtsız hedefleri denenir (kanıt bu
 #          boyda belleğe sığmaz, sunucuyu düşürür).
 #          '#' ile başlayan satırlar atlanır. "//paket/...": kayıttaki hedefin kendisi (kutuphaneler/ içinde).
@@ -26,12 +26,18 @@ BURASI=$(cd "$(dirname "$0")/.." && pwd)
   command -v bazel || { curl -fsSL -o /usr/local/bin/bazel \
     https://github.com/bazelbuild/bazelisk/releases/download/v1.25.0/bazelisk-linux-amd64 && chmod +x /usr/local/bin/bazel; }
   if [ -z "${RUST2RATTLE:-}" ]; then
-    (cd "$BURASI" && cargo build --release -q) && RUST2RATTLE="$BURASI/target/release/rust2rattle"
+    # Önceki turun boşta bekleyen bazel sunucuları belleği tutar (her proje için bir tane); derleme bellek
+    # yetmediği için öldürülüyordu (ölçüm 7, tur 3).
+    for d in "$S"/../tur*/kaynak/*/; do
+      if [ -f "$d/MODULE.bazel" ]; then (cd "$d" && timeout 60 bazel shutdown) > /dev/null 2>&1; fi
+    done
+    { (cd "$BURASI" && cargo build --release -q) || (cd "$BURASI" && cargo build --release -q -j 2); } \
+      && RUST2RATTLE="$BURASI/target/release/rust2rattle"
   fi
   echo "rust2rattle: $RUST2RATTLE ($(cd "$BURASI" && git log --oneline -1 2>/dev/null))"
   echo "rattle-tr: $(cd "$R" && git log --oneline -1) ; değişen: $(cd "$R" && git status --short | wc -l) dosya"
 } > "$S/kurulum" 2>&1
-export RUST2RATTLE
+export RUST2RATTLE=${RUST2RATTLE:?rust2rattle derlenmedi, $S/kurulum}
 
 # Bir bazel günlüğünden ilk hatalar ve konumları.
 hatalar() {
@@ -70,6 +76,12 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     hatalar "$S/$k.bazel" > "$S/$k.hatalar"
     continue ;;
   esac
+  # "paket - -": derleyiciyi ve std arayüzlerini indirilecek tek dosyada toplar (önünde derlenmiş bir crate olmalı).
+  if [ "$ad" = paket ]; then
+    kok=$(dirname "$(ls "$D"/*/MODULE.bazel 2>/dev/null | head -1)")
+    bash "$BURASI/scripts/derleyici-paketi.sh" "$kok" "$S/derleyici.tar.gz" > "$S/paket.log" 2>&1 < /dev/null
+    continue
+  fi
   case "$ad" in git:*)
     depo=${ad#git:}; k=uygulama_$(basename "$depo"); y=$D/$k
     rm -rf "${y:?}"
@@ -86,6 +98,7 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     else
       echo "port Bazel dosyası üretmedi" > "$S/$k.bazel"
     fi
+    [ -f "$y/MODULE.bazel" ] && (cd "$y" && timeout 60 bazel shutdown) > /dev/null 2>&1
     hatalar "$S/$k.bazel" > "$S/$k.hatalar"
     continue ;;
   esac
@@ -94,11 +107,12 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     echo "indirilemedi" > "$S/$ad.port"; continue
   fi
   E=""
-  case "$oz" in -|"") ;; k) E="--kismi" ;; *) E="--ozellikler $oz" ;; esac
+  case "$oz" in -|"") ;; k) E="--kismi" ;; s) E="--serdesiz" ;; *) E="--ozellikler $oz" ;; esac
   (cd "$D/$ad-$v" && timeout 2400 "$RUST2RATTLE" port --rattle "$R" $E .) > "$S/$ad.port" 2>&1
   if [ -f "$D/$ad-$v/MODULE.bazel" ]; then
     (cd "$D/$ad-$v" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors //...) > "$S/$ad.bazel" 2>&1
     echo "bazel çıkış: $?" >> "$S/$ad.bazel"
+    (cd "$D/$ad-$v" && timeout 60 bazel shutdown) > /dev/null 2>&1
   else
     echo "port Bazel dosyası üretmedi" > "$S/$ad.bazel"
   fi

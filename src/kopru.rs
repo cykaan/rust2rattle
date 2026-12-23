@@ -40,6 +40,8 @@ enum Ty {
     OptScalar(String),
     /// `Result<sayı, String>`: sayı bir çıkış diliminden döner.
     ResultScalar(String),
+    /// Bayta çevrilip dönen değer (`dizi`), tam yazımıyla.
+    Packed(String),
 }
 
 struct Shape {
@@ -60,6 +62,8 @@ pub struct Out {
     pub bridged: usize,
     used: BTreeSet<&'static str>,
     sonuc: BTreeSet<String>,
+    /// Yapıları bayta çevirip geçirme (`dizi`); yalnız programların kütüphanelerinde.
+    data: Option<crate::dizi::Types>,
 }
 
 fn scalar(t: &syn::Type) -> Option<String> {
@@ -287,6 +291,8 @@ impl Out {
         let mut real_args: Vec<String> = vec![];
         let mut wrap_args: Vec<String> = vec![];
         let mut recv: Option<String> = None;
+        // Bayta çevrilip dönen `&mut` parametreler: (ad, tip).
+        let mut muts: Vec<(String, String)> = vec![];
         for input in &sig.inputs {
             match input {
                 syn::FnArg::Receiver(r) => {
@@ -318,17 +324,32 @@ impl Out {
                         return Err("desen parametresi".into());
                     };
                     let n = name.ident.to_string();
-                    let ty = self
-                        .ty(&p.ty, this, shapes)
-                        .ok_or_else(|| format!("`{n}` parametresinin tipi"))?;
+                    let Some(ty) = self.ty(&p.ty, this, shapes) else {
+                        let (full, real, wrap, back) =
+                            self.packed(&n, &p.ty).ok_or_else(|| format!("`{n}` parametresinin tipi"))?;
+                        params.push((n.clone(), "&[u8]".into()));
+                        real_args.push(real);
+                        wrap_args.push(wrap);
+                        if back {
+                            muts.push((n, full));
+                        }
+                        continue;
+                    };
                     self.param(&n, &n, &ty, &mut params, &mut real_args, &mut wrap_args)?;
                 }
             }
         }
         let ret = match &sig.output {
             syn::ReturnType::Default => Ty::Unit,
-            syn::ReturnType::Type(_, t) => self.ty(t, this, shapes).ok_or("dönüş tipi")?,
+            syn::ReturnType::Type(_, t) => match self.ty(t, this, shapes) {
+                Some(t) if muts.is_empty() => t,
+                _ => {
+                    let full = self.data.as_ref().and_then(|d| d.full(t)).ok_or("dönüş tipi")?;
+                    Ty::Packed(full)
+                }
+            },
         };
+        let ret = if ret == Ty::Unit && !muts.is_empty() { Ty::Packed("()".into()) } else { ret };
         if ret == Ty::Str && !params.iter().any(|(_, t)| t.starts_with('&')) {
             return Err("referans parametresiz `&str` dönüşü".into());
         }
@@ -346,6 +367,20 @@ impl Out {
         };
         // dönüşe göre: köprünün dönüş tipi, Rust gövdesi, Rattle gövdesi
         let (bret, body, wbody) = match &ret {
+            Ty::Packed(full) => {
+                self.used.insert("bayt");
+                let before: String = muts.iter().map(|(n, t)| format!("let mut {n}_ic: {t} = ac({n});\n")).collect();
+                let write: String = muts.iter().map(|(n, _)| format!("{n}_ic.yaz(&mut r2r_o);\n")).collect();
+                let read: String = muts.iter().map(|(n, t)| format!("*{n} = <{t} as Dizi>::oku(r2r_b, &mut r2r_i);\n")).collect();
+                (
+                    "Baytlar".into(),
+                    format!("{before}let r2r_d: {full} = {call};\nlet mut r2r_o = Vec::new();\nr2r_d.yaz(&mut r2r_o);\n{write}Baytlar(r2r_o)"),
+                    format!(
+                        "let r2r_k = {};\nlet r2r_b = kopru::baytlar(&r2r_k);\nlet mut r2r_i = 0;\nlet r2r_d = <{full} as Dizi>::oku(r2r_b, &mut r2r_i);\n{read}r2r_d",
+                        kcall("")
+                    ),
+                )
+            }
             Ty::Unit => (String::new(), call, kcall("")),
             Ty::Scalar(s) => (s.clone(), call, kcall("")),
             Ty::Str => ("&str".into(), call, kcall("")),
@@ -499,6 +534,32 @@ impl Out {
         Ok(())
     }
 
+    /// Köprünün taşıyamadığı parametre baytla: (tam tip, Rust tarafı argüman, Rattle tarafı argüman, geri yazılır mı).
+    fn packed(&mut self, n: &str, t: &syn::Type) -> Option<(String, String, String, bool)> {
+        let data = self.data.as_ref()?;
+        let out = match t {
+            syn::Type::Reference(r) if r.lifetime.is_some() => return None,
+            syn::Type::Reference(r) => match (&*r.elem, r.mutability.is_some()) {
+                (syn::Type::Slice(s), false) => {
+                    let full = format!("Vec<{}>", data.full(&s.elem)?);
+                    (full.clone(), format!("&ac::<{full}>({n})"), format!("&paketle_dilim({n})"), false)
+                }
+                (e, false) => {
+                    let full = data.full(e)?;
+                    (full.clone(), format!("&ac::<{full}>({n})"), format!("&paketle({n})"), false)
+                }
+                (syn::Type::Slice(_), true) => return None,
+                (e, true) => (data.full(e)?, format!("&mut {n}_ic"), format!("&paketle(&*{n})"), true),
+            },
+            _ => {
+                let full = data.full(t)?;
+                (full.clone(), format!("ac::<{full}>({n})"), format!("&paketle(&{n})"), false)
+            }
+        };
+        self.used.insert("dizi");
+        Some(out)
+    }
+
     fn param(
         &mut self,
         name: &str,
@@ -565,7 +626,12 @@ impl Out {
 }
 
 /// `rust_path`: Rust tarafı crate'inin adı (Bazel'de `<paket>_rust`).
-pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Out, String> {
+#[cfg(test)]
+fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Out, String> {
+    generate_with(text, rust_crate, stem, id, None)
+}
+
+fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Option<crate::dizi::Types>) -> Result<Out, String> {
     let file = syn::parse_file(text).map_err(|e| format!("kabuk okunamadı: {e}"))?;
     let mut shapes = vec![];
     for item in &file.items {
@@ -591,7 +657,7 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
             pub_fields: s.fields.iter().any(|f| shown(&f.vis)),
         });
     }
-    let mut out = Out::default();
+    let mut out = Out { data, ..Out::default() };
     let mut items_wrap: Vec<(Option<String>, String)> = vec![];
     // Aynı adlı serbest fonksiyonlar `#[cfg]` ikizleridir (miniz_oxide'nin `update_adler32`'si):
     // köprü bir kez kurulur, Rust tarafı hangisi derlendiyse onu çağırır.
@@ -732,6 +798,13 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
             let _ = writeln!(rust, "pub struct {o}(super::{o});");
         }
     }
+    // Aynı çevirme kodunu iki taraf da kullanır.
+    let codec = (out.used.contains("dizi") || out.used.contains("bayt"))
+        .then(|| format!("#[allow(unused_imports)]\nuse crate::r2r_dizi_{id}::{{Dizi, ac, paketle, paketle_dilim}};\n"));
+    rust += codec.as_deref().unwrap_or("");
+    if out.used.contains("bayt") {
+        rust += "\n/// Baytlara çevrilmiş bir dönüş; Rattle tarafı okuyup değeri yeniden kurar.\npub struct Baytlar(Vec<u8>);\npub fn baytlar(b: &Baytlar) -> &[u8] {\n&b.0\n}\n";
+    }
     if out.used.contains("hata") {
         rust += "\n/// Bir işin hatası (yoksa yok).\npub struct Hata(Option<String>);\npub fn hata_var(h: &Hata) -> bool {\nh.0.is_some()\n}\npub fn hata_metni(h: &Hata) -> &str {\nh.0.as_deref().unwrap_or(\"\")\n}\n";
     }
@@ -772,6 +845,9 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
 
     // Rattle bildirimi
     let mut types: Vec<String> = opaque.iter().map(|s| s.to_string()).collect();
+    if out.used.contains("bayt") {
+        types.push("Baytlar".into());
+    }
     if out.used.contains("hata") {
         types.push("Hata".into());
     }
@@ -785,6 +861,9 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
     );
     for t in &types {
         let _ = writeln!(rt, "    pub type {t}: Drop;");
+    }
+    if out.used.contains("bayt") {
+        rt += "    pub safe fn baytlar(b: &Baytlar) -> &[u8];\n";
     }
     if out.used.contains("hata") {
         rt += "    pub safe fn hata_var(h: &Hata) -> bool;\n    pub safe fn hata_metni(h: &Hata) -> &str;\n";
@@ -807,6 +886,7 @@ pub fn generate(text: &str, rust_crate: &str, stem: &str, id: &str) -> Result<Ou
         "//! Rattle derlemesinde `{stem}.rs`'in yerine geçer: arayüz aynı, içi `kopru.rt` üzerinden Rust\n\
          //! tarafına (`{stem}_kopru.rs`) gider. rust2rattle kopru üretti.\n\nuse crate::kopru_{id} as kopru;\n"
     );
+    wrap += codec.as_deref().unwrap_or("");
     // Kabuğun kendi `use` satırları (std/core/alloc/crate/super kökenli): Rattle tarafı aynı modülün
     // yerine geçer, aynı adları görmeli (clap_lex'in `OsStr`'si). Dış kütüphane aktarmaları gelmez.
     for item in &file.items {
@@ -993,7 +1073,13 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     }
     let links = chain(&lib, true, &shell, 0).ok_or("kabuk lib.rs'ten modül olarak bulunamadı")?;
     let pkg = crate_name(&shell).ok_or("paket adı okunamadı")?;
-    let out = generate(&text, &format!("{pkg}_rust"), &stem, &id)?;
+    let data = crate::program::has_parts().then(|| crate::dizi::Types::of(&crate_dir));
+    let out = generate_with(&text, &format!("{pkg}_rust"), &stem, &id, data)?;
+    let codec = out.data.as_ref().filter(|_| out.used.contains("dizi") || out.used.contains("bayt")).map(|d| d.code());
+    if let Some(c) = &codec {
+        let f = src_dir.join(format!("r2r_dizi_{id}.rs"));
+        std::fs::write(&f, crate::license_head(&text) + c).map_err(|e| format!("{}: {e}", f.display()))?;
+    }
     for (p, t) in [(&rust, &out.rust), (&rt, &out.rt), (&wrap, &out.wrap)] {
         std::fs::write(p, crate::license_head(&text) + t).map_err(|e| format!("{}: {e}", p.display()))?;
     }
@@ -1076,7 +1162,11 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     let t = std::fs::read_to_string(&lib).map_err(|e| e.to_string())?;
     let add = format!(
         "\n// Rattle'da köprünün bildirimi: `{module}.rt` (rust2rattle kopru).\n#[cfg(all(feature = \"rattle\", not(feature = \"kopru\")))]\nmod {module};\n"
-    );
+    ) + &codec.map_or(String::new(), |_| {
+        format!(
+            "// Yapıların köprüdeki bayt hâli, iki tarafta aynı kod.\n#[cfg(any(feature = \"rattle\", feature = \"kopru\"))]\nmod r2r_dizi_{id};\n"
+        )
+    });
     std::fs::write(&lib, t + &add).map_err(|e| e.to_string())?;
 
     // 4. Cargo özellikleri.
@@ -1204,5 +1294,28 @@ mod tests {
         assert!(o.wrap.contains("Ok(o[0])"));
         assert!(o.wrap.contains("pub struct Body(u64);"));
         assert!(o.rust.contains("position(|x| *x == v)"));
+    }
+}
+
+/// Köprülü crate'te dosyada kalan `use rapier3d::prelude::*;` Rattle'da o kütüphaneyi bulamaz (yalnız köprü `.rt`'si
+/// görür). Kayıtta olmayan kütüphanenin kabuklama dipnotundaki satırı Rattle'da ve `kopru-dene`'de kapanır: kalan kod
+/// onun trait'ini gerçekten kullanıyorsa `kopru-dene` derlemesi bunu gösterir.
+pub(crate) fn gate_left_imports(dir: &Path, missing: &HashSet<String>) {
+    let mut files = Vec::new();
+    crate::rust_files(&dir.join("src"), &HashSet::new(), &mut files);
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Some(at) = text.find(crate::incelt::FOOTER) else { continue };
+        let mut new = text[..at].to_string();
+        for line in text[at..].split_inclusive('\n') {
+            let root = line.strip_prefix("use ").and_then(|l| l.trim_start_matches("::").split("::").next());
+            if root.is_some_and(|r| missing.contains(r)) {
+                new.push_str("#[cfg(not(any(feature = \"rattle\", feature = \"kopru-dene\")))]\n");
+            }
+            new.push_str(line);
+        }
+        if new != text {
+            std::fs::write(&f, new).ok();
+        }
     }
 }

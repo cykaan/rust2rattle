@@ -61,8 +61,15 @@ pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {
 fn rewrite_utf8(text: &str) -> (String, usize, usize) {
     let (mut n_str, mut n_string) = (0, 0);
     let mut lines = Vec::new();
+    // `const fn` içinde (utf_types) denetimli `from_utf8` çağrılamaz; asıl çağrı iki dilde de `const`, olduğu gibi kalır.
+    let mut in_const = false;
     for line in text.lines() {
-        if line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
+        if !line.trim_start().starts_with("//")
+            && let Some(at) = line.find("fn ")
+        {
+            in_const = line[..at].split_whitespace().any(|w| w == "const");
+        }
+        if in_const || line.trim_start().starts_with("//") || !line.contains("from_utf8_unchecked(") {
             lines.push(line.to_string());
             continue;
         }
@@ -90,7 +97,7 @@ fn module(want_str: bool, want_string: bool, alloc: &str) -> String {
     let mut m = format!(
         "\n// rust2rattle: denetimsiz UTF-8 dönüşümleri. Rust'ta aynı çağrı; Rattle derlemesinde denetimli\n\
          // `from_utf8` (girdi geçerli UTF-8, sonuç aynı; denetimsiz yol Rattle'da elle kanıt istiyor).\n\
-         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe)]\npub(crate) mod {MOD} {{\n"
+         #[doc(hidden)]\n#[allow(dead_code, unused_unsafe, unsafe_code)]\npub(crate) mod {MOD} {{\n"
     );
     if want_str {
         m.push_str(
@@ -778,6 +785,44 @@ mod tests {
     }
 }
 
+/// `use pretty_assertions::assert_eq;`: yalnız hata çıktısını renklendirir, std'nin makrosuyla aynı adı ve anlamı taşır.
+/// Rattle'da satır kapanır, test std'ninkiyle açık kalır (quick-xml'in 10 test modülü).
+pub(crate) fn drop_pretty_assertions(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut n = 0;
+        for f in files {
+            let Ok(text) = fs::read_to_string(&f) else { continue };
+            let mut new = String::with_capacity(text.len());
+            let mut closed = false;
+            for line in text.split_inclusive('\n') {
+                if line.trim_start().starts_with("use pretty_assertions::") && !line.contains("assert_str_eq") && line.contains(';') && !closed {
+                    let indent = &line[..line.len() - line.trim_start().len()];
+                    new.push_str(&format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: std'nin makrosu yeter\n"));
+                    n += 1;
+                }
+                closed = line.contains(NOT_RATTLE);
+                new.push_str(line);
+            }
+            if new != text {
+                fs::write(&f, new).ok();
+            }
+        }
+        if n > 0 {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            out.push(format!("{}: {n} `use pretty_assertions::..` Rattle'da kapalı, testler std makrosuyla açık", c.name));
+        }
+    }
+    out
+}
+const NOT_RATTLE: &str = "#[cfg(not(feature = \"rattle\"))]";
+
+
 /// Rattle'da bulunmayan bir test bağımlılığını (`rand`, `rstest` gibi yalnız `dev-dependencies`'te olan) kullanan
 /// `#[cfg(test)]` modülleri Rattle derlemesinde kapatır: öznitelik `#[cfg(all(test, not(feature = "rattle")))]`
 /// olur. Rust'taki testler aynen çalışır; Rattle'ın test hedefi bu modüller olmadan derlenir. Kapanan bir test
@@ -788,13 +833,20 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
     for c in crates.iter() {
-        let dev = dev_only_deps(&c.dir.join("Cargo.toml"));
+        let mut dev = dev_only_deps(&c.dir.join("Cargo.toml"));
         if dev.is_empty() {
             continue;
         }
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let (enabled, _, _) = crate::port::default_features(&c.dir);
+        // `use` satırları `drop_pretty_assertions`'ta kapandı; yolla çağrılmıyorsa modülü kapatmaya gerek yok.
+        let by_path = |f: &PathBuf| {
+            fs::read_to_string(f).is_ok_and(|t| t.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("pretty_assertions::") && (l.contains('!') || l.contains("assert_str_eq"))))
+        };
+        if !files.iter().any(by_path) {
+            dev.remove("pretty_assertions");
+        }
         // (dosya, öznitelik satırı, modül adı, içerik)
         let mut mods: Vec<(PathBuf, usize, String, String)> = vec![];
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
@@ -1469,6 +1521,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                         .flatten()
                 })
                 .collect();
+            let by_ref: HashSet<String> = ast.items.iter().filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None }).filter(|i| matches!(*i.self_ty, syn::Type::Reference(_))).map(|i| impl_key(i, true)).collect();
             let lines: Vec<&str> = text.lines().collect();
             let mut ls: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
             let mut n = 0;
@@ -1495,6 +1548,17 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                         n += 1;
                         continue;
                     }
+                }
+                // `impl PartialEq<Str> for &'_ OsStr` zaten yazılmışsa ikiz onunla aynı olur (clap_builder): yalnız kapanır.
+                if ty != "dyn"
+                    && syn::parse_str::<syn::ItemImpl>(&block.join("\n")).is_ok_and(|i| by_ref.contains(&impl_key(&i, false)))
+                {
+                    let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                    let mut new = vec![format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]")];
+                    new.extend(block);
+                    ls.splice(start - 1..end, new);
+                    n += 1;
+                    continue;
                 }
                 let Some(copy) = ref_impl(&block, &ty) else { continue };
                 let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
@@ -1525,6 +1589,16 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
         }
     }
     out
+}
+
+/// Trait ve tip; `inner`: başvurunun gösterdiği tip.
+fn impl_key(i: &syn::ItemImpl, inner: bool) -> String {
+    let ty = match &*i.self_ty {
+        syn::Type::Reference(r) if inner => quote::ToTokens::to_token_stream(&r.elem),
+        t => quote::ToTokens::to_token_stream(t),
+    };
+    let tr = i.trait_.as_ref().map(|t| quote::ToTokens::to_token_stream(&t.1).to_string()).unwrap_or_default();
+    format!("{tr} for {ty}")
 }
 
 /// (ilk satır öznitelikler dahil, son satır, tipin adı) — yalnız öğe düzeyindeki impl'ler.
@@ -2021,7 +2095,7 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = UnwindTests(vec![]);
+            let mut v = UnwindTests(vec![], unwinding_helpers(&ast));
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.0.is_empty() {
                 continue;
@@ -2049,7 +2123,19 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
     out
 }
 
-struct UnwindTests(Vec<usize>);
+/// Testlerin çağırdığı, içinde `catch_unwind` olan yardımcı fonksiyonlar (smallvec'in `check_panicking_drain`'i).
+fn unwinding_helpers(ast: &syn::File) -> Vec<String> {
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    items
+        .into_iter()
+        .filter_map(|i| if let syn::Item::Fn(f) = i { Some(f) } else { None })
+        .filter(|f| !f.attrs.iter().any(|a| a.path().is_ident("test")) && quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+        .map(|f| f.sig.ident.to_string())
+        .collect()
+}
+
+struct UnwindTests(Vec<usize>, Vec<String>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
@@ -2057,7 +2143,10 @@ impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
         let should_panic = f.attrs.iter().any(|a| a.path().is_ident("should_panic"));
         if is_test
             && !crate::uyum::off_in_rattle(&f.attrs)
-            && (should_panic || quote::ToTokens::to_token_stream(&f.block).to_string().contains("catch_unwind"))
+            && (should_panic || {
+                let body = quote::ToTokens::to_token_stream(&f.block).to_string();
+                body.contains("catch_unwind") || self.1.iter().any(|h| !word_hits(&body, h).is_empty())
+            })
         {
             let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
             self.0.push(start.min(f.sig.span().start().line));
@@ -2084,7 +2173,7 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
                 continue;
             }
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let mut v = SliceCasts { lets: Default::default(), edits: vec![] };
+            let mut v = SliceCasts { lets: Default::default(), blocks: vec![], edits: vec![] };
             syn::visit::Visit::visit_file(&mut v, &ast);
             if v.edits.is_empty() {
                 continue;
@@ -2115,6 +2204,8 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
 struct SliceCasts {
     /// `let p = <dilim> as *mut [U];` → p → (dilim ifadesi, U, değiştirilebilir mi, `let`'in yeri)
     lets: std::collections::HashMap<String, (String, String, bool)>,
+    /// İçinde olunan blokların metni.
+    blocks: Vec<String>,
     edits: Vec<(proc_macro2::LineColumn, proc_macro2::LineColumn, String)>,
 }
 
@@ -2133,8 +2224,25 @@ fn slice_source(e: &syn::Expr) -> Option<String> {
         // `addr_of!(self.raw[..n]) as *const [u8]` (hyper): yer bir dilim.
         syn::Expr::Macro(m) if m.mac.path.segments.last().is_some_and(|s| s.ident == "addr_of") => Some(format!("&{}", m.mac.tokens)),
         syn::Expr::Path(_) | syn::Expr::Field(_) => Some(tok(e)),
+        // `&slices[..n] as *const [MaybeUninit<T>]` (anstyle-parse).
+        syn::Expr::Reference(r) if matches!(&*r.expr, syn::Expr::Index(i) if matches!(&*i.index, syn::Expr::Range(_))) => Some(tok(e)),
         _ => None,
     }
+}
+
+/// `v as *const [u8] as *const u8` (unicode-bidi) → `(v).as_ptr()`: dilimin ilk öğesi, iki dilde aynı.
+fn slice_start(e: &syn::Expr) -> Option<String> {
+    let syn::Expr::Cast(outer) = e else { return None };
+    let syn::Type::Ptr(to) = &*outer.ty else { return None };
+    if matches!(&*to.elem, syn::Type::Slice(_)) {
+        return None;
+    }
+    let (src, elem, mutable) = slice_cast(&outer.expr)?;
+    // Yalnız öğe tipinin kendisine: `*mut UninitSlice` (bytes) boyutsuz bir yapıdır, ilk öğesi değildir.
+    if quote::ToTokens::to_token_stream(&*to.elem).to_string() != elem {
+        return None;
+    }
+    Some(format!("({src}).{}()", if mutable { "as_mut_ptr" } else { "as_ptr" }))
 }
 
 /// `x as *mut [U]` → (kaynak dilim, U, mut).
@@ -2154,11 +2262,27 @@ fn from_raw(src: &str, elem: &str, mutable: bool) -> String {
     }
 }
 
+impl SliceCasts {
+    /// Bloktaki her kullanımı `*p` mi: değilse (`entries` alana konuyor, http) `let` silinemez.
+    fn only_read_back(&self, name: &str) -> bool {
+        let Some(block) = self.blocks.last() else { return true };
+        // `let ptr = ptr::from_mut(..)` (getrandom): modülün adı kullanım değil.
+        let all = word_hits(block, name).len() - block.matches(&format!("{name} ::")).count();
+        all == 1 + block.matches(&format!("* {name} ")).count() + block.matches(&format!("* {name})")).count() + block.matches(&format!("* {name};")).count()
+    }
+}
+
 impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
+    fn visit_block(&mut self, b: &'ast syn::Block) {
+        self.blocks.push(quote::ToTokens::to_token_stream(b).to_string());
+        syn::visit::visit_block(self, b);
+        self.blocks.pop();
+    }
     fn visit_local(&mut self, l: &'ast syn::Local) {
         if let syn::Pat::Ident(pi) = &l.pat
             && let Some(init) = &l.init
             && let Some(cast) = slice_cast(&init.expr)
+            && self.only_read_back(&pi.ident.to_string())
         {
             // `let p = ..;` silinir; `&mut *p` yerine dilim yazılır.
             self.lets.insert(pi.ident.to_string(), cast);
@@ -2169,6 +2293,11 @@ impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
         syn::visit::visit_local(self, l);
     }
     fn visit_expr(&mut self, e: &'ast syn::Expr) {
+        if let Some(new) = slice_start(e) {
+            let sp = e.span();
+            self.edits.push((sp.start(), sp.end(), new));
+            return;
+        }
         // `&mut *p` / `&*p` (p yukarıdaki `let`) ya da `&*(s as *const [T] as *const [U])`.
         if let syn::Expr::Reference(r) = e
             && let syn::Expr::Unary(u) = &*r.expr
@@ -2196,8 +2325,8 @@ impl<'ast> syn::visit::Visit<'ast> for SliceCasts {
 
 /// `target_env` Rattle'a sabitlenir: Rattle'da `target_env = ""`, Rust'ın denetim yaptığı makinede (`gnu`) değil.
 /// Ayrım yapılmazsa Rust başka arka ucu (çoğu zaman libc'li olanı) derler, Rattle başkasını; denetim Rattle'ın
-/// derleyeceği yolu hiç görmez. `target_env = ""` → `all()` (doğru), başka değerler → `any()` (yanlış); ikisi de
-/// her iki derleyicide aynı sonucu verir, böylece Rust ve Rattle aynı kodu seçer.
+/// derleyeceği yolu hiç görmez. `target_env = ""` → `any(.., feature = "rattle")` (doğru), başka değerler →
+/// `all(.., not(feature = "rattle"))` (yanlış): `--features rattle` denetimi Rattle'ın kodunu seçer, düz Rust değişmez.
 pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     let mut crates = Vec::new();
     crate::find_crates(root, &mut crates);
@@ -2205,16 +2334,35 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     let mut out = vec![];
     for c in crates.iter() {
         let mut files = Vec::new();
-        crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
-            let Ok(text) = fs::read_to_string(f) else { continue };
-            let (new, n) = pin_env_text(&text);
-            if n == 0 {
-                continue;
+        // Kapalı özelliğin modülü de: `--varsayilansiz`'da bile denetimlerin biri varsayılan özelliklerle koşar.
+        crate::rust_files_all(&c.dir.join("src"), &crate_dirs, &mut files);
+        files.retain(|f| !crate::is_shell(&f.display().to_string()));
+        let old: Vec<(PathBuf, String)> = files.into_iter().filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
+        let vector = old.iter().any(|(_, t)| writes_vectors(t));
+        let pin = |whole: bool| -> Vec<(&PathBuf, String, usize)> {
+            old.iter().map(|(f, t)| { let (new, n) = pin_env_text(t, whole); (f, new, n) }).filter(|x| x.2 > 0).collect()
+        };
+        let write = |v: &[(&PathBuf, String, usize)]| v.iter().for_each(|(f, t, _)| drop(fs::write(f, t)));
+        let mut done = pin(false);
+        if done.is_empty() {
+            continue;
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        write(&done);
+        // İşlemci koşulu öteki dosyalarda da geçiyorsa (zune-jpeg: `pub use avx::..`) yarım kapanma derlenmez: hepsi kapanır.
+        if vector && !crate::port::cargo_ok(root, &c.pkg, &["--features", "rattle"]) {
+            let whole = pin(true);
+            write(&whole);
+            if crate::port::cargo_ok(root, &c.pkg, &["--features", "rattle"]) {
+                done = whole;
+            } else {
+                old.iter().for_each(|(f, t)| drop(fs::write(f, t)));
+                write(&done);
             }
-            let _ = fs::write(f, new);
+        }
+        for (f, _, n) in &done {
             out.push(format!(
-                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'ınkine sabitlendi",
+                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)",
                 c.name,
                 f.strip_prefix(root).unwrap_or(f).display()
             ));
@@ -2223,13 +2371,24 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
     out
 }
 
+/// Vektörlü komut yazan ya da işlemciye soran dosya.
+fn writes_vectors(text: &str) -> bool {
+    text.contains("#[target_feature(") || text.contains("_feature_detected!(")
+}
+
 /// `target_env = "x"` → `all()` / `any()`; değişen yer sayısıyla.
-fn pin_env_text(text: &str) -> (String, usize) {
+fn pin_env_text(text: &str, whole: bool) -> (String, usize) {
     // `target_feature = "x"`: Rattle'da hepsi yanlış (Rust'ın makinesinde `sse2` doğru; zmij'in SIMD yolu).
     let (t, a) = pin_key(text, "target_env", |v| v.is_empty());
     let (t, b) = pin_key(&t, "target_feature", |_| false);
-    (t, a + b)
+    // Vektörlü komut yazan dosyada işlemci koşulu da yanlış: `#[target_feature(enable = ..)]` Rattle'da yok, crate'in
+    // kendi yazdığı yedek yol (`not(all(.., target_arch = ..))` → `None`) seçilir (simd-adler32).
+    let (t, c) = if whole || writes_vectors(text) { pin_key(&t, "target_arch", |_| false) } else { (t, 0) };
+    (t, a + b + c)
 }
+
+const PIN_OFF: &str = ", not(feature = \"rattle\"))";
+const PIN_ON: &str = ", feature = \"rattle\")";
 
 fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
     let (mut out, mut rest, mut n) = (String::new(), text, 0);
@@ -2243,8 +2402,15 @@ fn pin_key(text: &str, key: &str, truth: fn(&str) -> bool) -> (String, usize) {
         });
         let word_ok = !rest[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_');
         match parsed {
+            // Yalnız Rattle'da sabitlenir: Rust'ta koşul olduğu gibi kalmalı, yoksa SIMD yolu orada da kapanır
+            // (aho-corasick'in 10 testi düşüyordu).
+            Some((_, tail)) if word_ok && (tail.starts_with(PIN_OFF) || tail.starts_with(PIN_ON)) => {
+                out.push_str(&rest[i..rest.len() - tail.len()]);
+                rest = tail;
+            }
             Some((val, tail)) if word_ok => {
-                out.push_str(if truth(val) { "all()" } else { "any()" });
+                let own = &rest[i..rest.len() - tail.len()];
+                out.push_str(&if truth(val) { format!("any({own}{PIN_ON}") } else { format!("all({own}{PIN_OFF}") });
                 rest = tail;
                 n += 1;
             }
@@ -2977,6 +3143,50 @@ fn rattle_final_methods(rattle: &Path) -> std::collections::HashMap<String, Hash
     m
 }
 
+/// `macro_rules!` gövdesindeki `impl .. Iterator for .. { fn fold .. }` (itertools'un demet toplayıcıları): satırı ve adı.
+fn final_in_macros(ast: &syn::File, finals: &std::collections::HashMap<String, HashSet<String>>) -> Vec<(usize, String)> {
+    use proc_macro2::{Delimiter, TokenStream, TokenTree};
+    fn walk(ts: TokenStream, finals: &std::collections::HashMap<String, HashSet<String>>, out: &mut Vec<(usize, String)>) {
+        let v: Vec<TokenTree> = ts.into_iter().collect();
+        let mut tr: Option<String> = None;
+        let mut last = String::new();
+        for t in &v {
+            match t {
+                TokenTree::Ident(i) if i == "impl" => tr = None,
+                TokenTree::Ident(i) if i == "for" => tr = tr.or_else(|| finals.contains_key(&last).then(|| last.clone())),
+                TokenTree::Ident(i) => last = i.to_string(),
+                TokenTree::Group(g) => {
+                    if let (Some(n), Delimiter::Brace) = (&tr, g.delimiter()) {
+                        let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                        for w in inner.windows(2) {
+                            if let [TokenTree::Ident(f), TokenTree::Ident(m)] = w
+                                && f == "fn"
+                                && m != "clone_from"
+                                && finals[n].contains(&m.to_string())
+                            {
+                                out.push((f.span().start().line, format!("{n}::{m}")));
+                            }
+                        }
+                        tr = None;
+                    } else {
+                        walk(g.stream(), finals, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        if let syn::Item::Macro(m) = i {
+            walk(m.mac.tokens.clone(), finals, &mut out);
+        }
+    }
+    out
+}
+
 /// Rattle'da `final` olan trait yöntemlerinin kendi yazılmış sürümleri (hashbrown'ın `Iterator::fold`'u) Rattle
 /// derlemesinde kapanır; trait'in sağladığı aynı sonucu verir (yalnız hız farkı). `clone_from` ayrı kuralda.
 pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
@@ -3021,6 +3231,7 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let mut h = Hits(&finals, vec![]);
             syn::visit::Visit::visit_file(&mut h, &ast);
+            h.1.extend(final_in_macros(&ast, &finals));
             if h.1.is_empty() {
                 continue;
             }
