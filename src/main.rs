@@ -56,6 +56,7 @@ mod soyut;
 mod surec;
 mod surum;
 mod metinsi;
+mod tablo;
 mod uygulama;
 mod yerel;
 mod uyum;

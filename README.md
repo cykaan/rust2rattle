@@ -183,14 +183,16 @@ undefined behaviour, went through with no hand-written contracts.
 | unicode-ident 1.0.27, fdeflate 0.3.7, zune-core 0.4.12, utf8parse 0.2.2, clap_lex 1.1.2, form_urlencoded 1.2.3, is_terminal_polyfill 1.70.2, chacha20 0.10.2, thiserror 2.0.21, itoa 1.0.19, zmij, equivalent 1.0.3 | yes | none to run in Rattle | yes | ported with no hand edits; proved 23 Dec 2026 |
 | miniz_oxide 0.9.1, flate2 1.1.11, once_cell 1.21.4, either 1.19.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 |
 | syn 3.0.10, semver 1.0.28, foldhash 0.2.0, lazy_static 1.5.1, fastrand 2.5.0, cpufeatures 0.3.2, futures-io 0.3.34 | yes | not run | not yet | measured 23 Dec 2026 |
-| url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, unicode-joining-type 1.0.0, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
-| idna_adapter 1.1.0, idna_mapping 1.1.0, anstream 1.0.1, unicode-bidi 0.3.18 | yes | not run | not yet | measured 23 Dec 2026. anstream can't write to a `dyn Write` under `rattle`, so its test doesn't build there; unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm |
+| url 2.5.9, idna 1.1.0, crossbeam-utils 0.8.23, utf_types 1.0.0, utf8_iter 1.1.0, anstyle-parse 1.0.1 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026. idna's conformance list (12,804 lines) gives the same answers before and after the port in Rust. `url[..]` can't be written under `rattle`: use `as_str()` and the part getters |
+| anstream 1.0.1 | yes | not run | not yet | measured 23 Dec 2026. It can't write to a `dyn Write` under `rattle`, so its test doesn't build there |
+| zune-jpeg 0.4.21, unicode-joining-type 1.0.0 | yes | yes (4, 2) | yes | ported with no hand edits; proved 24 Dec 2026. zune-jpeg runs without its vector code |
+| idna_adapter 1.1.0, idna_mapping 1.1.0, unicode-bidi 0.3.18 | yes | not run | yes | proved 24 Dec 2026. unicode-bidi is a partial port (`--kismi`): the class tables, which idna uses, and not the paragraph algorithm; its proved build also leaves out `Level::from_slice_unchecked`. The prover takes constants of at most 10,000 elements, so the big tables of idna_mapping and unicode-joining-type are split in the proved build only; the split tables gave the same answer as the original for every one of the 1,112,064 characters (checked in Rust) |
 | clap 4.6.10, clap_builder 4.6.10 | yes | yes (79) | not yet | ported with no hand edits; measured 23 Dec 2026, with the `cargo`, `env` and `string` features. `port` writes out `#[derive(Parser, Args, Subcommand, ValueEnum)]`, so a program's command line code runs in Rattle too: brug built as a Rattle program prints the same help, errors and suggestions as its Rust build, byte for byte, on 16 command lines |
 | lock_api, errno | no | | | lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | foldhash, getrandom, lazy_static | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
-The ported libraries, 101 crates so far, live in
+The ported libraries, 102 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
 what was changed. log, foldhash, hashbrown, scopeguard, lazy_static, getrandom and serde_core were written by hand
 at first and now port with no hand edits (serde_core: serde_json output identical to upstream serde on 22 cases).

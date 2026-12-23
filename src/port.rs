@@ -237,6 +237,8 @@ pub(crate) fn run(
     }
     // Programlar: kabuk ve ona bağlı olanlar Rattle'da kapanır, çekirdek köprüsüz girer.
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
+    // Rattle özelliğiyle derlenir hâle geldikten sonra: `--kismi`'de öncesi derlenmez.
+    gated.extend(crate::soyut::late(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| {
