@@ -17,6 +17,11 @@ pub(crate) fn is_program(dir: &Path) -> bool {
     lib && (dir.join("src/main.rs").exists() || PARTS.get().is_some_and(|p| p.contains(dir)))
 }
 
+/// Projede bir program ve onun parçası olan kütüphaneler var mı.
+pub(crate) fn has_parts() -> bool {
+    PARTS.get().is_some_and(|p| !p.is_empty())
+}
+
 /// Programların kendi kütüphanelerini bulur. Tiplerinde dış kütüphane tipi tutan kütüphane (rapier'li fizik) hariç: onu
 /// köprü taşır, kapı taşıyamaz.
 pub(crate) fn find_parts(root: &Path, available: &HashSet<String>) {

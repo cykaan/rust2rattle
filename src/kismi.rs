@@ -69,11 +69,14 @@ fn gate_unwired_tests(root: &Path, c: &Crate) -> Vec<String> {
     let src = c.dir.join("src");
     let mut files = Vec::new();
     rust_files_all(&src, &HashSet::new(), &mut files);
-    if !files.iter().any(|f| crate::kapi::is_gate(&f.display().to_string())) {
+    // Kapı, crate'in bağlandığı kendi kütüphanesinde de olabilir (fl0wers-cli → fl0wers-core): o da `rattle` ile kurulur.
+    let gated_parts = gated_parts(root, c);
+    if gated_parts.is_empty() && !files.iter().any(|f| crate::kapi::is_gate(&f.display().to_string())) {
         return vec![];
     }
+    let features = std::iter::once("rattle".to_string()).chain(gated_parts.iter().map(|p| format!("{p}/rattle"))).collect::<Vec<_>>().join(",");
     let Ok(o) = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
-        .args(["test", "-q", "--lib", "--features", "rattle", "-p", &pkg_spec(root, &c.pkg)])
+        .args(["test", "-q", "--lib", "--features", &features, "-p", &pkg_spec(root, &c.pkg)])
         .current_dir(root)
         .stderr(std::process::Stdio::null())
         .output()
@@ -102,6 +105,30 @@ fn gate_unwired_tests(root: &Path, c: &Crate) -> Vec<String> {
         let _ = fs::write(f, ls.join("\n") + "\n");
     }
     if n == 0 { vec![] } else { vec![format!("`{}`: gerçek kabuğu isteyen {n} test Rattle'da kapalı", c.name)] }
+}
+
+/// `path = ..` ile bağlanılan, içinde kapı olan crate'lerin `Cargo.toml`'daki adları.
+fn gated_parts(root: &Path, c: &Crate) -> Vec<String> {
+    let manifest: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+    let Some(deps) = manifest.get("dependencies").and_then(|d| d.as_table()) else { return vec![] };
+    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+    let shared = workspace.get("workspace").and_then(|w| w.get("dependencies"));
+    deps.iter()
+        .filter(|(name, d)| {
+            let dir = match d.get("path").and_then(|p| p.as_str()) {
+                Some(p) => c.dir.join(p),
+                None if d.get("workspace").is_some() => match shared.and_then(|s| s.get(name.as_str())?.get("path")?.as_str()) {
+                    Some(p) => root.join(p),
+                    None => return false,
+                },
+                None => return false,
+            };
+            let mut files = Vec::new();
+            rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
+            files.iter().any(|f| crate::kapi::is_gate(&f.display().to_string()))
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 
 /// Test çıktısında "kapı bağlı değil" diye düşen testlerin yolları (`git::tests::x`).

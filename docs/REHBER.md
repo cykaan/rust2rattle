@@ -239,19 +239,25 @@ kapıya verebilir. `include_str!`/`include_bytes!` ile gömülen dosya Rattle'da
 programın `path = ..` ile bağlandığı kendi kütüphaneleri de programın parçasıdır; tiplerinde dış kütüphane tipi tutan
 (rapier'li fizik) köprüyle girer.
 
-**Gerçek Rattle'da (22 Aralık 2026, kanıtsız):** brug derlendi ve testi geçti; Tellforge'un yedi parçasından dördü
-(anim, format, nav, package/open) testleriyle geçti. physics ile players/common düştü, fabrika players/common'ı
-bekliyor. kımıltı 7 hatayla düştü. Bulunan hataların kuralları `src/kutu.rs`, `metin.rs`, `kopru.rs` ve `port.rs`'e
-yazıldı ve Rust tarafında sınandı; **düzeltilmiş hâl gerçek Rattle'da henüz denenmedi**.
+**Gerçek Rattle'da (23 Aralık 2026, kanıtsız):** dört uygulamanın on iki parçası da derleniyor ve testleri derleniyor.
+Onunun Rattle testleri çalıştı ve geçti (aşağıdaki sayılar). Tellforge'un `physics` ile `factory` parçaları köprüyle
+Rust'a (rapier) bağlandığı için testleri sunucusuz çalıştırılamıyor; bu hâlleri Rattle'da henüz çalıştırılmadı. Sunucuda
+(ölçüm 9) brug, kımıltı, fl0wers-core ve Tellforge'un beş parçası geçti; kalanlar yerel derleyiciyle (`yerel-rattle.py`).
 
-Aşağıdaki pay ve testler 23 Aralık 2026'da Rust tarafında, `kutuphaneler/`'in o günkü hâliyle ölçüldü:
-
-| Uygulama | Çekirdeğin payı | Rust testleri | `rattle` özelliğiyle geçen testler |
+| Uygulama | Çekirdeğin payı | Rust testleri | Gerçek Rattle'da geçen testler |
 |---|---|---|---|
-| kımıltı | %99 (29.668 / 29.745 satır) | 174 geçiyor; karşılaştırılan 50 örneğin çıktısı aslıyla birebir aynı | 10 |
-| Tellforge fabrikası / açıcısı / oyuncu kütüphanesi | %95 / %100 / %99 | 253 testin 251'i; biri kopyalanan `toml_edit`'te telif satırı arıyor, öteki 8 ms süre sınırı (aslı da aynı makinede 8,3 ms ile kalıyor) | fabrika 24, açıcı 2 (22 Aralık) |
-| brug | %94 | 25 / 25 | 16; kapıya gerçek `git` bağlanınca 25 / 25 |
-| fl0wers-core / cli / mcp | %98 / %92 / %92 | 277 / 277 | 180 (22 Aralık) |
+| kımıltı | %99 (29.668 / 29.745 satır) | 174 / 174; karşılaştırılan 50 örneğin çıktısı aslıyla birebir aynı | 10 |
+| Tellforge anim / format / nav / open / players/common | %100, son parça %99 | 253 testin 251'i; biri kopyalanan `toml_edit`'te telif satırı arıyor, öteki 8 ms süre sınırı (aslı da aynı makinede 8,3 ms ile kalıyor) | 7 / 8 / 22 / 2 / 171 |
+| Tellforge factory / physics | %95 / köprü | yukarıdaki sayının içinde; physics köprüden geçerek 6 / 6 | derleniyor, çalıştırılmadı |
+| brug | %94 | 25 / 25 | 16 |
+| fl0wers-core / cli / mcp | %99 / %88 / %92 | 277 / 277 | 144 / 15 / 19 |
+
+Rust'takinden az test geçmesi hata değil, kapalı testtir: gerçek ağı, dosyayı ya da Rust'ta kalan kütüphaneyi isteyen test
+Rattle'da kapanır (fl0wers-core'da 90 test: harita okuyucusu). fl0wers-cli'nin payı, mcp'den aldığı ağ dosyaları
+artık onun da satırı sayıldığı için %92'den indi.
+
+Programlarda ek olarak (`surum.rs`, `uygulama.rs`, `dizi.rs`): istenen kütüphane sürümü kayıttakine eşitlenir; `#[path]` ile
+başka crate'ten alınan dosya kopyalanır; 128 turu aşan `json!` açılır; açık alanlı yapılar köprüden bayta çevrilip geçer.
 
 Sınır: binlerce satırlık tek bir fonksiyon kabuğa düşerse inceltme çok yavaş (parça başına ~12 sn). `--no-thin` ile
 atlanabilir.

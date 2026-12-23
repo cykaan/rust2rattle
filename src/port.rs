@@ -73,8 +73,10 @@ pub(crate) fn run(
     // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
-    let mut gated = crate::program::run(&root);
+    let mut gated = crate::uygulama::copy_shared(&root);
+    gated.extend(crate::program::run(&root));
     crate::program::find_parts(&root, available);
+    gated.extend(crate::surum::run(&root, &rattle.join("kutuphaneler")));
     gated.extend(crate::komut::run(&root));
     let mut all = Vec::new();
     find_crates(&root, &mut all);
@@ -186,6 +188,8 @@ pub(crate) fn run(
     gated.extend(crate::sabit::trait_consts_to_fns(&root));
     gated.extend(crate::dilim::defaults_into_unsized_impls(&root));
     gated.extend(crate::dilim::slice_size_of_val(&root));
+    // `kalici`'den önce: metin sızdırma orada kutuya sarılırdı.
+    gated.extend(crate::uygulama::run(&root));
     gated.extend(crate::kalici::run(&root));
     gated.extend(crate::soyut::run(&root));
     gated.extend(crate::gercek::run(&root));
