@@ -29,6 +29,7 @@ mod bicim;
 mod birkez;
 mod bol;
 mod bosyer;
+mod cyuz;
 mod denetimli;
 mod dilim;
 mod dilimptr;
@@ -67,6 +68,7 @@ mod soyut;
 mod surec;
 mod surum;
 mod tablo;
+mod tarayici;
 mod tipyaz;
 mod turet;
 mod uygulama;
@@ -260,6 +262,7 @@ fn main() {
             "yerel" => yerel::run(&root),
             "bol" => bol::run(&root),
             "kanit" => port::proof_twins(&root),
+            "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),
             "kutu" => kutu::run(&root),
             "kapali" => kapali::run(&root),

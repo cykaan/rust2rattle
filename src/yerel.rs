@@ -43,6 +43,12 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(values_with_text, "`|t| t == \"x\"` JSON değerinde `*t` ile (`Value == str` Rattle'da yok, `Value == &str` var)");
     rule(same_text, "`ptr::eq` metinlerde adres ve uzunlukla");
     rule(same_slice, "`ptr::eq` dilimlerde adres ve uzunlukla");
+    rule(owned_paths, "`map(ToOwned::to_owned)` Rattle'da hangi tipe çevrildiği bulunan kapanışla");
+    rule(moved_fields, "`for x in yapı.alan`da alan yerinden alınır (Rattle, gizli alanı olan yabancı yapıyı parçalamaz)");
+    rule(unsafe_exports, "C'ye açılan ad `#[unsafe(..)]` ile");
+    // Tek yazımla dilim olduğu bilinemez: önce rustc'ye `T = [_]` diye sorulur, derlenen yer `&dilim` alır.
+    rule(asked_slices, "serde_json'a doğrudan verilen dilim bulundu");
+    rule(slices_as_values, "serde_json'a doğrudan verilen dilim `&` ile (tip parametresi boyutsuz olamaz)");
     rule(foreign_constants, "başka crate'in dizi sabiti kopyası üzerinden (`{ m::SABIT }.iter()`; kanıt oradaki değerin adresini göremez)");
     rule(same_in_closure, "kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)");
     rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
@@ -924,6 +930,88 @@ fn ranges(text: &str, new: impl Fn(&str) -> String) -> Vec<Edit> {
 /// `args.iter().map(AsRef::as_ref)`, `S: AsRef<str>` (sculta): trait'in argümanı yolda yazılı değil, Rattle bulamaz.
 fn as_ref_paths(text: &str) -> Vec<Edit> {
     call_args(text, |e| toks(e) == "AsRef :: as_ref", |_| "|r2r| r2r.as_ref()".into())
+}
+
+/// `.map(ToOwned::to_owned)`, `Option<&str>` (sculta-cad): `as_ref_paths` ile aynı.
+fn owned_paths(text: &str) -> Vec<Edit> {
+    call_args(text, |e| toks(e) == "ToOwned :: to_owned", |_| "|r2r| r2r.to_owned()".into())
+}
+
+/// `for f in patch.faces`, `patch: sculta_core::Mesh` (sculta-cad): Rust kalan alanları tek tek bırakır, Rattle başka crate'in
+/// gizli alanlarını bırakamaz. Yapı bütünüyle alınır, alanın yerinde boşu kalır. Yapı sonra kullanılıyorsa derlenmez, dokunulmaz.
+fn moved_fields(text: &str) -> Vec<Edit> {
+    struct V(Vec<Edit>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_expr_for_loop(&mut self, l: &'ast syn::ExprForLoop) {
+            if let syn::Expr::Field(f) = &*l.expr
+                && let syn::Expr::Path(p) = &*f.base
+                && let Some(n) = p.path.get_ident().filter(|n| *n != "self")
+            {
+                let new = format!("{{ let mut r2r = {n}; ::core::mem::take(&mut r2r.{}) }}", toks(&f.member));
+                self.0.push((l.expr.span().byte_range(), new));
+            }
+            visit::visit_expr_for_loop(self, l);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![]);
+    v.visit_file(&ast);
+    v.0
+}
+
+/// `#[no_mangle]` → `#[unsafe(no_mangle)]` (sculta-wasm): 2024 yazımı, Rattle yalnız onu tanır; Rust 1.82'den beri ikisi aynı.
+fn unsafe_exports(text: &str) -> Vec<Edit> {
+    struct V(Vec<Edit>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_attribute(&mut self, a: &'ast syn::Attribute) {
+            if ["no_mangle", "export_name", "link_section"].iter().any(|n| a.path().is_ident(n)) {
+                self.0.push((a.meta.span().byte_range(), format!("unsafe({})", toks(&a.meta))));
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![]);
+    v.visit_file(&ast);
+    v.0
+}
+
+/// `serde_json::to_string_pretty(all)`, `all: &[T]` (sculta-cad). `slice`: `::<[_]>` yazılmış yerler mi aranıyor.
+fn json_calls(text: &str, slice: bool, new: impl Fn(&str, &str) -> String) -> Vec<Edit> {
+    struct V(bool, Vec<(std::ops::Range<usize>, String, std::ops::Range<usize>)>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            if let syn::Expr::Path(p) = &*c.func
+                && p.path.segments.len() == 2
+                && p.path.segments[0].ident == "serde_json"
+                && ["to_string", "to_string_pretty", "to_vec", "to_vec_pretty"].iter().any(|n| p.path.segments[1].ident == n)
+                && let Some(syn::Expr::Path(a)) = c.args.first()
+                && if self.0 { toks(&p.path.segments[1].arguments) == ":: < [_] >" } else { p.path.segments[1].arguments.is_none() }
+            {
+                self.1.push((c.span().byte_range(), p.path.segments[1].ident.to_string(), a.span().byte_range()));
+            }
+            visit::visit_expr_call(self, c);
+        }
+        // `println!("{}", serde_json::to_string(x))`: değerleri virgülle ayrılan makro.
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                let mut inner = V(self.0, vec![]);
+                args.iter().for_each(|e| inner.visit_expr(e));
+                self.1.append(&mut inner.1);
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(slice, vec![]);
+    v.visit_file(&ast);
+    v.1.into_iter().map(|(r, f, a)| (r, new(&f, &text[a]))).collect()
+}
+
+fn asked_slices(text: &str) -> Vec<Edit> {
+    json_calls(text, false, |f, a| format!("serde_json::{f}::<[_]>({a})"))
+}
+
+fn slices_as_values(text: &str) -> Vec<Edit> {
+    json_calls(text, true, |f, a| format!("serde_json::{f}(&{a})"))
 }
 
 fn call_args(text: &str, is: impl Fn(&syn::Expr) -> bool, new: impl Fn(&str) -> String) -> Vec<Edit> {
@@ -2115,6 +2203,17 @@ mod tests {
         let t = "fn f(v: &serde_json::Value) { assert!(a.iter().any(|t| t == \"x\"), \"y\"); }";
         assert_eq!(done(t, values_with_text), t.replacen("t == ", "*t == ", 1));
         assert!(done("fn f() { std::ptr::eq(*k, s) }", same_text).contains("let r2r = (*k, s); let (a, b): (&str, &str) = r2r;"));
+        assert_eq!(done("fn f() { a.map(ToOwned::to_owned); }", owned_paths), "fn f() { a.map(|r2r| r2r.to_owned()); }");
+        assert_eq!(
+            done("fn f() { for x in p.faces { g(x) } for x in self.a {} for x in &p.b {} }", moved_fields),
+            "fn f() { for x in { let mut r2r = p; ::core::mem::take(&mut r2r.faces) } { g(x) } for x in self.a {} for x in &p.b {} }"
+        );
+        assert_eq!(done("#[no_mangle]\npub extern \"C\" fn f() {}", unsafe_exports), "#[unsafe(no_mangle)]\npub extern \"C\" fn f() {}");
+        let asked = done("fn f() { println!(\"{} {}\", 1, serde_json::to_vec(all)); }", asked_slices);
+        assert_eq!(asked, "fn f() { println!(\"{} {}\", 1, serde_json::to_vec::<[_]>(all)); }");
+        let asked = done("fn f() { serde_json::to_string(all); serde_json::to_string(&all); }", asked_slices);
+        assert_eq!(asked, "fn f() { serde_json::to_string::<[_]>(all); serde_json::to_string(&all); }");
+        assert_eq!(done(&asked, slices_as_values), "fn f() { serde_json::to_string(&all); serde_json::to_string(&all); }");
         let t = "use fl::{style, build::{self}}; use crate::own; fn f() { style::B1.iter(); build::X_Y.len(); own::ZZ.len(); style::B1[0]; }";
         assert_eq!(done(t, foreign_constants), t.replace("style::B1.iter", "{ style::B1 }.iter").replace("build::X_Y.len", "{ build::X_Y }.len"));
         let one = done("fn f() { a.any(|on| !std::ptr::eq(on, m)); std::ptr::eq(p, q); }", same_in_closure);

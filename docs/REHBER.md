@@ -198,7 +198,7 @@ tipini yazar (`tipyaz`), 3. Rattle uyumunu denetler,
 `cargo check` eder (olduğu gibi ve `--features kopru-dene` ile), 6. Bazel dosyalarını yazar.
 
 Rattle'a girmeyenler gerekçesiyle listelenir: kütüphaneye ayrılamayan programlar, procedural
-macro'lar, tarayıcıya yazılmış crate'ler (web-sys / wasm-bindgen, yalnız `cdylib`), uyum denetiminde
+macro'lar, tarayıcıya yazılmış ve tarayıcısız çekirdeği 30 satırdan az olan crate'ler (web-sys / wasm-bindgen; `extern "C"` ad açmayan `cdylib`), uyum denetiminde
 engeli olanlar, Rattle'a çevrilmiş ama henüz Rattle'da derlenmemiş bir kütüphaneye (rattle-tr
 `kutuphaneler/`, `BUILD.bazel` yoksa) bağlı olanlar ve Rattle'a girmeyen bir crate'e bağlı olanlar.
 `kutuphaneler/`deki kütüphaneler dış kod sayılmaz; onları kullanan kod kabuğa taşınmaz.
@@ -253,7 +253,7 @@ hatası (`*ptr.add(i)`) aynı düzende reddedildi.
 
 | uygulama | sonuç |
 | --- | --- |
-| brug, Sculta-TR lang / cli / mcp, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
+| brug, Sculta-TR lang / cli / mcp / cad / print / server / wasm, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
 | kımıltı (27 bin satır), sculta-core (43 bin satır) | bütün modüller tek tek (`--parca`) eksiksiz; tek parça teorem 6 GB'a sığmıyor (sculta-core'da denenmedi) |
 | fl0wers-core | 44 modülün hepsi (`--parca`); `build_map` kendiliğinden bölünerek |
 
@@ -264,6 +264,19 @@ dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük dey
 13 haritanın çıktısı bayt bayt aynı. Sınırı yalnız boy belirlemez: kısa bir işlev takılırsa `R2R_BOL=4000 rust2rattle kural bol .`
 eşiği düşürür. Derlenmeyen parça bölünmez; `const`, `async` işlevlere ve makro içindeki çıkışlara dokunulmaz, uzun kalan
 işlevin adı yazılır.
+
+**Tarayıcı crate'lerinin çekirdeği (`src/tarayici.rs`).** Rattle tarayıcı için kod üretmez; tarayıcıya dokunmayan işlevler yine de
+girer, dokunanlar Rattle'da kapanır, tarayıcıda çalışan Rust kalır. Tellforge'da rr-describe bütünüyle (36/36 satır), rr-audio'nun
+%22'si (197/894: müzik, motor sesi) girdi; ikisinin de gerçek teoremi var (yerel derleyici, resmî kayıt), rr-physics'in de
+(Rapier köprüsü varsayımdır). rr-describe 2.401 tarifte Rust'la bayt bayt aynı. thin ve webgl girmez: işlevlerinin
+%1'i bile tarayıcısız değil, oyun mantığı zaten kanıtlı olan rr-play'de.
+
+**C'ye açılan yüz (`src/cyuz.rs`, yalnız kanıtlı hedefte).** sculta-wasm ham adreslerle konuşur; dört yeri kanıta takılıyordu.
+`p: *const u8, n: usize` çifti `&[u8]` olur (C tarafında aynı iki değer); belleği verip geri alan işlev çifti verdiklerini
+listede tutar, yanlış ya da ikinci kez gelen adres hiçbir şey yapmaz; kendini içeren ya da `dyn` tutan `thread_local!` değeri
+kalıcı olur (iş parçacığı biterken bırakılmaz, bellek kalır). Sınırı: C'den gelen adresin geçerli olduğu kanıtlanmaz, çağıranın
+sözüdür. `null` ile sıfırdan büyük uzunluğu özgün kod hata olarak döndürür, kanıtlı hedef yakalayamaz; onu sınayan test orada
+kapalıdır. Öbür hedeflerde kod değişmez. Kanıtlanan biçim 71 betikte özgünle aynı sonuçları verdi.
 
 Kanıt için eklenen iki kural: kapanış içindeki `ptr::eq`, başka crate'in dizi sabiti. sculta-core'un SIMD yazımları Rattle'da
 kapalı (düz yazım derlenir), kanıt onları kapsamaz. Gerçek teorem için eksik kalanlar: clap_builder'da `OsStr` ve `Str`'nin
@@ -326,6 +339,11 @@ tarafında görünmez.
   (birinde üç noktanın sırası) farklı. Ölçü: aynı Rust kodunun glibc ve musl derlemeleri 83 betikte ayrılıyor. MCP'de 2.269
   yanıtın 2.266'sı aynı. Hız Rust sürümüyle aynı (o boyuta göre, `opt-level = "s"`, derleniyor). Kayıtta `smallvec`'in
   `serde` özelliği açık olmalı (henüz yalnız yerelde). cad, print, server, wasm denenmedi.
+- **Sculta-TR cad, print, server, wasm (24 Aralık):** 23 bin satır. Özgün testlerden programı başlatanlar Rattle programına karşı geçti:
+  cad 2/2, print 15/15. 647 ayrı komut (cad, print) yan yana: kod, çıktı ve dosyalar
+  aynı ya da son basamak yuvarlaması; HTTP sunucusunun 64 ayrı isteğe yanıtı aynı. Server'ın panik yakalayan testi Rattle'da kapalı.
+  wasm parçası Rattle'da **C kütüphanesi** olarak derlenir (`#[unsafe(no_mangle)]`), tarayıcı dosyası olarak değil: Rattle'ın wasm
+  hedefi yok. C işlevleri 71 betikte iki dilde aynı baytları verdi (süre ölçümü dışında). Bunlar kanıt değil, karşılaştırma.
 - **Bütün zincir Rattle'da:** factory, fl0wers, kımıltı ve Sculta-TR dördü de Rattle programıyken 18 oyun yine aynı.
   Kımıltı'nın Sculta-TR'yi çalıştıran komutu da bir kapıymış; artık bağlı.
 
