@@ -125,7 +125,7 @@ pub(crate) fn run(
     if !crate::kapali::without_serde() && (crate::bicim::SERDE.get().is_some() || crate::bicim::find_serde(&serde).is_some()) {
         gated.extend(crate::bicim::run(&root, &serde));
     }
-    // Bağlanan biçimlerin yeni yöntemleri (`take_*`, `__grab_*`) projenin kendi adlarıdır.
+    // Bağlanan biçimlerin yeni yöntemleri (`__grab_*`, `raw_*`) projenin kendi adlarıdır.
     let _ = KNOWN.set((uyum::library_names(&rattle), own_names(&root)));
     // Derleme betiği: Rattle'da yok. Bir kez çalıştırılır, açtığı `cfg`'ler `rattle` özelliğine bağlanır.
     gated.extend(crate::betik::run(&root));
@@ -189,6 +189,9 @@ pub(crate) fn run(
     // Kapanan impl'i crate'in kendisi kullanıyorsa (`*other == *self`) sonraki kuralların bütün denemeleri düşer:
     // önce karşılaştırmalar.
     gated.extend(crate::kiyas::run(&root));
+    gated.extend(crate::beklenen::run(&root));
+    gated.extend(crate::imza::run(&root));
+    gated.extend(crate::yazici::run(&root));
     gated.extend(crate::metin::run(&root));
     // `utf8_checked`'ten önce: metni hazır olan yerde denetim hiç gerekmez.
     gated.extend(crate::guvenli::run(&root));

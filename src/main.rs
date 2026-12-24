@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
 mod ayikla;
+mod beklenen;
 mod bagla;
 mod betik;
 mod bicim;
@@ -48,6 +49,7 @@ mod duz;
 mod esit;
 mod gercek;
 mod sargi;
+mod imza;
 mod inek;
 mod sabit;
 mod sistem;
@@ -59,6 +61,7 @@ mod surum;
 mod metinsi;
 mod tablo;
 mod uygulama;
+mod yazici;
 mod yerel;
 mod uyum;
 mod yuva;
@@ -257,7 +260,7 @@ fn main() {
         let mut all = Vec::new();
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
-        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
+        for line in sargi::run(&root).into_iter().chain(kiyas::run(&root)).chain(beklenen::run(&root)).chain(imza::run(&root)).chain(yazici::run(&root)).chain(esit::run(&root)).chain(dilimptr::run(&root)).chain(igne::run(&root)).chain(gercek::run(&root)).chain(yerel::run(&root)) {
             println!("{line}");
         }
         return;
