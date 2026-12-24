@@ -245,6 +245,12 @@ beşi: format, nav, package/open, anim ve players/common (14.925 satır, 196 sn,
 şey, tanımsız davranış (bellek hatası) olmadığıdır; programın doğru iş yaptığı ya da panik olmadığı değil. Rust'ta kalan
 kapıların ötesi ve bağımlılıkların kendi kanıtı ayrıdır (glam kayıtta kanıtlı). Sınama: format'a eklenen denetimsiz
 `*ptr.add(i)` reddedildi. kımıltı, fl0wers, brug ve factory serde_core'a bağlı: onun sözleşmesi 8 GB'a sığmıyor, bekliyor.
+
+**Kımıltı (24 Aralık): kendi kodu kanıta hazır, teoremi henüz yok.** 27 bin satırın her modülü ve kök işlevleri tek tek kanıttan
+geçti (`yerel-rattle.py --kanit --zorla --parca lang,anim,..`: Rattle'ın `--trial --only`'si), elle kanıt yazılmadan; bir
+satır için yeni kural gerekti (kapanış içindeki `ptr::eq`). Bu bir DENEME: serde_json yerine aynı imzaları taşıyan içi boş bir
+kütüphane kondu, statiklerin denetimi (`typing`) yapılmadı. Gerçek teorem serde_core'un sözleşmesini ister (5398941b1
+derleyicisiyle 18 GB'tan fazla) ve tek parçada 6 GB'tan fazla bellek; büyük bir makinede koşulmalı.
 Kanıt 10.000 parçadan uzun sabiti kabul etmez; `metin` 8.000 bayttan uzun gömülü metni Rattle'da parçalardan birleştirir.
 
 **Gerçek Rattle'da (23 Aralık 2026, kanıtsız):** dört uygulamanın on iki parçası da derleniyor ve testleri derleniyor.

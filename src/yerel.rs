@@ -43,6 +43,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(values_with_text, "`|t| t == \"x\"` JSON değerinde `*t` ile (`Value == str` Rattle'da yok, `Value == &str` var)");
     rule(same_text, "`ptr::eq` metinlerde adres ve uzunlukla");
     rule(same_slice, "`ptr::eq` dilimlerde adres ve uzunlukla");
+    rule(same_in_closure, "kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)");
     rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
@@ -999,6 +1000,39 @@ fn same_unsized(text: &str, ty: &str) -> Vec<Edit> {
     let mut v = V(text, vec![], ty);
     v.visit_file(&ast);
     v.1
+}
+
+/// `is_some_and(|on| !std::ptr::eq(on, m))` (kımıltı): `m` kapanışa yakalanmış; işaretçiye çevrildiği yerde kanıt "bu yer hâlâ
+/// geçerli mi" diye sorar ve kapanışın içinden göremez. İşlevin parametresinde soru kalmaz; `T: Sized` olduğundan metin ve
+/// dilimde derlenmez, orada dokunulmaz.
+fn same_in_closure(text: &str) -> Vec<Edit> {
+    struct V<'a>(&'a str, usize, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+            self.1 += 1;
+            visit::visit_expr_closure(self, c);
+            self.1 -= 1;
+        }
+        // İç işlevin kendi gövdesi (kuralın yazdığı da) kapanış değildir.
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            let depth = std::mem::take(&mut self.1);
+            visit::visit_item_fn(self, f);
+            self.1 = depth;
+        }
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            if self.1 > 0 && toks(&c.func).ends_with("ptr :: eq") && c.args.len() == 2 {
+                let r = c.span().byte_range();
+                let args = &self.0[c.args.span().byte_range()];
+                let f = &self.0[c.func.span().byte_range()];
+                self.2.push((r, format!("{{ fn r2r_ayni<T>(a: &T, b: &T) -> bool {{ {f}(a, b) }} r2r_ayni({args}) }}")));
+            }
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, 0, vec![]);
+    v.visit_file(&ast);
+    v.2
 }
 
 /// `h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))`: Rattle'da panik zaten programı durdurur, yük taşınmaz.
@@ -2032,6 +2066,9 @@ mod tests {
         let t = "fn f(v: &serde_json::Value) { assert!(a.iter().any(|t| t == \"x\"), \"y\"); }";
         assert_eq!(done(t, values_with_text), t.replacen("t == ", "*t == ", 1));
         assert!(done("fn f() { std::ptr::eq(*k, s) }", same_text).contains("let r2r = (*k, s); let (a, b): (&str, &str) = r2r;"));
+        let one = done("fn f() { a.any(|on| !std::ptr::eq(on, m)); std::ptr::eq(p, q); }", same_in_closure);
+        assert_eq!(one, "fn f() { a.any(|on| !{ fn r2r_ayni<T>(a: &T, b: &T) -> bool { std::ptr::eq(a, b) } r2r_ayni(on, m) }); std::ptr::eq(p, q); }");
+        assert_eq!(done(&one, same_in_closure), one);
         assert!(done("fn f() { x.unwrap_or_else(|p| std::panic::resume_unwind(p)) }", resumed_panics).contains("panic!("));
         let t = "fn f() { g(&f.verts[1..], &mut v[2..], x[3]); }";
         let p = apply(t, ranges(t, |x| format!("crate::__r2r_kap(&({x}))")));
