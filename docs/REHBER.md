@@ -198,7 +198,7 @@ tipini yazar (`tipyaz`), 3. Rattle uyumunu denetler,
 `cargo check` eder (olduğu gibi ve `--features kopru-dene` ile), 6. Bazel dosyalarını yazar.
 
 Rattle'a girmeyenler gerekçesiyle listelenir: kütüphaneye ayrılamayan programlar, procedural
-macro'lar, tarayıcıya yazılmış crate'ler (web-sys / wasm-bindgen, yalnız `cdylib`), uyum denetiminde
+macro'lar, tarayıcıya yazılmış crate'ler (web-sys / wasm-bindgen; `extern "C"` ad açmayan `cdylib`), uyum denetiminde
 engeli olanlar, Rattle'a çevrilmiş ama henüz Rattle'da derlenmemiş bir kütüphaneye (rattle-tr
 `kutuphaneler/`, `BUILD.bazel` yoksa) bağlı olanlar ve Rattle'a girmeyen bir crate'e bağlı olanlar.
 `kutuphaneler/`deki kütüphaneler dış kod sayılmaz; onları kullanan kod kabuğa taşınmaz.
@@ -326,6 +326,11 @@ tarafında görünmez.
   (birinde üç noktanın sırası) farklı. Ölçü: aynı Rust kodunun glibc ve musl derlemeleri 83 betikte ayrılıyor. MCP'de 2.269
   yanıtın 2.266'sı aynı. Hız Rust sürümüyle aynı (o boyuta göre, `opt-level = "s"`, derleniyor). Kayıtta `smallvec`'in
   `serde` özelliği açık olmalı (henüz yalnız yerelde). cad, print, server, wasm denenmedi.
+- **Sculta-TR cad, print, server, wasm (24 Aralık):** 23 bin satır. Özgün program testleri Rattle programına karşı koşuldu: cad 9/9,
+  print 15/15. 814 komut (cad, print) yan yana: kod, çıktı ve dosyalar
+  aynı ya da son basamak yuvarlaması; HTTP sunucusunun 80 yanıtı aynı. Server'ın panik yakalayan testi Rattle'da kapalı.
+  wasm parçası Rattle'da **C kütüphanesi** olarak derlenir (`#[unsafe(no_mangle)]`), tarayıcı dosyası olarak değil: Rattle'ın wasm
+  hedefi yok. C işlevleri 71 betikte iki dilde aynı baytları verdi (süre ölçümü dışında). Bunlar kanıt değil, karşılaştırma.
 - **Bütün zincir Rattle'da:** factory, fl0wers, kımıltı ve Sculta-TR dördü de Rattle programıyken 18 oyun yine aynı.
   Kımıltı'nın Sculta-TR'yi çalıştıran komutu da bir kapıymış; artık bağlı.
 

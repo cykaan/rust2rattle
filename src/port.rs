@@ -434,7 +434,7 @@ fn info(c: &Crate, root: &Path, workspace: &toml::Table, blockers: Option<usize>
         Some("kütüphane değil (src/lib.rs yok); Rattle'a şimdilik kütüphaneler giriyor".into())
     } else if lib.and_then(|l| l.get("proc-macro")).and_then(|p| p.as_bool()) == Some(true) {
         Some("procedural macro: Rattle'da yok".into())
-    } else if !types.is_empty() && !types.iter().any(|t| t == "lib" || t == "rlib") {
+    } else if !types.is_empty() && !types.iter().any(|t| t == "lib" || t == "rlib") && (c.web || !exports_c(&c.dir)) {
         Some(format!("yalnız {} olarak derleniyor (tarayıcı ya da C kütüphanesi)", types.join(", ")))
     } else if let Some(e) = ext.iter().find(|e| {
         let d = rattle.join("kutuphaneler").join(&e.package);
@@ -452,6 +452,13 @@ fn info(c: &Crate, root: &Path, workspace: &toml::Table, blockers: Option<usize>
     };
     let rel = c.dir.strip_prefix(root).unwrap_or(&c.dir).to_string_lossy().replace('\\', "/");
     Info { name: c.name.clone(), pkg: c.pkg.clone(), dir: c.dir.clone(), rel, edition, path_deps, ext, out, bridged: false, hand: vec![], checked: vec![] }
+}
+
+/// `#[no_mangle] extern "C" fn`: C kütüphanesi (sculta-wasm); Rattle da böyle ad açar. Tarayıcı dosyası (wasm) üretmez.
+fn exports_c(dir: &Path) -> bool {
+    let mut files = vec![];
+    crate::rust_files(&dir.join("src"), &Default::default(), &mut files);
+    files.iter().any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("no_mangle") && t.contains("extern \"C\" fn")))
 }
 
 /// Dosyayı yazar; elle yazılmış (işaretsiz) bir dosyanın üstüne yazmaz.
