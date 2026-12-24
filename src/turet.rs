@@ -21,10 +21,7 @@ fn line_starts(t: &str) -> Vec<usize> {
 
 fn offset(starts: &[usize], t: &str, lc: LineColumn) -> usize {
     let s = starts[lc.line - 1];
-    t[s..]
-        .char_indices()
-        .nth(lc.column)
-        .map_or(t.len(), |(i, _)| s + i)
+    t[s..].char_indices().nth(lc.column).map_or(t.len(), |(i, _)| s + i)
 }
 
 /// Açılmış metinde, modül yolu + tür adı → serde blokları (metin olarak).
@@ -69,13 +66,7 @@ fn local_items(item: &syn::Item) -> Vec<(String, Vec<syn::Item>)> {
     }
 }
 
-fn collect(
-    text: &str,
-    items: &[syn::Item],
-    path: &mut Vec<String>,
-    starts: &[usize],
-    out: &mut Blocks,
-) {
+fn collect(text: &str, items: &[syn::Item], path: &mut Vec<String>, starts: &[usize], out: &mut Blocks) {
     let mut last: Option<String> = None;
     for item in items {
         for (name, inner) in local_items(item) {
@@ -97,38 +88,19 @@ fn collect(
                 }
             }
             syn::Item::Const(c) if c.ident == "_" => {
-                let (a, b) = (
-                    offset(starts, text, c.span().start()),
-                    offset(starts, text, c.span().end()),
-                );
+                let (a, b) = (offset(starts, text, c.span().start()), offset(starts, text, c.span().end()));
                 let body = &text[a..b];
                 if let Some(ty) = &last
                     && body.contains("extern crate serde as _serde")
                 {
                     // `#[doc(hidden)] #[allow(..)]` öznitelikleri de alınsın.
-                    let first = c
-                        .attrs
-                        .first()
-                        .map_or(c.span().start(), |x| x.span().start());
+                    let first = c.attrs.first().map_or(c.span().start(), |x| x.span().start());
                     let a = offset(starts, text, first);
                     // Açılmış çıktıda iç içe modül girintisi var; ilk satırın sütunu kadar geri al.
                     let pad = " ".repeat(first.column);
                     let code: Vec<&str> = text[a..b].lines().collect();
-                    let code = code
-                        .iter()
-                        .enumerate()
-                        .map(|(i, l)| {
-                            if i == 0 {
-                                l
-                            } else {
-                                l.strip_prefix(pad.as_str()).unwrap_or(l)
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    out.entry((path.clone(), ty.clone()))
-                        .or_default()
-                        .push(code);
+                    let code = code.iter().enumerate().map(|(i, l)| if i == 0 { l } else { l.strip_prefix(pad.as_str()).unwrap_or(l) }).collect::<Vec<_>>().join("\n");
+                    out.entry((path.clone(), ty.clone())).or_default().push(code);
                 }
             }
             syn::Item::Mod(m) => {
@@ -157,24 +129,15 @@ fn expanded(root: &Path, pkg: &str, features: &[String]) -> Result<Blocks, Strin
             args.extend(["--profile", "test"]);
         }
         args.extend(["--", "-Zunpretty=expanded"]);
-        let out = std::process::Command::new(
-            std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
-        )
-        .args(&args)
-        // Kararlı derleyicide de `-Z` çalışsın.
-        .env("RUSTC_BOOTSTRAP", "1")
-        .current_dir(root)
-        .output()
-        .map_err(|e| e.to_string())?;
+        let out = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(&args)
+            // Kararlı derleyicide de `-Z` çalışsın.
+            .env("RUSTC_BOOTSTRAP", "1")
+            .current_dir(root)
+            .output()
+            .map_err(|e| e.to_string())?;
         if !out.status.success() {
-            return Err(format!(
-                "derleyici crate'i açamadı: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .lines()
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join(" / ")
-            ));
+            return Err(format!("derleyici crate'i açamadı: {}", String::from_utf8_lossy(&out.stderr).lines().take(3).collect::<Vec<_>>().join(" / ")));
         }
         // serde_derive'ın eski yardımcı makrosu `r#try` ayrılmış addır; derleyici çıktısında işareti düşüyor.
         let text = String::from_utf8_lossy(&out.stdout).replace("macro_rules! try ", "macro_rules! r#try ");
@@ -268,7 +231,10 @@ fn derives_left(dir: &Path, src: &Path) -> bool {
     let mut files = vec![];
     rs_files(src, &mut files);
     rs_files(&dir.join("tests"), &mut files);
-    files.iter().filter_map(|f| fs::read_to_string(f).ok()).any(|t| t.contains("clap") && t.split("derive(").skip(1).any(|d| CLAP_DERIVES.iter().any(|n| d.split(')').next().unwrap_or("").split(|c: char| !c.is_alphanumeric()).any(|w| w == *n))))
+    files.iter().filter_map(|f| fs::read_to_string(f).ok()).any(|t| {
+        t.contains("clap")
+            && t.split("derive(").skip(1).any(|d| CLAP_DERIVES.iter().any(|n| d.split(')').next().unwrap_or("").split(|c: char| !c.is_alphanumeric()).any(|w| w == *n)))
+    })
 }
 
 /// `clap = { .., features = ["derive", "env"] }` ya da `[dependencies.clap]` altındaki `features`'tan `derive`'ı çıkarır.
@@ -326,22 +292,13 @@ fn clap_walk(text: &str, starts: &[usize], items: &[syn::Item], module: &mut Vec
 
 fn is_serde_trait(p: &syn::Path) -> bool {
     let s: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
-    matches!(
-        s.join("::").as_str(),
-        "Serialize" | "Deserialize" | "serde::Serialize" | "serde::Deserialize"
-    )
+    matches!(s.join("::").as_str(), "Serialize" | "Deserialize" | "serde::Serialize" | "serde::Deserialize")
 }
 
 /// `#[derive(.. Serialize ..)]` ya da `#[cfg_attr(KOŞUL, derive(.. Serialize ..))]`: öznitelik, kalan
 /// türetmeler ve (varsa) koşul.
 fn serde_derive(a: &syn::Attribute) -> Option<(&syn::Attribute, Vec<String>, Option<String>)> {
-    let list = |ts: proc_macro2::TokenStream| {
-        syn::parse::Parser::parse2(
-            syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
-            ts,
-        )
-        .ok()
-    };
+    let list = |ts: proc_macro2::TokenStream| syn::parse::Parser::parse2(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated, ts).ok();
     let (paths, cond) = if a.path().is_ident("derive") {
         let syn::Meta::List(l) = &a.meta else {
             return None;
@@ -362,11 +319,7 @@ fn serde_derive(a: &syn::Attribute) -> Option<(&syn::Attribute, Vec<String>, Opt
     if !paths.iter().any(is_serde_trait) {
         return None;
     }
-    let rest = paths
-        .iter()
-        .filter(|p| !is_serde_trait(p))
-        .map(|p| p.to_token_stream().to_string().replace(' ', ""))
-        .collect();
+    let rest = paths.iter().filter(|p| !is_serde_trait(p)).map(|p| p.to_token_stream().to_string().replace(' ', "")).collect();
     Some((a, rest, cond))
 }
 
@@ -386,21 +339,13 @@ fn cfg_attr_parts(a: &syn::Attribute) -> Option<(String, Vec<syn::Meta>)> {
         cond.extend([t]);
     }
     let rest: proc_macro2::TokenStream = toks.collect();
-    let metas = syn::parse::Parser::parse2(
-        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-        rest,
-    )
-    .ok()?;
+    let metas = syn::parse::Parser::parse2(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated, rest).ok()?;
     Some((cond.to_string(), metas.into_iter().collect()))
 }
 
 /// `#[serde(..)]` ya da yalnız serde öznitelikleri taşıyan `#[cfg_attr(KOŞUL, serde(..))]`.
 fn is_serde_attr(a: &syn::Attribute) -> bool {
-    a.path().is_ident("serde")
-        || (a.path().is_ident("cfg_attr")
-            && cfg_attr_parts(a).is_some_and(|(_, m)| {
-                !m.is_empty() && m.iter().all(|m| m.path().is_ident("serde"))
-            }))
+    a.path().is_ident("serde") || (a.path().is_ident("cfg_attr") && cfg_attr_parts(a).is_some_and(|(_, m)| !m.is_empty() && m.iter().all(|m| m.path().is_ident("serde"))))
 }
 
 /// Koşullardaki `feature = "x"` adları: crate o özelliklerle açılmalı.
@@ -431,10 +376,7 @@ fn cond_features(text: &str, out: &mut Vec<String>) {
 /// Bir dosyanın modül yolu (`src/a/b.rs` → `a::b`, `mod.rs` ve `lib.rs` klasörüdür).
 pub(crate) fn module_path(src: &Path, file: &Path) -> Vec<String> {
     let rel = file.strip_prefix(src).unwrap_or(file);
-    let mut parts: Vec<String> = rel
-        .iter()
-        .map(|c| c.to_string_lossy().to_string())
-        .collect();
+    let mut parts: Vec<String> = rel.iter().map(|c| c.to_string_lossy().to_string()).collect();
     if let Some(last) = parts.pop() {
         let stem = last.trim_end_matches(".rs").to_string();
         if stem != "mod" && stem != "lib" {
@@ -451,28 +393,14 @@ struct Edit {
 }
 
 /// Bir dosyadaki serde türetmelerini açar; değiştiyse `true`. `missing`: bloğu bulunamayan türler.
-fn file(
-    path: &Path,
-    module: &[String],
-    blocks: &Blocks,
-    missing: &mut Vec<String>,
-) -> Result<bool, String> {
+fn file(path: &Path, module: &[String], blocks: &Blocks, missing: &mut Vec<String>) -> Result<bool, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let Ok(ast) = syn::parse_file(&text) else {
         return Ok(false);
     };
     let starts = line_starts(&text);
     let mut edits = vec![];
-    walk(
-        &text,
-        &starts,
-        &ast.items,
-        &mut module.to_vec(),
-        blocks,
-        &mut edits,
-        missing,
-        path,
-    );
+    walk(&text, &starts, &ast.items, &mut module.to_vec(), blocks, &mut edits, missing, path);
     if edits.is_empty() {
         return Ok(false);
     }
@@ -512,63 +440,38 @@ fn drop_unused_imports(text: &str) -> String {
         }
         let names: Vec<String> = match &*p.tree {
             syn::UseTree::Name(n) => vec![n.ident.to_string()],
-            syn::UseTree::Group(g) => g
-                .items
-                .iter()
-                .map(|t| t.to_token_stream().to_string().replace(' ', ""))
-                .collect(),
+            syn::UseTree::Group(g) => g.items.iter().map(|t| t.to_token_stream().to_string().replace(' ', "")).collect(),
             _ => continue,
         };
-        let (a, b) = (
-            offset(&starts, text, u.span().start()),
-            offset(&starts, text, u.span().end()),
-        );
+        let (a, b) = (offset(&starts, text, u.span().start()), offset(&starts, text, u.span().end()));
         let elsewhere = |n: &str| {
             let rest = format!("{}{}", &text[..a], &text[b..]);
             rest.match_indices(n).any(|(i, _)| {
                 let before = rest[..i].chars().last();
                 let after = rest[i + n.len()..].chars().next();
                 // `_serde::Serialize` gibi yolla yazılan, içe aktarmayı kullanmaz.
-                !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':')
-                    && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
             })
         };
         // Trait'in metodu tip üzerinden çağrılıyorsa (`Satır::deserialize(d)`) adı geçmese de trait gerekli.
         let method = |n: &str| match n {
-            "Deserialize" => text
-                .match_indices("::deserialize(")
-                .any(|(i, _)| !text[..i].ends_with("Deserialize") && !text[..i].ends_with('>')),
+            "Deserialize" => text.match_indices("::deserialize(").any(|(i, _)| !text[..i].ends_with("Deserialize") && !text[..i].ends_with('>')),
             _ => text.contains(".serialize("),
         };
-        let keep: Vec<&String> = names
-            .iter()
-            .filter(|n| !(matches!(n.as_str(), "Serialize" | "Deserialize") && !elsewhere(n) && !method(n)))
-            .collect();
+        let keep: Vec<&String> = names.iter().filter(|n| !(matches!(n.as_str(), "Serialize" | "Deserialize") && !elsewhere(n) && !method(n))).collect();
         if keep.len() == names.len() {
             continue;
         }
         let vis = u.vis.to_token_stream().to_string();
-        let vis = if vis.is_empty() {
-            String::new()
-        } else {
-            format!("{vis} ")
-        };
+        let vis = if vis.is_empty() { String::new() } else { format!("{vis} ") };
         let new = match keep.as_slice() {
             [] => String::new(),
             [one] => format!("{vis}use serde::{one};"),
-            many => format!(
-                "{vis}use serde::{{{}}};",
-                many.iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            many => format!("{vis}use serde::{{{}}};", many.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")),
         };
         // Hepsi gidiyorsa öznitelikleriyle (ör. `#[cfg(..)]`) birlikte; yoksa yalnız `use` kısmı.
         let a = if keep.is_empty() {
-            u.attrs
-                .first()
-                .map_or(a, |x| offset(&starts, text, x.span().start()))
+            u.attrs.first().map_or(a, |x| offset(&starts, text, x.span().start()))
         } else if u.vis.to_token_stream().is_empty() {
             offset(&starts, text, u.use_token.span.start())
         } else {
@@ -584,16 +487,7 @@ fn drop_unused_imports(text: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn walk(
-    text: &str,
-    starts: &[usize],
-    items: &[syn::Item],
-    module: &mut Vec<String>,
-    blocks: &Blocks,
-    edits: &mut Vec<Edit>,
-    missing: &mut Vec<String>,
-    path: &Path,
-) {
+fn walk(text: &str, starts: &[usize], items: &[syn::Item], module: &mut Vec<String>, blocks: &Blocks, edits: &mut Vec<Edit>, missing: &mut Vec<String>, path: &Path) {
     let off = |lc| offset(starts, text, lc);
     for item in items {
         for (name, inner) in local_items(item) {
@@ -602,23 +496,8 @@ fn walk(
             module.pop();
         }
         let (attrs, ident, inner): (&[syn::Attribute], String, Vec<&syn::Attribute>) = match item {
-            syn::Item::Struct(s) => (
-                &s.attrs,
-                s.ident.to_string(),
-                s.fields.iter().flat_map(|f| f.attrs.iter()).collect(),
-            ),
-            syn::Item::Enum(e) => (
-                &e.attrs,
-                e.ident.to_string(),
-                e.variants
-                    .iter()
-                    .flat_map(|v| {
-                        v.attrs
-                            .iter()
-                            .chain(v.fields.iter().flat_map(|f| f.attrs.iter()))
-                    })
-                    .collect(),
-            ),
+            syn::Item::Struct(s) => (&s.attrs, s.ident.to_string(), s.fields.iter().flat_map(|f| f.attrs.iter()).collect()),
+            syn::Item::Enum(e) => (&e.attrs, e.ident.to_string(), e.variants.iter().flat_map(|v| v.attrs.iter().chain(v.fields.iter().flat_map(|f| f.attrs.iter()))).collect()),
             syn::Item::Mod(m) => {
                 if let Some((_, inner)) = &m.content {
                     module.push(m.ident.to_string());
@@ -642,19 +521,11 @@ fn walk(
             (None, false) => format!("#[derive({})]", rest.join(", ")),
             (Some(c), false) => format!("#[cfg_attr({c}, derive({}))]", rest.join(", ")),
         };
-        edits.push(Edit {
-            from: off(s.start()),
-            to: off(s.end()),
-            text: kept,
-        });
+        edits.push(Edit { from: off(s.start()), to: off(s.end()), text: kept });
         for a in attrs.iter().chain(inner) {
             if is_serde_attr(a) {
                 let s = a.span();
-                edits.push(Edit {
-                    from: off(s.start()),
-                    to: off(s.end()),
-                    text: String::new(),
-                });
+                edits.push(Edit { from: off(s.start()), to: off(s.end()), text: String::new() });
             }
         }
         let end = off(item.span().end());
@@ -679,23 +550,12 @@ fn walk(
                 c
             })
             .collect();
-        edits.push(Edit {
-            from: end,
-            to: end,
-            text: format!(
-                "\n\n// rust2rattle: serde türetmesi açıldı (Rattle'da proc makro yok).\n{}",
-                code.join("\n\n")
-            ),
-        });
+        edits.push(Edit { from: end, to: end, text: format!("\n\n// rust2rattle: serde türetmesi açıldı (Rattle'da proc makro yok).\n{}", code.join("\n\n")) });
     }
 }
 
 /// Crate'teki (`dir`, `pkg`) serde türetmelerini açar. Değişen dosyalar ve açılamayanlar.
-pub(crate) fn expand_serde(
-    root: &Path,
-    dir: &Path,
-    pkg: &str,
-) -> Result<(Vec<String>, Vec<String>), String> {
+pub(crate) fn expand_serde(root: &Path, dir: &Path, pkg: &str) -> Result<(Vec<String>, Vec<String>), String> {
     let manifest = fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
     if !manifest.contains("serde") {
         return Ok((vec![], vec![]));
@@ -707,10 +567,7 @@ pub(crate) fn expand_serde(
         .into_iter()
         // Kabuk Rust'ta kalır (Rattle'da yerine köprü girer): türetmeleri açmaya gerek yok.
         .filter(|f| f.file_stem().is_none_or(|s| s != "kabuk"))
-        .filter(|f| {
-            fs::read_to_string(f)
-                .is_ok_and(|t| t.contains("Serialize") || t.contains("Deserialize"))
-        })
+        .filter(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("Serialize") || t.contains("Deserialize")))
         .collect();
     if uses.is_empty() {
         return Ok((vec![], vec![]));
@@ -726,13 +583,7 @@ pub(crate) fn expand_serde(
             changed.push(f.display().to_string());
         }
     }
-    Ok((
-        changed,
-        missing
-            .into_iter()
-            .map(|m| format!("{m}: açılmış kodda serde bloğu bulunamadı"))
-            .collect(),
-    ))
+    Ok((changed, missing.into_iter().map(|m| format!("{m}: açılmış kodda serde bloğu bulunamadı")).collect()))
 }
 
 fn rs_files(d: &Path, out: &mut Vec<PathBuf>) {
@@ -764,7 +615,10 @@ mod tests {
         let a: syn::Attribute = syn::parse_quote!(#[derive(Parser, Debug)]);
         assert_eq!(clap_derive(&a, true), Some(vec!["Debug".to_string()]));
         assert_eq!(clap_derive(&a, false), None);
-        assert_eq!(without_derive("clap = { version = \"4\", features = [\"derive\", \"env\"] }\nx = [\"derive\"]\n"), "clap = { version = \"4\", features = [\"env\"] }\nx = [\"derive\"]\n");
+        assert_eq!(
+            without_derive("clap = { version = \"4\", features = [\"derive\", \"env\"] }\nx = [\"derive\"]\n"),
+            "clap = { version = \"4\", features = [\"env\"] }\nx = [\"derive\"]\n"
+        );
         let open = "struct C; #[automatically_derived] impl clap::Args for C { fn a() { ::clap_builder::b(); } } impl clap::Args for D {}";
         let mut blocks = Blocks::new();
         collect(open, &syn::parse_file(open).unwrap().items, &mut vec![], &line_starts(open), &mut blocks);

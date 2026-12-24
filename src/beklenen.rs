@@ -95,7 +95,7 @@ fn hosted(ts: TokenStream, serde: &str, edits: &mut Vec<Edit>) {
             && let Some(end) = t[k..].iter().position(|x| matches!(x, TokenTree::Punct(p) if p.as_char() == ';'))
             && let [.., TokenTree::Ident(host), TokenTree::Group(g)] = &t[k..k + end]
             && host == "Host"
-            && g.stream().to_string() == name.to_string()
+            && *name == g.stream().to_string()
         {
             let rest = t[k + end..].iter().cloned().collect();
             lent(rest, &name.to_string(), &format!("&{serde}::de::Wanted::new(&{name}.0)"), edits);
@@ -198,7 +198,7 @@ fn needs(i: &syn::ItemImpl) -> Option<String> {
 
 fn has_life(ts: TokenStream, life: &str) -> bool {
     let t: Vec<TokenTree> = ts.into_iter().collect();
-    t.windows(2).any(|w| matches!(&w[0], TokenTree::Punct(p) if p.as_char() == '\'') && matches!(&w[1], TokenTree::Ident(i) if life[1..] == i.to_string()))
+    t.windows(2).any(|w| matches!(&w[0], TokenTree::Punct(p) if p.as_char() == '\'') && matches!(&w[1], TokenTree::Ident(i) if *i == life[1..]))
         || t.into_iter().any(|x| matches!(x, TokenTree::Group(g) if has_life(g.stream(), life)))
 }
 
@@ -255,7 +255,9 @@ mod tests {
     use super::*;
 
     fn visitor(generics: &str, ty: &str, bound: &str) -> String {
-        format!("impl<{generics}> Visitor<'de> for {ty} where {bound} {{ fn visit_seq<A>(self, s: A) -> R {{ tri!(s.go().ok_or(Error::invalid_length(1, &self))); Err(E::invalid_value(x(&self), &self,)) }} }}")
+        format!(
+            "impl<{generics}> Visitor<'de> for {ty} where {bound} {{ fn visit_seq<A>(self, s: A) -> R {{ tri!(s.go().ok_or(Error::invalid_length(1, &self))); Err(E::invalid_value(x(&self), &self,)) }} }}"
+        )
     }
 
     #[test]

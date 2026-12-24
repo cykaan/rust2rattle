@@ -17,16 +17,8 @@ use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 /// `--serde <klasör>`: döngüsü kesilmiş serde. Verilmezse `kutuphaneler`'deki, o da kesilmişse kullanılır.
 pub(crate) static SERDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-pub(crate) const SER: [&str; 8] = [
-    "Serializer",
-    "SerializeSeq",
-    "SerializeTuple",
-    "SerializeTupleStruct",
-    "SerializeTupleVariant",
-    "SerializeMap",
-    "SerializeStruct",
-    "SerializeStructVariant",
-];
+pub(crate) const SER: [&str; 8] =
+    ["Serializer", "SerializeSeq", "SerializeTuple", "SerializeTupleStruct", "SerializeTupleVariant", "SerializeMap", "SerializeStruct", "SerializeStructVariant"];
 pub(crate) const DE: [&str; 2] = ["Deserializer", "VariantAccess"];
 
 /// Biçim uygulamalarının gövdesinde çağrılan makrolar.
@@ -152,9 +144,10 @@ pub(crate) fn read_impl(toks: &[TokenTree], at: usize) -> Option<(Impl, usize)> 
                         },
                         body: g.clone(),
                         span: (start(&toks[at]), end(&toks[i])),
-                        wraps: toks[at..path_from].iter().chain(&toks[wheres.unwrap_or(i)..i]).any(
-                            |t| matches!(t, TokenTree::Ident(id) if SER.contains(&id.to_string().as_str()) || DE.contains(&id.to_string().as_str())),
-                        ),
+                        wraps: toks[at..path_from]
+                            .iter()
+                            .chain(&toks[wheres.unwrap_or(i)..i])
+                            .any(|t| matches!(t, TokenTree::Ident(id) if SER.contains(&id.to_string().as_str()) || DE.contains(&id.to_string().as_str()))),
                     },
                     i,
                 ));
@@ -220,13 +213,7 @@ pub(crate) fn methods(ts: TokenStream) -> Vec<Method> {
         while j < toks.len() && !is_p(&toks[j], ';') && group(&toks[j], Delimiter::Brace).is_none() {
             j += 1;
         }
-        out.push(Method {
-            name,
-            generics,
-            args: args.clone(),
-            tail: toks[from..j].to_vec(),
-            body: toks.get(j).and_then(|t| group(t, Delimiter::Brace)).cloned(),
-        });
+        out.push(Method { name, generics, args: args.clone(), tail: toks[from..j].to_vec(), body: toks.get(j).and_then(|t| group(t, Delimiter::Brace)).cloned() });
         i = j + 1;
     }
     out
@@ -376,13 +363,40 @@ fn convert_ser(m: &Method, serde: &str, edits: &mut Vec<Edit>) -> bool {
 }
 
 pub(crate) const DE_METHODS: [&str; 34] = [
-    "deserialize_any", "deserialize_bool", "deserialize_i8", "deserialize_i16", "deserialize_i32", "deserialize_i64",
-    "deserialize_i128", "deserialize_u8", "deserialize_u16", "deserialize_u32", "deserialize_u64", "deserialize_u128",
-    "deserialize_f32", "deserialize_f64", "deserialize_char", "deserialize_str", "deserialize_string",
-    "deserialize_bytes", "deserialize_byte_buf", "deserialize_option", "deserialize_unit", "deserialize_unit_struct",
-    "deserialize_newtype_struct", "deserialize_seq", "deserialize_tuple", "deserialize_tuple_struct",
-    "deserialize_map", "deserialize_struct", "deserialize_enum", "deserialize_identifier", "deserialize_ignored_any",
-    "__deserialize_content_v1", "tuple_variant", "struct_variant",
+    "deserialize_any",
+    "deserialize_bool",
+    "deserialize_i8",
+    "deserialize_i16",
+    "deserialize_i32",
+    "deserialize_i64",
+    "deserialize_i128",
+    "deserialize_u8",
+    "deserialize_u16",
+    "deserialize_u32",
+    "deserialize_u64",
+    "deserialize_u128",
+    "deserialize_f32",
+    "deserialize_f64",
+    "deserialize_char",
+    "deserialize_str",
+    "deserialize_string",
+    "deserialize_bytes",
+    "deserialize_byte_buf",
+    "deserialize_option",
+    "deserialize_unit",
+    "deserialize_unit_struct",
+    "deserialize_newtype_struct",
+    "deserialize_seq",
+    "deserialize_tuple",
+    "deserialize_tuple_struct",
+    "deserialize_map",
+    "deserialize_struct",
+    "deserialize_enum",
+    "deserialize_identifier",
+    "deserialize_ignored_any",
+    "__deserialize_content_v1",
+    "tuple_variant",
+    "struct_variant",
 ];
 
 /// `visitor` yalnızca başka bir `deserialize_*` metoduna veriliyorsa sarmalanmış hâli değil kendisi gider
@@ -502,13 +516,19 @@ fn walk(ts: TokenStream, serde: &str, macros: &Macros, edits: &mut Vec<Edit>, co
     while i < toks.len() {
         if let Some((im, z)) = read_impl(&toks, i) {
             let (ser, de) = (SER.contains(&im.trait_name.as_str()), DE.contains(&im.trait_name.as_str()));
-            if (ser || de) && let Some(raw_at) = error_type(&im.body) {
+            if (ser || de)
+                && let Some(raw_at) = error_type(&im.body)
+            {
                 *n += 1;
                 let side = if ser { "ser" } else { "de" };
                 edits.push((raw_at, raw_at, format!("\n    type Raw = {serde}::{side}::NoRaw<Self::Error>;")));
                 let wraps = im.wraps;
                 for m in methods(im.body.stream()) {
-                    if ser { convert_ser(&m, serde, edits) } else { convert_de(&m, serde, wraps, edits) };
+                    if ser {
+                        convert_ser(&m, serde, edits)
+                    } else {
+                        convert_de(&m, serde, wraps, edits)
+                    };
                 }
                 rename_calls(im.body.stream(), macros, edits);
                 // Gövdenin içindeki yerel tipler (yaml'ın `CheckForTag`'i).
@@ -530,7 +550,11 @@ fn walk(ts: TokenStream, serde: &str, macros: &Macros, edits: &mut Vec<Edit>, co
                 for t in g.stream() {
                     if let Some(arm) = group(&t, Delimiter::Brace) {
                         for m in methods(arm.stream()) {
-                            if used.ser { convert_ser(&m, serde, &mut own) } else { convert_de(&m, serde, false, &mut own) };
+                            if used.ser {
+                                convert_ser(&m, serde, &mut own)
+                            } else {
+                                convert_de(&m, serde, false, &mut own)
+                            };
                         }
                     }
                 }
@@ -681,11 +705,7 @@ fn patch_manifest(root: &Path, serde: &[(String, PathBuf)]) -> Result<bool, Stri
 /// proje bozulmasın diye onun dışında), bağlanır. Dönüş: adı, yeri, yeni mi.
 /// Rust'taki denetim içindir; Rattle tarafında `kutuphaneler`'deki çevrilmiş hâlleri kullanılır.
 fn vendor_deps(root: &Path) -> Result<Vec<(String, PathBuf, bool)>, String> {
-    let out = std::process::Command::new("cargo")
-        .args(["metadata", "--format-version=1"])
-        .current_dir(root)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("cargo").args(["metadata", "--format-version=1"]).current_dir(root).output().map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).lines().take(6).collect::<Vec<_>>().join(" "));
     }
@@ -740,11 +760,7 @@ fn writes_format(dir: &Path) -> bool {
 
 /// Dosyanın kullandığı ad; ikisi de varsa `serde_core` diyen dosyada o.
 pub(crate) fn serde_in(names: &[(String, String)], text: &str) -> String {
-    let name = names
-        .iter()
-        .find(|(k, _)| k != "serde" && text.contains(&format!("{k}::")))
-        .or_else(|| names.iter().find(|(_, p)| p == "serde"))
-        .unwrap_or(&names[0]);
+    let name = names.iter().find(|(k, _)| k != "serde" && text.contains(&format!("{k}::"))).or_else(|| names.iter().find(|(_, p)| p == "serde")).unwrap_or(&names[0]);
     format!("::{}", name.0)
 }
 
@@ -794,9 +810,7 @@ fn uses_serde(root: &Path) -> bool {
         .args(["tree", "--workspace", "-e", "normal,build", "--all-features", "--prefix", "none"])
         .current_dir(root)
         .output()
-        .map_or(true, |o| {
-            !o.status.success() || String::from_utf8_lossy(&o.stdout).lines().any(|l| l.starts_with("serde ") || l.starts_with("serde_core "))
-        })
+        .map_or(true, |o| !o.status.success() || String::from_utf8_lossy(&o.stdout).lines().any(|l| l.starts_with("serde ") || l.starts_with("serde_core ")))
 }
 
 /// Kökteki bütün crate'leri bağlar. `serde`: kesilmiş serde'nin klasörü.
@@ -860,7 +874,9 @@ mod tests {
 
     #[test]
     fn writer() {
-        let t = conv("impl<'a> ser::Serializer for &'a mut S { type Ok = (); type Error = E; fn serialize_some<T: ?Sized + ser::Serialize>(self, value: &T) -> R { value.serialize(self) } fn collect_seq<I>(self, iter: I) -> R where I: IntoIterator, <I as IntoIterator>::Item: Serialize, { go(iter) } }");
+        let t = conv(
+            "impl<'a> ser::Serializer for &'a mut S { type Ok = (); type Error = E; fn serialize_some<T: ?Sized + ser::Serialize>(self, value: &T) -> R { value.serialize(self) } fn collect_seq<I>(self, iter: I) -> R where I: IntoIterator, <I as IntoIterator>::Item: Serialize, { go(iter) } }",
+        );
         assert!(t.contains("T: ?Sized + ::serde::ser::Emit<Self::Raw>>(self, value: &T) -> R { #[allow(unused_imports)] use ::serde::ser::Serialize as _; let value = &::serde::ser::ByRef(value); value.serialize(self) }"), "{t}");
         assert!(t.contains("type Raw = ::serde::ser::NoRaw<Self::Error>;"), "{t}");
         assert!(t.contains("::serde::ser::ByValue(it)"), "{t}");
@@ -868,7 +884,9 @@ mod tests {
 
     #[test]
     fn reader_and_macro() {
-        let t = conv("macro_rules! f { ($m:ident) => { fn $m<V>(self, visitor: V) -> R<V::Value> where V: de::Visitor<'de> { self.go(visitor); D.deserialize_u8(1, visitor) } } } impl<'de> Deserializer<'de> for D { type Error = E; f!(deserialize_u8); fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> R<V::Value> { x() } }");
+        let t = conv(
+            "macro_rules! f { ($m:ident) => { fn $m<V>(self, visitor: V) -> R<V::Value> where V: de::Visitor<'de> { self.go(visitor); D.deserialize_u8(1, visitor) } } } impl<'de> Deserializer<'de> for D { type Error = E; f!(deserialize_u8); fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> R<V::Value> { x() } }",
+        );
         assert!(t.contains("where V: ::serde::de::Accept<'de, Self::Raw> { #[allow(unused_imports)] use ::serde::de::Visitor as _; let visitor = ::serde::de::Host(visitor); self.go(visitor); D.deserialize_u8(1, visitor.0) }"), "{t}");
         assert!(t.contains("deserialize_any<V: ::serde::de::Accept<'de, Self::Raw>>(self, _visitor: V) -> R<V::Value> { x() }"), "{t}");
     }

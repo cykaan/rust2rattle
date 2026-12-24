@@ -119,13 +119,22 @@ fn loops(tr: &syn::ItemTrait, f: &syn::TraitItemFn) -> bool {
     let own: HashSet<String> = f.sig.generics.type_params().map(|p| p.ident.to_string()).collect();
     let back = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == tr.ident));
     f.sig.generics.type_params().any(|p| p.bounds.iter().any(back))
-        || f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
-            matches!(p, syn::WherePredicate::Type(x) if own.contains(&toks(&x.bounded_ty)) && x.bounds.iter().any(back))
-        })
+        || f.sig
+            .generics
+            .where_clause
+            .iter()
+            .flat_map(|w| &w.predicates)
+            .any(|p| matches!(p, syn::WherePredicate::Type(x) if own.contains(&toks(&x.bounded_ty)) && x.bounds.iter().any(back)))
 }
 
 /// `which`'in seçtiği hazır yöntemleri yalnız kanıtlı hedefte kapatır.
-fn close_in_proof(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool, why: &str, which: &dyn Fn(&syn::ItemTrait, &syn::TraitItemFn) -> bool) -> Option<Result<String, &'static str>> {
+fn close_in_proof(
+    before: &Texts,
+    li: usize,
+    attempt: &dyn Fn(&Texts) -> bool,
+    why: &str,
+    which: &dyn Fn(&syn::ItemTrait, &syn::TraitItemFn) -> bool,
+) -> Option<Result<String, &'static str>> {
     let mut texts = before.clone();
     let mut n = 0;
     for (_, t) in &mut texts {
@@ -325,9 +334,7 @@ fn pointer_blankets(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
                 for d in ["ops::Deref", "Deref", "core::ops::Deref", "std::ops::Deref"] {
                     raw = raw.replace(&format!("<{param} as {d}>::Target"), &format!("{param}::Target"));
                 }
-                let body = target_paths(&raw, &param)
-                    .replace("self.deref_mut()", "(&mut **self)")
-                    .replace("self.deref()", "(&**self)");
+                let body = target_paths(&raw, &param).replace("self.deref_mut()", "(&mut **self)").replace("self.deref()", "(&**self)");
                 // `Pin::as_ref` Rattle'ın `PinBox`'ında yok; `Deref` ikisinde de var (http-body).
                 let body = if pinned { body.replace("self.as_ref().", "(**self).") } else { body };
                 let attrs = i.attrs.iter().map(toks).collect::<Vec<_>>().join("\n");
@@ -486,7 +493,15 @@ fn type_id_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
                 return;
             }
             let own = g.type_params().find(|p| p.ident == name).and_then(|p| p.bounds.last());
-            let wh = g.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| if let syn::WherePredicate::Type(t) = p && toks(&t.bounded_ty) == name { t.bounds.last() } else { None });
+            let wh = g.where_clause.iter().flat_map(|w| &w.predicates).find_map(|p| {
+                if let syn::WherePredicate::Type(t) = p
+                    && toks(&t.bounded_ty) == name
+                {
+                    t.bounds.last()
+                } else {
+                    None
+                }
+            });
             if let Some(b) = own.or(wh) {
                 let end = b.span().byte_range().end;
                 if !self.0.iter().any(|(r, _)| r.start == end) {
@@ -731,12 +746,7 @@ impl<'ast> Visit<'ast> for Tables {
                 .filter(|w| self.params.iter().any(|p| p.contains(w)))
                 .collect();
             if !used.is_empty() {
-                self.found.push((
-                    r.span().byte_range(),
-                    s.span().byte_range(),
-                    toks(&s.path),
-                    used.into_iter().collect(),
-                ));
+                self.found.push((r.span().byte_range(), s.span().byte_range(), toks(&s.path), used.into_iter().collect()));
                 return;
             }
         }
@@ -834,7 +844,12 @@ fn borrowed_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool)
                 let at = crate::sargi::start_of(&f.attrs, f.span());
                 self.1.push((at..at, "#[cfg(not(feature = \"rattle\"))]\n    ".into()));
                 let end = f.span().byte_range().end;
-                self.1.push((end..end, format!("\n\n    // rattle-tr: `for<'a> &'a T: ..` sınırının ilişkili tipi Rattle'da desteklenmiyor; ömür adıyla\n    #[cfg(feature = \"rattle\")]\n    {twin}")));
+                self.1.push((
+                    end..end,
+                    format!(
+                        "\n\n    // rattle-tr: `for<'a> &'a T: ..` sınırının ilişkili tipi Rattle'da desteklenmiyor; ömür adıyla\n    #[cfg(feature = \"rattle\")]\n    {twin}"
+                    ),
+                ));
                 self.2 += 1;
             }
         }
@@ -980,7 +995,9 @@ fn drop_bounds(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> 
         let mut edits: Vec<Edit> = vec![];
         for it in items {
             let syn::Item::Impl(i) = it else { continue };
-            let bounded = |b: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| b.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == "Drop")));
+            let bounded = |b: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| {
+                b.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == "Drop")))
+            };
             if off_in_rattle(&i.attrs) || !i.generics.type_params().any(|p| bounded(&p.bounds)) {
                 continue;
             }
@@ -1004,9 +1021,12 @@ fn static_bound(dir: &Path, m: &serde_json::Value) -> Option<crate::sargi::Fix> 
     if m.get("code")?.get("code")?.as_str()? != "E0310" {
         return None;
     }
-    let s = m.get("children")?.as_array()?.iter().flat_map(|c| c.get("spans").and_then(|s| s.as_array()).cloned().unwrap_or_default()).find(|s| {
-        s.get("suggested_replacement").and_then(|x| x.as_str()).is_some_and(|x| x.contains("'static"))
-    })?;
+    let s = m
+        .get("children")?
+        .as_array()?
+        .iter()
+        .flat_map(|c| c.get("spans").and_then(|s| s.as_array()).cloned().unwrap_or_default())
+        .find(|s| s.get("suggested_replacement").and_then(|x| x.as_str()).is_some_and(|x| x.contains("'static")))?;
     let at = (s.get("byte_start")?.as_u64()? as usize, s.get("byte_end")?.as_u64()? as usize);
     let new = s.get("suggested_replacement")?.as_str()?.replace("'static", "'static + ::core::any::Any");
     Some((crate::sargi::named(dir, s.get("file_name")?.as_str()?)?, at, new))
@@ -1023,11 +1043,7 @@ fn lasting_tables(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -
         let mut v = Tables { params: vec![], found: vec![] };
         v.visit_file(&ast);
         n += v.found.len();
-        let edits = v
-            .found
-            .into_iter()
-            .map(|(whole, value, ty, gs)| (whole, format!("__r2r_tablo!({ty}, ({}), {})", gs.join(", "), &t[value])))
-            .collect();
+        let edits = v.found.into_iter().map(|(whole, value, ty, gs)| (whole, format!("__r2r_tablo!({ty}, ({}), {})", gs.join(", "), &t[value]))).collect();
         *t = apply(t, edits);
     }
     if n == 0 {
@@ -1269,11 +1285,7 @@ fn dyn_pointers(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) ->
                 names.entry((wr.clone(), d.clone())).or_insert_with(|| (format!("__R2rDyn{wr}{k}"), b.clone()));
             }
             let name = |wr: &str, d: &str| names.get(&(wr.to_string(), d.to_string())).map(|x| x.0.clone());
-            let mut edits: Vec<Edit> = u
-                .found
-                .iter()
-                .filter_map(|(r, wr, d, _)| Some((r.clone(), format!("{}<'_>", name(wr, d)?))))
-                .collect();
+            let mut edits: Vec<Edit> = u.found.iter().filter_map(|(r, wr, d, _)| Some((r.clone(), format!("{}<'_>", name(wr, d)?)))).collect();
             edits.extend(u.calls.iter().filter_map(|(r, wr, d)| Some((r.clone(), name(wr, d)?))));
             edits.extend(twins);
             let mut nt = apply(t, edits);
@@ -1511,7 +1523,11 @@ fn unsized_trait_args(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bo
                     has_twin = true;
                 }
                 let what = format!("`{}` for `{ty}`", toks(s).replace(" < ", "<").replace(" >", ">"));
-                if has_twin { kept.insert(what) } else { closed.insert(what) };
+                if has_twin {
+                    kept.insert(what)
+                } else {
+                    closed.insert(what)
+                };
                 let r = i.span().byte_range().start;
                 let first = i.attrs.iter().map(|a| a.span().byte_range().start).min().unwrap_or(r).min(r);
                 edits.push((first..first, format!("{rust} // rattle-tr: Rattle boyutsuz tipi bu trait'in argümanı olarak almıyor\n")));

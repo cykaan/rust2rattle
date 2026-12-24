@@ -12,3 +12,7 @@ quote = "1"
 syn = { version = "2", features = ["full", "visit", "visit-mut"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 toml = "0.8"
+
+[lints.clippy]
+# Kural işlevleri (metin, düzeltmeler, denenen hâl) üçlüleri çok kullanır; her birine tip adı vermek okumayı kolaylaştırmıyor.
+type_complexity = "allow"

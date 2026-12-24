@@ -19,12 +19,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         }
         crate::esit::each_edit(before, attempt, |t| unbox(t, &boxed), "kutulu yük `&mut **a` ile açıldı")
     });
-    out.extend(each_crate(root, |b, _, a| {
-        crate::esit::each_edit(b, a, copied_subjects, "koşullu `match`'in başvurusu önce ada alındı")
-    }));
-    out.extend(each_crate(root, |b, _, a| {
-        crate::esit::each_edit(b, a, compared_references, "kapanışta başvuru yerine değer karşılaştırılıyor")
-    }));
+    out.extend(each_crate(root, |b, _, a| crate::esit::each_edit(b, a, copied_subjects, "koşullu `match`'in başvurusu önce ada alındı")));
+    out.extend(each_crate(root, |b, _, a| crate::esit::each_edit(b, a, compared_references, "kapanışta başvuru yerine değer karşılaştırılıyor")));
     out
 }
 

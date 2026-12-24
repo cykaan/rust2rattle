@@ -168,7 +168,11 @@ fn wrapped_slices(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -
         return FAILED;
     }
     let names: Vec<&str> = wraps.iter().map(|w| w.name.as_str()).collect();
-    Some(Ok(format!("boyutsuz dilim sarmalayan {} Rattle'da referans yapılarıyla yazıldı ({fixed} kullanım yeri uyarlandı{})", names.join(", "), if closed > 0 { format!(", {closed} test Rattle'da kapalı: boyutsuz tiple çağırıyor") } else { String::new() })))
+    Some(Ok(format!(
+        "boyutsuz dilim sarmalayan {} Rattle'da referans yapılarıyla yazıldı ({fixed} kullanım yeri uyarlandı{})",
+        names.join(", "),
+        if closed > 0 { format!(", {closed} test Rattle'da kapalı: boyutsuz tiple çağırıyor") } else { String::new() }
+    )))
 }
 
 // ---------------------------------------------------------------- &X → XRef<'_>
@@ -316,7 +320,7 @@ fn definition(w: &Wrap, unique_index: bool) -> String {
     };
     let body = |ty: String| if w.tuple() { format!("(pub(crate) {ty});") } else { format!(" {{ pub(crate) {f}: {ty} }}") };
     let rust_mut = if unique_index {
-        format!("\n    #[inline]\n    pub(crate) fn r2r_index_mut<I>(&mut self, range: I) -> &mut Self\n    where\n        Self: ::core::ops::IndexMut<I, Output = Self>,\n    {{\n        &mut self[range]\n    }}\n\n    #[inline]\n    pub(crate) fn r2r_into_index_mut<I>(&mut self, range: I) -> &mut Self\n    where\n        Self: ::core::ops::IndexMut<I, Output = Self>,\n    {{\n        &mut self[range]\n    }}\n")
+        "\n    #[inline]\n    pub(crate) fn r2r_index_mut<I>(&mut self, range: I) -> &mut Self\n    where\n        Self: ::core::ops::IndexMut<I, Output = Self>,\n    {\n        &mut self[range]\n    }\n\n    #[inline]\n    pub(crate) fn r2r_into_index_mut<I>(&mut self, range: I) -> &mut Self\n    where\n        Self: ::core::ops::IndexMut<I, Output = Self>,\n    {\n        &mut self[range]\n    }\n".to_string()
     } else {
         String::new()
     };
@@ -441,12 +445,7 @@ fn as_wrapped(text: &str, i: &syn::ItemImpl, w: &Wrap) -> String {
     });
     let Some(b) = body else { return String::new() };
     let (x, y) = (&w.name, w.name.to_lowercase());
-    format!(
-        "\n\n{ON}\nimpl R2rAs{x} for {} {{\n    #[inline]\n    fn r2r_as_{y}(&self) -> {}<'_> {}\n}}",
-        toks(&i.self_ty),
-        w.shared(),
-        &text[b.span().byte_range()]
-    )
+    format!("\n\n{ON}\nimpl R2rAs{x} for {} {{\n    #[inline]\n    fn r2r_as_{y}(&self) -> {}<'_> {}\n}}", toks(&i.self_ty), w.shared(), &text[b.span().byte_range()])
 }
 
 const SLICE: [&str; 14] = ["iter", "len", "is_empty", "first", "last", "split_at", "get", "get_unchecked", "chunks", "windows", "contains", "starts_with", "ends_with", "to_vec"];
@@ -516,7 +515,10 @@ impl<'ast> Visit<'ast> for Body<'_> {
                             let new = if from == self.w.elem {
                                 format!("{ty}::r2r_of({s})")
                             } else {
-                                format!("{{\n            let count = {s}.len();\n            {ty}::r2r_of(::core::slice::{raw}({s}.{ptr}() as {kind} {}, count))\n        }}", self.w.elem)
+                                format!(
+                                    "{{\n            let count = {s}.len();\n            {ty}::r2r_of(::core::slice::{raw}({s}.{ptr}() as {kind} {}, count))\n        }}",
+                                    self.w.elem
+                                )
                             };
                             self.out.push((e.span().byte_range(), new));
                             return;
@@ -562,11 +564,7 @@ impl<'ast> Visit<'ast> for Body<'_> {
 
     /// `Self::kurucu` → `X::kurucu`.
     fn visit_path(&mut self, p: &'ast syn::Path) {
-        if !self.value
-            && p.segments.len() == 2
-            && p.segments[0].ident == "Self"
-            && self.w.statics.contains(&p.segments[1].ident.to_string())
-        {
+        if !self.value && p.segments.len() == 2 && p.segments[0].ident == "Self" && self.w.statics.contains(&p.segments[1].ident.to_string()) {
             self.out.push((p.segments[0].ident.span().byte_range(), self.w.name.clone()));
         }
         visit::visit_path(self, p);
@@ -905,9 +903,12 @@ fn one_fix(dir: &Path, m: &serde_json::Value, wraps: &[Wrap]) -> Option<Fix> {
         }
         "E0596" => {
             // Önerinin kendisi: bağın önüne `mut `.
-            let fix = m.get("children")?.as_array()?.iter().flat_map(|c| c.get("spans").and_then(|s| s.as_array()).cloned().unwrap_or_default()).find(|s| {
-                s.get("suggested_replacement").and_then(|x| x.as_str()) == Some("mut ")
-            })?;
+            let fix = m
+                .get("children")?
+                .as_array()?
+                .iter()
+                .flat_map(|c| c.get("spans").and_then(|s| s.as_array()).cloned().unwrap_or_default())
+                .find(|s| s.get("suggested_replacement").and_then(|x| x.as_str()) == Some("mut "))?;
             let at = fix.get("byte_start")?.as_u64()? as usize;
             // Rust'ta bağ zaten referans, `mut` gereksiz: uyarı susturulur.
             let line = src[..at].rfind('\n').map_or(0, |p| p + 1);
@@ -1007,7 +1008,8 @@ mod tests {
 
     #[test]
     fn referanslar_takma_ad_olur() {
-        let t = alias_refs("use a::{Y, X};\nfn f<'a>(x: &'a mut X, y: &a::X) -> &X { &X::new() }\nmacro_rules! m { () => { fn g(&mut self) -> &mut X; } }", &wrap(), false).unwrap();
+        let t =
+            alias_refs("use a::{Y, X};\nfn f<'a>(x: &'a mut X, y: &a::X) -> &X { &X::new() }\nmacro_rules! m { () => { fn g(&mut self) -> &mut X; } }", &wrap(), false).unwrap();
         assert!(t.contains("x: XMut<'a>, y: a::XRef<'_>) -> XRef<'_> { &X::new() }"), "{t}");
         assert!(t.contains("-> XMut<'_>; }") && t.contains("{Y, X, XMut, XRef}"), "{t}");
     }

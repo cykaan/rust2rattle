@@ -238,7 +238,10 @@ fn parts(text: &str, name: &str, kind: &Kind) -> String {
             let mut arms = String::new();
             for (k, b) in starts.iter().enumerate() {
                 let end = starts.get(k + 1).map_or(s.len(), |e| ceil(e + OVERLAP));
-                out.push_str(&format!("\n{on}\nstatic __R2R_{name}_{k}: &str = \"{}\";", s[*b..end].chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c.to_string() } else { format!("\\u{{{:x}}}", c as u32) }).collect::<String>()));
+                out.push_str(&format!(
+                    "\n{on}\nstatic __R2R_{name}_{k}: &str = \"{}\";",
+                    s[*b..end].chars().map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c.to_string() } else { format!("\\u{{{:x}}}", c as u32) }).collect::<String>()
+                ));
                 arms = match starts.get(k + 1) {
                     Some(next) => format!("{arms}if start < {next} {{\n        &__R2R_{name}_{k}[start - {b}..start - {b} + len]\n    }} else "),
                     None => format!("{arms}{{\n        &__R2R_{name}_{k}[start - {b}..start - {b} + len]\n    }}"),
@@ -271,7 +274,9 @@ mod tests {
     #[test]
     fn big_text_is_split() {
         let long = "aé".repeat(5000);
-        let src = format!("static S: &str = \"{long}\";\nstruct R {{\n    n: u8,\n    w: u16,\n}}\nfn f(r: &R, a: usize) -> &'static str {{ let len = r.n as usize; &S[a..(a + len)] }}\n");
+        let src = format!(
+            "static S: &str = \"{long}\";\nstruct R {{\n    n: u8,\n    w: u16,\n}}\nfn f(r: &R, a: usize) -> &'static str {{ let len = r.n as usize; &S[a..(a + len)] }}\n"
+        );
         let (e, n) = split(&src, &[]);
         let t = apply(&src, e);
         assert_eq!(n, 1);

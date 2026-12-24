@@ -49,11 +49,7 @@ fn const_fn_names(t: &str) -> Vec<String> {
         let Some(r) = r.strip_prefix("fn ") else {
             continue;
         };
-        let name: String = r
-            .trim_start()
-            .chars()
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
+        let name: String = r.trim_start().chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
         if !name.is_empty() {
             out.push(name);
         }
@@ -88,24 +84,12 @@ impl<'a> Visit<'a> for Calls {
 struct Fns(Vec<(bool, String, usize, usize, Vec<String>)>);
 
 impl Fns {
-    fn add(
-        &mut self,
-        attrs: &[syn::Attribute],
-        sig: &syn::Signature,
-        block: &syn::Block,
-        span: proc_macro2::Span,
-    ) {
+    fn add(&mut self, attrs: &[syn::Attribute], sig: &syn::Signature, block: &syn::Block, span: proc_macro2::Span) {
         let mut calls = Calls(vec![]);
         calls.visit_block(block);
         let start = attrs.first().map_or(span, |a| a.span()).start().line;
         let end = block.brace_token.span.close().end().line;
-        self.0.push((
-            sig.constness.is_some(),
-            sig.ident.to_string(),
-            start,
-            end,
-            calls.0,
-        ));
+        self.0.push((sig.constness.is_some(), sig.ident.to_string(), start, end, calls.0));
     }
 }
 
@@ -147,10 +131,7 @@ impl<'a> Visit<'a> for Roots {
 
 impl<'a> Visit<'a> for TestMods {
     fn visit_item_mod(&mut self, m: &'a syn::ItemMod) {
-        let test = m
-            .attrs
-            .iter()
-            .find(|a| a.path().is_ident("cfg") && quote_tokens(a).replace(' ', "") == "test");
+        let test = m.attrs.iter().find(|a| a.path().is_ident("cfg") && quote_tokens(a).replace(' ', "") == "test");
         if let (Some(a), Some((_, items))) = (test, &m.content) {
             let mut r = Roots(HashSet::new());
             for i in items {
@@ -165,22 +146,11 @@ impl<'a> Visit<'a> for TestMods {
 /// Crate'in yalnız testte kullandığı bağımlılıklar (`[dev-dependencies]`'te olup `[dependencies]`'te
 /// olmayan), Rust'taki adlarıyla.
 fn dev_only(manifest: &Path) -> HashSet<String> {
-    let Ok(doc) = fs::read_to_string(manifest)
-        .unwrap_or_default()
-        .parse::<toml::Table>()
-    else {
+    let Ok(doc) = fs::read_to_string(manifest).unwrap_or_default().parse::<toml::Table>() else {
         return HashSet::new();
     };
-    let keys = |k: &str| -> HashSet<String> {
-        doc.get(k)
-            .and_then(|d| d.as_table())
-            .map(|t| t.keys().map(|n| n.replace('-', "_")).collect())
-            .unwrap_or_default()
-    };
-    keys("dev-dependencies")
-        .difference(&keys("dependencies"))
-        .cloned()
-        .collect()
+    let keys = |k: &str| -> HashSet<String> { doc.get(k).and_then(|d| d.as_table()).map(|t| t.keys().map(|n| n.replace('-', "_")).collect()).unwrap_or_default() };
+    keys("dev-dependencies").difference(&keys("dependencies")).cloned().collect()
 }
 
 /// Rattle'da dilimde `const`, metinde değil: `split_at` (quick-xml'in `trim_xml_start`'ı).
@@ -211,10 +181,7 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
     let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
     for c in crates.iter().filter(|c| c.dir.join("src/lib.rs").exists()) {
-        let missing: HashSet<String> = dev_only(&c.dir.join("Cargo.toml"))
-            .into_iter()
-            .filter(|d| !available.contains(d))
-            .collect();
+        let missing: HashSet<String> = dev_only(&c.dir.join("Cargo.toml")).into_iter().filter(|d| !available.contains(d)).collect();
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let parsed: Vec<(PathBuf, String, syn::File)> = files
@@ -266,18 +233,11 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
             // Sondan başa: satır numaraları kaymasın.
             let mut edits: Vec<(usize, Edit)> = vec![];
             for (is_const, name, start, end, calls) in fns.0 {
-                if !is_const
-                    || text
-                        .lines()
-                        .nth(start.saturating_sub(2))
-                        .is_some_and(|l| l.contains("feature = \"rattle\""))
-                {
+                if !is_const || text.lines().nth(start.saturating_sub(2)).is_some_and(|l| l.contains("feature = \"rattle\"")) {
                     continue;
                 }
-                let bad: Vec<&String> = calls
-                    .iter()
-                    .filter(|n| !own_const.contains(*n) && (!lib_const.contains(*n) || text_only.contains(*n) && takes_text(text, start)))
-                    .collect();
+                let bad: Vec<&String> =
+                    calls.iter().filter(|n| !own_const.contains(*n) && (!lib_const.contains(*n) || text_only.contains(*n) && takes_text(text, start))).collect();
                 if bad.is_empty() {
                     continue;
                 }
@@ -289,8 +249,7 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
                 edits.push((start, Edit::ConstTwin(end)));
             }
             for (line, roots) in tests.0 {
-                let mut uses: Vec<&String> =
-                    roots.iter().filter(|r| missing.contains(*r)).collect();
+                let mut uses: Vec<&String> = roots.iter().filter(|r| missing.contains(*r)).collect();
                 if uses.is_empty() {
                     continue;
                 }
@@ -314,13 +273,9 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
                     }
                     Edit::ConstTwin(end) => {
                         let body: Vec<String> = ls[start - 1..end].to_vec();
-                        let indent: String =
-                            body[0].chars().take_while(|c| c.is_whitespace()).collect();
+                        let indent: String = body[0].chars().take_while(|c| c.is_whitespace()).collect();
                         let mut twin = body.clone();
-                        if let Some(l) = twin
-                            .iter_mut()
-                            .find(|l| l.contains("const fn") || l.contains("const unsafe fn"))
-                        {
+                        if let Some(l) = twin.iter_mut().find(|l| l.contains("const fn") || l.contains("const unsafe fn")) {
                             *l = l.replacen("const ", "", 1);
                         }
                         let mut new = vec![format!("{indent}#[cfg(not(feature = \"rattle\"))]")];
@@ -340,10 +295,7 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
         }
         let n = captures_index(root, rattle, &c.dir, &c.pkg);
         if n > 0 {
-            out.push(format!(
-                "{} `caps[..]` → `caps.get(..)`/`caps.name(..)` ({n} yerde): Rattle'daki regex'te `Captures` `str` ile dizinlenemiyor",
-                c.name
-            ));
+            out.push(format!("{} `caps[..]` → `caps.get(..)`/`caps.name(..)` ({n} yerde): Rattle'daki regex'te `Captures` `str` ile dizinlenemiyor", c.name));
         }
     }
     out
@@ -353,28 +305,13 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
 type Rewrite = (PathBuf, usize, usize, String);
 
 /// `cargo check` çıktısında (JSON) `pick` ile seçilen hataların birincil aralıkları ve metinleri.
-fn error_spans(
-    root: &Path,
-    pkg: &str,
-    pick: &dyn Fn(&str, &str) -> bool,
-) -> Vec<(PathBuf, usize, usize)> {
+fn error_spans(root: &Path, pkg: &str, pick: &dyn Fn(&str, &str) -> bool) -> Vec<(PathBuf, usize, usize)> {
     let spec = crate::pkg_spec(root, pkg);
-    let out = std::process::Command::new(
-        std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
-    )
-    .args([
-        "check",
-        "-q",
-        "--tests",
-        "--message-format=json",
-        "-p",
-        &spec,
-        "--features",
-        "regex/rattle",
-    ])
-    .current_dir(root)
-    .stderr(std::process::Stdio::null())
-    .output();
+    let out = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["check", "-q", "--tests", "--message-format=json", "-p", &spec, "--features", "regex/rattle"])
+        .current_dir(root)
+        .stderr(std::process::Stdio::null())
+        .output();
     let Ok(out) = out else { return vec![] };
     let mut v = vec![];
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -383,25 +320,16 @@ fn error_spans(
         };
         let Some(m) = j.get("message") else { continue };
         let text = m.get("message").and_then(|x| x.as_str()).unwrap_or("");
-        let code = m
-            .get("code")
-            .and_then(|c| c.get("code"))
-            .and_then(|c| c.as_str())
-            .unwrap_or("");
+        let code = m.get("code").and_then(|c| c.get("code")).and_then(|c| c.as_str()).unwrap_or("");
         if !pick(code, text) {
             continue;
         }
-        let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| {
-            s.iter()
-                .find(|x| x.get("is_primary") == Some(&serde_json::Value::Bool(true)))
-        }) else {
+        let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| s.iter().find(|x| x.get("is_primary") == Some(&serde_json::Value::Bool(true)))) else {
             continue;
         };
-        if let (Some(f), Some(a), Some(b)) = (
-            span.get("file_name").and_then(|x| x.as_str()),
-            span.get("byte_start").and_then(|x| x.as_u64()),
-            span.get("byte_end").and_then(|x| x.as_u64()),
-        ) {
+        if let (Some(f), Some(a), Some(b)) =
+            (span.get("file_name").and_then(|x| x.as_str()), span.get("byte_start").and_then(|x| x.as_u64()), span.get("byte_end").and_then(|x| x.as_u64()))
+        {
             v.push((root.join(f), a as usize, b as usize));
         }
     }
@@ -411,8 +339,7 @@ fn error_spans(
 }
 
 fn apply(rewrites: Vec<Rewrite>) {
-    let mut by_file: std::collections::BTreeMap<PathBuf, Vec<(usize, usize, String)>> =
-        Default::default();
+    let mut by_file: std::collections::BTreeMap<PathBuf, Vec<(usize, usize, String)>> = Default::default();
     for (f, a, b, t) in rewrites {
         by_file.entry(f).or_default().push((a, b, t));
     }
@@ -440,18 +367,14 @@ fn index_expr_at(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
     impl Find {
         fn off(&self, lc: proc_macro2::LineColumn) -> usize {
             let start = self.starts[lc.line - 1];
-            self.text[start..]
-                .char_indices()
-                .nth(lc.column)
-                .map_or(self.text_len, |(i, _)| start + i)
+            self.text[start..].char_indices().nth(lc.column).map_or(self.text_len, |(i, _)| start + i)
         }
     }
     impl<'a> Visit<'a> for Find {
         fn visit_expr_index(&mut self, e: &'a syn::ExprIndex) {
             let br = e.bracket_token.span;
             let (o, c) = (self.off(br.open().start()), self.off(br.close().end()));
-            if (o, c) == self.want || (o <= self.want.0 && self.want.1 <= c && self.found.is_none())
-            {
+            if (o, c) == self.want || (o <= self.want.0 && self.want.1 <= c && self.found.is_none()) {
                 self.found = Some((self.off(e.span().start()), c));
             }
             visit::visit_expr_index(self, e);
@@ -460,13 +383,7 @@ fn index_expr_at(text: &str, from: usize, to: usize) -> Option<(usize, usize)> {
     let ast = syn::parse_file(text).ok()?;
     let mut starts = vec![0];
     starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-    let mut f = Find {
-        starts,
-        text_len: text.len(),
-        want: (from, to),
-        found: None,
-        text: text.to_string(),
-    };
+    let mut f = Find { starts, text_len: text.len(), want: (from, to), found: None, text: text.to_string() };
     f.visit_file(&ast);
     f.found
 }
@@ -494,27 +411,20 @@ fn split_index(t: &str) -> Option<(&str, &str)> {
 /// `Cargo.toml`/`Cargo.lock` eski hâline döner.
 fn captures_index(root: &Path, rattle: &Path, dir: &Path, pkg: &str) -> usize {
     let ours = rattle.join("kutuphaneler/regex");
-    let uses_regex = fs::read_to_string(dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|m| m.parse::<toml::Table>().ok())
-        .is_some_and(|d| d.get("dependencies").and_then(|x| x.get("regex")).is_some());
+    let uses_regex =
+        fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()).is_some_and(|d| d.get("dependencies").and_then(|x| x.get("regex")).is_some());
     if !uses_regex || !ours.join("Cargo.toml").exists() {
         return 0;
     }
     let manifest = root.join("Cargo.toml");
     let lock = root.join("Cargo.lock");
-    let (Ok(old_manifest), old_lock) = (fs::read_to_string(&manifest), fs::read_to_string(&lock))
-    else {
+    let (Ok(old_manifest), old_lock) = (fs::read_to_string(&manifest), fs::read_to_string(&lock)) else {
         return 0;
     };
     if old_manifest.contains("[patch.crates-io]") {
         return 0; // shortcut: kullanıcının kendi `[patch]`'i varsa dokunma; o zaman elle.
     }
-    let patched = format!(
-        "{}\n\n[patch.crates-io]\nregex = {{ path = {:?} }}\n",
-        old_manifest.trim_end(),
-        ours.display().to_string()
-    );
+    let patched = format!("{}\n\n[patch.crates-io]\nregex = {{ path = {:?} }}\n", old_manifest.trim_end(), ours.display().to_string());
     if fs::write(&manifest, patched).is_err() {
         return 0;
     }
@@ -540,20 +450,9 @@ fn captures_index(root: &Path, rattle: &Path, dir: &Path, pkg: &str) -> usize {
                 continue;
             };
             let method = if idx.starts_with('"') { "name" } else { "get" };
-            let simple = base
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-            let base = if simple {
-                base.to_string()
-            } else {
-                format!("({base})")
-            };
-            rw.push((
-                f,
-                a,
-                b,
-                format!("(*{base}.{method}({idx}).unwrap().as_str())"),
-            ));
+            let simple = base.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            let base = if simple { base.to_string() } else { format!("({base})") };
+            rw.push((f, a, b, format!("(*{base}.{method}({idx}).unwrap().as_str())")));
         }
         done += rw.len();
         apply(rw);
@@ -600,19 +499,12 @@ pub(crate) fn ensure_rattle_feature(manifest: &Path) {
     let Ok(m) = fs::read_to_string(manifest) else {
         return;
     };
-    let has = m
-        .parse::<toml::Table>()
-        .ok()
-        .is_some_and(|d| d.get("features").and_then(|f| f.get("rattle")).is_some());
+    let has = m.parse::<toml::Table>().ok().is_some_and(|d| d.get("features").and_then(|f| f.get("rattle")).is_some());
     if has {
         return;
     }
     let m = match m.find("\n[features]\n") {
-        Some(i) => format!(
-            "{}\n[features]\nrattle = []\n{}",
-            &m[..i],
-            &m[i + "\n[features]\n".len()..]
-        ),
+        Some(i) => format!("{}\n[features]\nrattle = []\n{}", &m[..i], &m[i + "\n[features]\n".len()..]),
         None => format!("{}\n\n[features]\nrattle = []\n", m.trim_end()),
     };
     let _ = fs::write(manifest, m);
@@ -631,11 +523,6 @@ mod tests {
 
     #[test]
     fn const_adlari() {
-        assert_eq!(
-            const_fn_names(
-                "pub const fn a() {}\nconst unsafe fn b() {}\nconst X: u8 = 1;\nfn const_c() {}"
-            ),
-            ["a", "b"]
-        );
+        assert_eq!(const_fn_names("pub const fn a() {}\nconst unsafe fn b() {}\nconst X: u8 = 1;\nfn const_c() {}"), ["a", "b"]);
     }
 }

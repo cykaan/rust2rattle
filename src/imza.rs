@@ -12,16 +12,11 @@ use std::path::Path;
 use syn::spanned::Spanned;
 
 const READERS: [&str; 5] = ["Deserializer", "SeqAccess", "MapAccess", "EnumAccess", "VariantAccess"];
-const STATIC: [&str; 6] =
-    ["deserialize_unit_struct", "deserialize_newtype_struct", "deserialize_tuple_struct", "deserialize_struct", "deserialize_enum", "struct_variant"];
+const STATIC: [&str; 6] = ["deserialize_unit_struct", "deserialize_newtype_struct", "deserialize_tuple_struct", "deserialize_struct", "deserialize_enum", "struct_variant"];
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
-    let mut out = each_crate(root, |before, li, attempt| {
-        change(before, li, attempt, "serde metodunun adları trait'teki gibi `&'static`", |t, _| static_names(t))
-    });
-    out.extend(each_crate(root, |before, li, attempt| {
-        change(before, li, attempt, "serde uygulamasında tipin zaten söylediği `R: 'a` kaldırıldı", known_bounds)
-    }));
+    let mut out = each_crate(root, |before, li, attempt| change(before, li, attempt, "serde metodunun adları trait'teki gibi `&'static`", |t, _| static_names(t)));
+    out.extend(each_crate(root, |before, li, attempt| change(before, li, attempt, "serde uygulamasında tipin zaten söylediği `R: 'a` kaldırıldı", known_bounds)));
     out
 }
 
@@ -190,7 +185,13 @@ fn arguments(a: &syn::AngleBracketedGenericArguments) -> (Vec<String>, Vec<Strin
     (lives, types)
 }
 
-fn drop_from(text: &str, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>, colon: Option<Range<usize>>, said: &dyn Fn(&syn::Lifetime) -> bool, edits: &mut Vec<Edit>) {
+fn drop_from(
+    text: &str,
+    bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>,
+    colon: Option<Range<usize>>,
+    said: &dyn Fn(&syn::Lifetime) -> bool,
+    edits: &mut Vec<Edit>,
+) {
     let is = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Lifetime(l) if said(l));
     if !bounds.iter().any(is) {
         return;
@@ -221,9 +222,15 @@ mod tests {
         assert!(go("impl<'de, 'a, R: Read<'de> + 'a> de::SeqAccess<'de> for Seq<'a, R> {}").starts_with("impl<'de, 'a, R: Read<'de>>"));
         assert!(go("impl<'de, 'a, R: 'a> SeqAccess<'de> for Seq<'a, R> {}").starts_with("impl<'de, 'a, R>"));
         assert!(go("impl<'de, 'a, R> SeqAccess<'de> for Seq<'a, R> where R: Read<'de> + 'a, {}").contains("where R: Read<'de>,"));
-        let inner = go("impl<'de, 'a, R: Read<'de>> SeqAccess<'de> for Seq<'a, R> { fn n(&mut self) { fn h<'de, 'a, R: Read<'de> + 'a>(s: &mut Seq<'a, R>) {} fn k<'a, R: 'a>(s: &'a R) {} } }");
+        let inner = go(
+            "impl<'de, 'a, R: Read<'de>> SeqAccess<'de> for Seq<'a, R> { fn n(&mut self) { fn h<'de, 'a, R: Read<'de> + 'a>(s: &mut Seq<'a, R>) {} fn k<'a, R: 'a>(s: &'a R) {} } }",
+        );
         assert!(inner.contains("fn h<'de, 'a, R: Read<'de>>(") && inner.contains("fn k<'a, R: 'a>("), "{inner}");
-        for stays in ["impl<'de, 'a, R: Read<'de> + 'a> SeqAccess<'de> for Own<'a, R> {}", "impl<'de: 'a, 'a, R: Read<'de> + 'de> SeqAccess<'de> for Seq<'a, R> {}", "impl<'a, R: Read + 'a> Other for Seq<'a, R> {}"] {
+        for stays in [
+            "impl<'de, 'a, R: Read<'de> + 'a> SeqAccess<'de> for Own<'a, R> {}",
+            "impl<'de: 'a, 'a, R: Read<'de> + 'de> SeqAccess<'de> for Seq<'a, R> {}",
+            "impl<'a, R: Read + 'a> Other for Seq<'a, R> {}",
+        ] {
             assert_eq!(go(stays), stays);
         }
     }

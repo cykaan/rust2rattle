@@ -117,7 +117,7 @@ fn paths(text: &str) -> String {
             if let TokenTree::Group(g) = &v[i] {
                 let own = i >= 1 && id(i - 1) == "__r2r_pin";
                 // `macro_rules! ad { .. }`: gövde başka crate'te açılabilir, yol `$crate` ile.
-                let def = i >= 3 && id(i - 1) != "" && p(i - 2, '!') && id(i - 3) == "macro_rules";
+                let def = i >= 3 && !id(i - 1).is_empty() && p(i - 2, '!') && id(i - 3) == "macro_rules";
                 if !own {
                     walk(g.stream(), in_macro || def, out);
                 }
@@ -126,7 +126,10 @@ fn paths(text: &str) -> String {
             if id(i) == "self" && p(i + 1, '.') && id(i + 2) == "get_unchecked_mut" && matches!(v.get(i + 3), Some(TokenTree::Group(g)) if g.stream().is_empty()) {
                 // `x.self`'te değil.
                 if i == 0 || !p(i - 1, '.') {
-                    out.push((v[i].span().byte_range().start..v[i + 3].span().byte_range().end, format!("{}::__r2r_pin::get_mut(self)", if in_macro { "$crate" } else { "crate" })));
+                    out.push((
+                        v[i].span().byte_range().start..v[i + 3].span().byte_range().end,
+                        format!("{}::__r2r_pin::get_mut(self)", if in_macro { "$crate" } else { "crate" }),
+                    ));
                 }
                 continue;
             }
@@ -242,8 +245,8 @@ fn unchecked_pins(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -
     }
     // Dosya dosya: boyutsuz ya da `Box`'lı tek kullanım ötekileri engellemesin.
     let mut good = std::collections::HashSet::new();
-    for k in 0..before.len() {
-        if changed[k].is_some() {
+    for (k, c) in changed.iter().enumerate() {
+        if c.is_some() {
             good.insert(k);
             if !attempt(&with(&|x| good.contains(&x))) {
                 good.remove(&k);
@@ -265,7 +268,8 @@ mod tests {
     fn cagrilar_doner() {
         let t = calls("fn f() { unsafe { Pin::new_unchecked(&mut self.get_unchecked_mut().a).poll(cx); s.map_unchecked_mut(|x| &mut x.0); v.get_unchecked_mut(3); } }");
         assert!(t.contains("crate::__r2r_pin::Make::make(&mut crate::__r2r_pin::get_mut(self).a).poll(cx)"), "{t}");
-        let m = calls("macro_rules! m { ($f:ident) => { $crate::__private::Pin::new_unchecked($f) }; }\nfn g() { map_both!(Pin::get_ref(self), inner => Pin::new_unchecked(inner)) }");
+        let m =
+            calls("macro_rules! m { ($f:ident) => { $crate::__private::Pin::new_unchecked($f) }; }\nfn g() { map_both!(Pin::get_ref(self), inner => Pin::new_unchecked(inner)) }");
         assert!(m.contains("$crate::__r2r_pin::Make::make($f)"), "{m}");
         let e = calls("macro_rules! m { () => { let Self { a } = self.get_unchecked_mut(); } }");
         assert!(e.contains("= $crate::__r2r_pin::get_mut(self);"), "{e}");

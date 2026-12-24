@@ -11,7 +11,7 @@
 //! - `fn get<Q: ?Sized + Ord>(&self, key: &Q) where K: Borrow<Q>` → Rattle'da `key: Q`, `Q: LooseComparable<K>` (`Q` orada
 //!   `&str` olur; tip parametresi `str` olamaz). `Ord` yoksa `LooseEquivalent` (HashMap). Çağıran kod değişmez.
 //! - `impl<I: SliceIndex<[X]>> Index<I> for S` → Rattle'da `Index<usize>` (`Output` boyutlu olmalı; aralıkla
-//! dizinleme orada kapanır; toml'un `DeArray`'i, smallvec).
+//!   dizinleme orada kapanır; toml'un `DeArray`'i, smallvec).
 
 use crate::dilim::{Texts, items_deep, write_all};
 use crate::soyut::{Edit, apply, each_crate, toks};
@@ -492,7 +492,7 @@ pub(crate) fn index_by_position(text: &str) -> Vec<Edit> {
         let found = i.generics.type_params().find_map(|p| {
             // Sınır parametrede ya da `where`'de (tinyvec'in `SliceVec`'i).
             let more = i.generics.where_clause.iter().flat_map(|w| &w.predicates).filter_map(|w| match w {
-                syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == p.ident.to_string() => Some(t.bounds.iter()),
+                syn::WherePredicate::Type(t) if p.ident == toks(&t.bounded_ty) => Some(t.bounds.iter()),
                 _ => None,
             });
             let [syn::TypeParamBound::Trait(b)] = &p.bounds.iter().chain(more.flatten()).collect::<Vec<_>>()[..] else { return None };
@@ -613,10 +613,7 @@ fn slice_drops(text: &str) -> Vec<Edit> {
                     let s = &self.0[src.span().byte_range()];
                     let f = &self.0[c.func.span().byte_range()];
                     let via = if from == to { String::new() } else { format!(" as *mut {to}") };
-                    self.1.push((
-                        c.span().byte_range(),
-                        format!("for r2r_oge in ({s}).iter_mut() {{\n                {f}(r2r_oge as *mut {from}{via});\n            }}"),
-                    ));
+                    self.1.push((c.span().byte_range(), format!("for r2r_oge in ({s}).iter_mut() {{\n                {f}(r2r_oge as *mut {from}{via});\n            }}")));
                     return;
                 }
             }
@@ -645,22 +642,30 @@ mod tests {
 
     #[test]
     fn text_given_to_serde() {
-        let t = done(text_as_value, "fn f(m: &mut M, k: &'static str, n: u8) { m.serialize_entry(k, n); S::serialize_field(m, k, \"x\"); m.serialize_field(k, &n); m.serialize_key(\"a\") }");
+        let t = done(
+            text_as_value,
+            "fn f(m: &mut M, k: &'static str, n: u8) { m.serialize_entry(k, n); S::serialize_field(m, k, \"x\"); m.serialize_field(k, &n); m.serialize_key(\"a\") }",
+        );
         assert_eq!(t, "fn f(m: &mut M, k: &'static str, n: u8) { m.serialize_entry(&k, n); S::serialize_field(m, k, &\"x\"); m.serialize_field(k, &n); m.serialize_key(&\"a\") }");
     }
 
     #[test]
     fn lookup_takes_the_reference_itself() {
-        let t = done(looked_up_by_reference, "impl<K, V> Map<K, V> { pub fn get<Q>(&self, key: &Q) -> Option<&V> where K: Borrow<Q>, Q: ?Sized + Ord + Hash { self.map.get(key) } }");
+        let t =
+            done(looked_up_by_reference, "impl<K, V> Map<K, V> { pub fn get<Q>(&self, key: &Q) -> Option<&V> where K: Borrow<Q>, Q: ?Sized + Ord + Hash { self.map.get(key) } }");
         assert!(t.contains("pub fn get < Q > (& self , key : Q) -> Option < & V > where Q : :: std :: lang :: rust :: collections :: LooseComparable < K >"), "{t}");
-        let t = done(looked_up_by_reference, "impl<K, V, Q> Index<&Q> for Map<K, V> where K: Borrow<Q> + Ord, Q: ?Sized + Ord { type Output = V; fn index(&self, i: &Q) -> &V { self.map.index(i) } }");
+        let t = done(
+            looked_up_by_reference,
+            "impl<K, V, Q> Index<&Q> for Map<K, V> where K: Borrow<Q> + Ord, Q: ?Sized + Ord { type Output = V; fn index(&self, i: &Q) -> &V { self.map.index(i) } }",
+        );
         assert!(t.contains("Index < Q > for Map < K , V > where K : Ord , Q : ") && t.contains("i : Q)"), "{t}");
         assert_eq!(done(looked_up_by_reference, "impl M { fn f<Q>(&self, q: &Q) where K: Borrow<Q>, Q: Ord {} }").matches("fn f").count(), 1);
     }
 
     #[test]
     fn index_only_by_position() {
-        let t = done(index_by_position, "impl<'i, I: SliceIndex<[V<'i>]>> Index<I> for A<'i> { type Output = I::Output; fn index(&self, index: I) -> &I::Output { &self.0[index] } }");
+        let t =
+            done(index_by_position, "impl<'i, I: SliceIndex<[V<'i>]>> Index<I> for A<'i> { type Output = I::Output; fn index(&self, index: I) -> &I::Output { &self.0[index] } }");
         assert!(t.contains("impl < 'i > Index < usize > for A < 'i > { type Output = V < 'i > ; fn index (& self , index : usize) -> & V < 'i > "), "{t}");
         assert!(t.starts_with("#[cfg(not(feature = \"rattle\"))]"), "{t}");
     }

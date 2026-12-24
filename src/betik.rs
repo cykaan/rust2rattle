@@ -47,29 +47,10 @@ fn run_script(dir: &Path, pkg: &str) -> Option<Output> {
         if name != pkg || !path.starts_with("path+") {
             continue;
         }
-        let strs = |k: &str| -> Vec<String> {
-            v[k].as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let env = v["env"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        found = Some(Output {
-            cfgs: strs("cfgs"),
-            env,
-            libs: !strs("linked_libs").is_empty() || !strs("linked_paths").is_empty(),
-            out_dir: v["out_dir"].as_str().map(PathBuf::from),
-        });
+        let strs = |k: &str| -> Vec<String> { v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default() };
+        let env = v["env"].as_array().map(|a| a.iter().filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string()))).collect()).unwrap_or_default();
+        found =
+            Some(Output { cfgs: strs("cfgs"), env, libs: !strs("linked_libs").is_empty() || !strs("linked_paths").is_empty(), out_dir: v["out_dir"].as_str().map(PathBuf::from) });
     }
     found
 }
@@ -92,9 +73,7 @@ pub(crate) fn rewrite(text: &str, cfg: &str) -> (String, usize) {
             continue;
         }
         let rest = &text[i..];
-        let head = ["cfg_attr(", "cfg!(", "cfg("]
-            .into_iter()
-            .find(|h| rest.starts_with(h));
+        let head = ["cfg_attr(", "cfg!(", "cfg("].into_iter().find(|h| rest.starts_with(h));
         let word_start = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
         let Some(h) = head.filter(|_| word_start) else {
             i += 1;
@@ -128,12 +107,10 @@ pub(crate) fn rewrite(text: &str, cfg: &str) -> (String, usize) {
         let cb = cond.as_bytes();
         let mut changed = false;
         while k < cb.len() {
-            let ok_start = k == 0
-                || !(cb[k - 1].is_ascii_alphanumeric() || cb[k - 1] == b'_' || cb[k - 1] == b'"');
+            let ok_start = k == 0 || !(cb[k - 1].is_ascii_alphanumeric() || cb[k - 1] == b'_' || cb[k - 1] == b'"');
             if ok_start && cond[k..].starts_with(name) {
                 let after = k + name.len();
-                let ok_end =
-                    after == cb.len() || !(cb[after].is_ascii_alphanumeric() || cb[after] == b'_');
+                let ok_end = after == cb.len() || !(cb[after].is_ascii_alphanumeric() || cb[after] == b'_');
                 if ok_end {
                     // `name = "value"` biçimi: değeri de eşleşmeli.
                     let tail = cond[after..].trim_start();
@@ -180,12 +157,7 @@ fn record(manifest: &Path, env: &[(String, String)]) {
     let mut s = String::from("\n[package.metadata.rust2rattle]\nbuild_rs = \"pinned\"\n");
     if !env.is_empty() {
         s.push_str("build_env = { ");
-        s.push_str(
-            &env.iter()
-                .map(|(k, v)| format!("{k} = {}", toml::Value::String(v.clone())))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+        s.push_str(&env.iter().map(|(k, v)| format!("{k} = {}", toml::Value::String(v.clone()))).collect::<Vec<_>>().join(", "));
         s.push_str(" }\n");
     }
     fs::write(manifest, format!("{}\n{s}", m.trim_end())).unwrap();
@@ -200,24 +172,13 @@ pub(crate) fn pinned(dir: &Path) -> bool {
 pub(crate) fn build_env(dir: &Path) -> Vec<(String, String)> {
     meta(dir)
         .and_then(|t| t.get("build_env").and_then(|v| v.as_table()).cloned())
-        .map(|t| {
-            t.iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
-                .collect()
-        })
+        .map(|t| t.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
         .unwrap_or_default()
 }
 
 fn meta(dir: &Path) -> Option<toml::Table> {
-    let m: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
-        .ok()?
-        .parse()
-        .ok()?;
-    m.get("package")?
-        .get("metadata")?
-        .get("rust2rattle")?
-        .as_table()
-        .cloned()
+    let m: toml::Table = fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
+    m.get("package")?.get("metadata")?.get("rust2rattle")?.as_table().cloned()
 }
 
 /// Projedeki her betikli crate'i sabitlemeyi dener. Döner: rapor satırları.
@@ -233,42 +194,23 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let mut files = Vec::new();
         rust_files(&c.dir, &crate_dirs, &mut files);
         files.retain(|f| !f.ends_with("build.rs"));
-        let uses_out_dir = files
-            .iter()
-            .any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("OUT_DIR")));
+        let uses_out_dir = files.iter().any(|f| fs::read_to_string(f).is_ok_and(|t| t.contains("OUT_DIR")));
         let Some(o) = run_script(&c.dir, &c.pkg) else {
-            report.push(format!(
-                "`{}`: derleme betiği çalıştırılamadı, sabitlenmedi",
-                c.name
-            ));
+            report.push(format!("`{}`: derleme betiği çalıştırılamadı, sabitlenmedi", c.name));
             continue;
         };
         // `include!(concat!(env!("OUT_DIR"), "/x.rs"))`: betiğin bu makinede ürettiği dosya kaynağın yanına
         // (`__r2r_out/x.rs`) kopyalanır, Rattle derlemesi onu sabit yolla okur (serde_json'ın `private.rs`'i).
         let pinned_out = uses_out_dir && !o.libs && o.out_dir.as_deref().is_some_and(|d| pin_out_dir(&files, d));
         if pinned_out {
-            report.push(format!(
-                "`{}`: derleme betiğinin `OUT_DIR`'a ürettiği dosyalar kaynağa kopyalandı (Rattle'da sabit yolla okunur)",
-                c.name
-            ));
+            report.push(format!("`{}`: derleme betiğinin `OUT_DIR`'a ürettiği dosyalar kaynağa kopyalandı (Rattle'da sabit yolla okunur)", c.name));
         }
         if o.libs || (uses_out_dir && !pinned_out) {
-            report.push(format!(
-                "`{}`: derleme betiği {}, sabitlenmedi",
-                c.name,
-                if o.libs {
-                    "yerel kütüphane bağlıyor"
-                } else {
-                    "OUT_DIR'a kod üretiyor"
-                }
-            ));
+            report.push(format!("`{}`: derleme betiği {}, sabitlenmedi", c.name, if o.libs { "yerel kütüphane bağlıyor" } else { "OUT_DIR'a kod üretiyor" }));
             continue;
         }
         // Yedek: derlenmezse geri dönmek için.
-        let originals: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?)))
-            .collect();
+        let originals: Vec<(PathBuf, String)> = files.iter().filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?))).collect();
         let mut places = 0;
         for (f, text) in &originals {
             let mut t = text.clone();
@@ -308,58 +250,17 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                 fs::write(f, text).unwrap();
             }
             fs::write(&manifest, manifest_before).unwrap();
-            report.push(format!(
-                "`{}`: sabitlenen betikle derlenmedi, geri alındı",
-                c.name
-            ));
+            report.push(format!("`{}`: sabitlenen betikle derlenmedi, geri alındı", c.name));
             continue;
         }
         report.push(format!(
             "`{}`: derleme betiği sabitlendi ({} ayar, {places} yer{})",
             c.name,
             o.cfgs.len(),
-            if o.env.is_empty() {
-                String::new()
-            } else {
-                format!(", {} ortam değişkeni", o.env.len())
-            }
+            if o.env.is_empty() { String::new() } else { format!(", {} ortam değişkeni", o.env.len()) }
         ));
     }
     report
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rewrite;
-
-    #[test]
-    fn adlı_ayar() {
-        let src = "#[cfg(not(no_foo))]\nfn a() {}\n#[cfg(no_foobar)]\nfn b() { if cfg!(no_foo) {} }\n#[cfg_attr(no_foo, derive(no_foo))]\nstruct S;";
-        let (t, n) = rewrite(src, "no_foo");
-        assert_eq!(n, 3);
-        assert!(t.contains("#[cfg(not(any(no_foo, feature = \"rattle\")))]"));
-        assert!(t.contains("#[cfg(no_foobar)]"));
-        assert!(t.contains("cfg!(any(no_foo, feature = \"rattle\"))"));
-        assert!(t.contains("#[cfg_attr(any(no_foo, feature = \"rattle\"), derive(no_foo))]"));
-    }
-
-    #[test]
-    fn değerli_ayar() {
-        let src = "#[cfg(all(kind = \"fast\", kind = \"slow\"))]";
-        let (t, n) = rewrite(src, "kind=\"fast\"");
-        assert_eq!(n, 1);
-        assert_eq!(
-            t,
-            "#[cfg(all(any(kind = \"fast\", feature = \"rattle\"), kind = \"slow\"))]"
-        );
-    }
-
-    #[test]
-    fn dizedeki_ad_değişmez() {
-        let (t, n) = rewrite("#[cfg(feature = \"no_foo\")]", "no_foo");
-        assert_eq!(n, 0);
-        assert_eq!(t, "#[cfg(feature = \"no_foo\")]");
-    }
 }
 
 /// `include!("uts46_mapping_table.rs");` (idna_mapping): Rattle'da `include!` yok. Kaynağın yanındaki dosya öğelerden
@@ -421,11 +322,7 @@ fn pin_out_dir(files: &[PathBuf], out_dir: &Path) -> bool {
             let line = text[line_start..line_end].trim();
             // `include!(..); // generated by build.rs` (unicode-joining-type)
             let line = line.split_once(" //").map_or(line, |(code, _)| code.trim_end());
-            let Some(name) = line
-                .strip_prefix(HEAD)
-                .and_then(|r| r.strip_suffix("\"));"))
-                .filter(|n| !n.contains('"') && !n.contains(".."))
-            else {
+            let Some(name) = line.strip_prefix(HEAD).and_then(|r| r.strip_suffix("\"));")).filter(|n| !n.contains('"') && !n.contains("..")) else {
                 return false;
             };
             if !out_dir.join(name).is_file() {
@@ -447,14 +344,42 @@ fn pin_out_dir(files: &[PathBuf], out_dir: &Path) -> bool {
                 return false; // öğe değil (ifade): yerinde açılamaz
             }
             let old = format!("{HEAD}{name}\"));");
-            let new = format!(
-                "// rattle-tr: derleme betiğinin ürettiği `{name}` buraya açıldı (Rattle'da derleme betiği ve `include!` yok).\n{}",
-                content.trim_end()
-            );
+            let new = format!("// rattle-tr: derleme betiğinin ürettiği `{name}` buraya açıldı (Rattle'da derleme betiği ve `include!` yok).\n{}", content.trim_end());
             t = t.replacen(&old, &new, 1);
             let _ = here;
         }
         let _ = fs::write(&f, t);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rewrite;
+
+    #[test]
+    fn adlı_ayar() {
+        let src = "#[cfg(not(no_foo))]\nfn a() {}\n#[cfg(no_foobar)]\nfn b() { if cfg!(no_foo) {} }\n#[cfg_attr(no_foo, derive(no_foo))]\nstruct S;";
+        let (t, n) = rewrite(src, "no_foo");
+        assert_eq!(n, 3);
+        assert!(t.contains("#[cfg(not(any(no_foo, feature = \"rattle\")))]"));
+        assert!(t.contains("#[cfg(no_foobar)]"));
+        assert!(t.contains("cfg!(any(no_foo, feature = \"rattle\"))"));
+        assert!(t.contains("#[cfg_attr(any(no_foo, feature = \"rattle\"), derive(no_foo))]"));
+    }
+
+    #[test]
+    fn değerli_ayar() {
+        let src = "#[cfg(all(kind = \"fast\", kind = \"slow\"))]";
+        let (t, n) = rewrite(src, "kind=\"fast\"");
+        assert_eq!(n, 1);
+        assert_eq!(t, "#[cfg(all(any(kind = \"fast\", feature = \"rattle\"), kind = \"slow\"))]");
+    }
+
+    #[test]
+    fn dizedeki_ad_değişmez() {
+        let (t, n) = rewrite("#[cfg(feature = \"no_foo\")]", "no_foo");
+        assert_eq!(n, 0);
+        assert_eq!(t, "#[cfg(feature = \"no_foo\")]");
+    }
 }

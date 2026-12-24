@@ -34,11 +34,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let (lib, module) = (src.join("lib.rs"), src.join(FILE));
         let mut files = Vec::new();
         rust_files_all(&src, &HashSet::new(), &mut files);
-        let old: Vec<(PathBuf, String)> = files
-            .into_iter()
-            .filter(|f| *f != module && !f.ends_with("src/main.rs"))
-            .filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t)))
-            .collect();
+        let old: Vec<(PathBuf, String)> =
+            files.into_iter().filter(|f| *f != module && !f.ends_with("src/main.rs")).filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
         let uses: Vec<&(PathBuf, String)> = old.iter().filter(|(_, t)| t.contains(CALL)).collect();
         if module.exists() || uses.is_empty() {
             continue;

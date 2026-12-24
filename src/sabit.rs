@@ -16,11 +16,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     for c in &crates {
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let originals: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !is_shell(&f.display().to_string()))
-            .filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?)))
-            .collect();
+        let originals: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?))).collect();
         // (dosya, tip adı, sabit adı)
         let mut found: Vec<(PathBuf, String, String)> = vec![];
         let mut texts: Vec<(PathBuf, String)> = originals.clone();
@@ -34,12 +31,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                 };
                 let Some(ty) = ty else { return };
                 let start = k.attrs.first().map_or(k.span().start().line, |a| a.span().start().line).min(k.const_token.span.start().line);
-                let attrs: String = k
-                    .attrs
-                    .iter()
-                    .filter(|a| !a.path().is_ident("doc"))
-                    .map(|a| quote::ToTokens::to_token_stream(a).to_string() + " ")
-                    .collect();
+                let attrs: String = k.attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| quote::ToTokens::to_token_stream(a).to_string() + " ").collect();
                 let vis = quote::ToTokens::to_token_stream(&k.vis).to_string();
                 let kty = quote::ToTokens::to_token_stream(&k.ty).to_string();
                 let expr = quote::ToTokens::to_token_stream(&k.expr).to_string();
@@ -117,10 +109,7 @@ fn collect<'a>(items: &'a [syn::Item], f: &mut dyn FnMut(&'a syn::ItemImpl, &'a 
                     }
                     let ty = quote::ToTokens::to_token_stream(&k.ty).to_string();
                     let ex = quote::ToTokens::to_token_stream(&k.expr).to_string();
-                    let dep = |t: &str| {
-                        params.iter().any(|p| crate::ayikla::word_hits(t, p).len() > 0)
-                            || crate::ayikla::word_hits(t, "Self").len() > 0
-                    };
+                    let dep = |t: &str| params.iter().any(|p| !crate::ayikla::word_hits(t, p).is_empty()) || !crate::ayikla::word_hits(t, "Self").is_empty();
                     // Bir sınırın sabitini olduğu gibi aktarmak (`T::X`) Rattle'da zaten olur.
                     let forward = matches!(&k.expr, syn::Expr::Path(p) if p.path.segments.len() == 2);
                     if (dep(&ty) || dep(&ex)) && !forward {
@@ -225,11 +214,8 @@ pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
     for c in &crates {
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let texts: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !is_shell(&f.display().to_string()))
-            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-            .collect();
+        let texts: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
         // trait adı → [(sabit adı, tip, ifade)]
         let mut defaults: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
         // (dosya, satır) → trait öğesinin değiştirilecek satır aralığı
@@ -256,10 +242,7 @@ pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
                         f.clone(),
                         start.min(tc.const_token.span.start().line),
                         tc.span().end().line,
-                        format!(
-                            "{attrs}#[cfg(feature = \"rattle\")] const {}: {ty};\n#[cfg(not(feature = \"rattle\"))]",
-                            tc.ident
-                        ),
+                        format!("{attrs}#[cfg(feature = \"rattle\")] const {}: {ty};\n#[cfg(not(feature = \"rattle\"))]", tc.ident),
                     ));
                 }
             }
@@ -277,16 +260,9 @@ pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
                 let Some((_, path, _)) = &im.trait_ else { continue };
                 let Some(name) = path.segments.last().map(|s| s.ident.to_string()) else { continue };
                 let Some(ds) = defaults.get(&name) else { continue };
-                let have: HashSet<String> = im
-                    .items
-                    .iter()
-                    .filter_map(|it| if let syn::ImplItem::Const(c) = it { Some(c.ident.to_string()) } else { None })
-                    .collect();
-                let add: Vec<String> = ds
-                    .iter()
-                    .filter(|(n, _, _)| !have.contains(n))
-                    .map(|(n, ty, e)| format!("    #[cfg(feature = \"rattle\")] const {n}: {ty} = {e};"))
-                    .collect();
+                let have: HashSet<String> = im.items.iter().filter_map(|it| if let syn::ImplItem::Const(c) = it { Some(c.ident.to_string()) } else { None }).collect();
+                let add: Vec<String> =
+                    ds.iter().filter(|(n, _, _)| !have.contains(n)).map(|(n, ty, e)| format!("    #[cfg(feature = \"rattle\")] const {n}: {ty} = {e};")).collect();
                 if add.is_empty() {
                     continue;
                 }
@@ -296,19 +272,15 @@ pub(crate) fn materialize_trait_defaults(root: &Path) -> Vec<String> {
             }
         }
         // Uygula (dosya dosya, sondan başa)
-        let mut new_texts: HashMap<PathBuf, Vec<String>> =
-            texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
-        let mut all: Vec<(PathBuf, usize, Option<usize>, String)> = trait_edits
-            .into_iter()
-            .map(|(f, s, _e, txt)| (f, s, None, txt))
-            .chain(impl_edits.into_iter().map(|(f, l, txt)| (f, l, Some(0), txt)))
-            .collect();
-        all.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut new_texts: HashMap<PathBuf, Vec<String>> = texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
+        let mut all: Vec<(PathBuf, usize, Option<usize>, String)> =
+            trait_edits.into_iter().map(|(f, s, _e, txt)| (f, s, None, txt)).chain(impl_edits.into_iter().map(|(f, l, txt)| (f, l, Some(0), txt))).collect();
+        all.sort_by_key(|e| std::cmp::Reverse(e.1));
         for (f, line, kind, txt) in all {
             let Some(ls) = new_texts.get_mut(&f) else { continue };
             match kind {
-                None => ls.insert(line - 1, txt),  // trait: yeni bildirim + asıl öğeye cfg
-                Some(_) => ls.insert(line, txt),   // impl: açılış parantezinden sonra
+                None => ls.insert(line - 1, txt), // trait: yeni bildirim + asıl öğeye cfg
+                Some(_) => ls.insert(line, txt),  // impl: açılış parantezinden sonra
             }
         }
         for (f, ls) in &new_texts {
@@ -342,11 +314,8 @@ pub(crate) fn trait_consts_to_fns(root: &Path) -> Vec<String> {
     for c in &crates {
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let texts: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !is_shell(&f.display().to_string()))
-            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-            .collect();
+        let texts: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
         // (dosya, başlangıç satırı, bitiş satırı, yeni metin), sabit adları
         let mut edits: Vec<(PathBuf, usize, usize, String)> = vec![];
         let mut names: Vec<(String, String)> = vec![]; // (trait, sabit)
@@ -394,18 +363,15 @@ pub(crate) fn trait_consts_to_fns(root: &Path) -> Vec<String> {
                     let syn::Item::Impl(im) = item else { return false };
                     let Some((_, path, _)) = &im.trait_ else { return false };
                     let Some(tn) = path.segments.last().map(|s| s.ident.to_string()) else { return false };
-                    im.items.iter().any(|it| {
-                        matches!(it, syn::ImplItem::Const(ic) if names.iter().any(|(t, n)| *t == tn && ic.ident == n))
-                    })
+                    im.items.iter().any(|it| matches!(it, syn::ImplItem::Const(ic) if names.iter().any(|(t, n)| *t == tn && ic.ident == n)))
                 })
             })
         });
         if overridden {
             continue;
         }
-        let mut new_texts: HashMap<PathBuf, Vec<String>> =
-            texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
-        edits.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut new_texts: HashMap<PathBuf, Vec<String>> = texts.iter().map(|(f, t)| (f.clone(), t.lines().map(String::from).collect())).collect();
+        edits.sort_by_key(|e| std::cmp::Reverse(e.1));
         for (f, s, e, txt) in &edits {
             let Some(ls) = new_texts.get_mut(f) else { continue };
             ls.splice(s - 1..*e, [txt.clone()]);

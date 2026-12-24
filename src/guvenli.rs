@@ -24,7 +24,10 @@ const KNOWN: [Known; 19] = [
         krate: "winnow",
         file: "",
         what: "denetimsiz dilim yöntemi Rattle'da kapalı (crate içinde çağıranı yok)",
-        swaps: &[(" unsafe fn next_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn next_slice_unchecked("), (" unsafe fn peek_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn peek_slice_unchecked(")],
+        swaps: &[
+            (" unsafe fn next_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn next_slice_unchecked("),
+            (" unsafe fn peek_slice_unchecked(", " #[cfg(not(feature = \"rattle\"))] unsafe fn peek_slice_unchecked("),
+        ],
     },
     Known {
         krate: "winnow",
@@ -60,22 +63,52 @@ const KNOWN: [Known; 19] = [
             ("        let m = unsafe { *POW10_MINOR.as_ptr().add(((i + 10) % STRIDE) as usize) };", "        let m = POW10_MINOR[((i + 10) % STRIDE) as usize];"),
             ("        let h = unsafe { *POW10_MAJOR.as_ptr().add(((i + 10) / STRIDE) as usize) };", "        let h = POW10_MAJOR[((i + 10) / STRIDE) as usize];"),
             ("((unsafe { *POW10_FIXUPS.as_ptr().add((i >> 5) as usize) } >> (i & 31)) & 1)", "((POW10_FIXUPS[(i >> 5) as usize] >> (i & 31)) & 1)"),
-            ("    #[inline]\n    unsafe fn get_unchecked(&self, dec_exp: i32) -> uint128 {", "    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    fn at(&self, dec_exp: i32) -> uint128 {\n        unsafe { self.get_unchecked(dec_exp) }\n    }\n\n    #[cfg(feature = \"rattle\")]\n    #[inline]\n    fn at(&self, dec_exp: i32) -> uint128 {\n        let i = dec_exp + 293;\n        if Self::COMPRESS {\n            return Self::compute(i as u32);\n        }\n        let i = i as usize;\n        if Self::SPLIT_TABLES {\n            uint128 { hi: self.data[Self::NUM_POW10S - i - 1], lo: self.data[Self::NUM_POW10S * 2 - i - 1] }\n        } else {\n            uint128 { hi: self.data[i * 2], lo: self.data[i * 2 + 1] }\n        }\n    }\n\n    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    unsafe fn get_unchecked(&self, dec_exp: i32) -> uint128 {"),
+            (
+                "    #[inline]\n    unsafe fn get_unchecked(&self, dec_exp: i32) -> uint128 {",
+                "    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    fn at(&self, dec_exp: i32) -> uint128 {\n        unsafe { self.get_unchecked(dec_exp) }\n    }\n\n    #[cfg(feature = \"rattle\")]\n    #[inline]\n    fn at(&self, dec_exp: i32) -> uint128 {\n        let i = dec_exp + 293;\n        if Self::COMPRESS {\n            return Self::compute(i as u32);\n        }\n        let i = i as usize;\n        if Self::SPLIT_TABLES {\n            uint128 { hi: self.data[Self::NUM_POW10S - i - 1], lo: self.data[Self::NUM_POW10S * 2 - i - 1] }\n        } else {\n            uint128 { hi: self.data[i * 2], lo: self.data[i * 2 + 1] }\n        }\n    }\n\n    #[cfg(not(feature = \"rattle\"))]\n    #[inline]\n    unsafe fn get_unchecked(&self, dec_exp: i32) -> uint128 {",
+            ),
             ("unsafe { d.pow10_significands.get_unchecked(-dec_exp - 1) }", "d.pow10_significands.at(-dec_exp - 1)"),
             ("        unsafe { self.get_unchecked(dec_exp) }\n    }\n}", "        self.at(dec_exp)\n    }\n}"),
             ("    unsafe fn get_entry(", "    #[cfg(not(feature = \"rattle\"))]\n    unsafe fn get_entry("),
             ("unsafe fn digits2(", "#[cfg(not(feature = \"rattle\"))]\nunsafe fn digits2("),
             ("unsafe fn write_exp_float_simd_32(", "#[cfg(not(feature = \"rattle\"))]\nunsafe fn write_exp_float_simd_32("),
             ("    unsafe fn write_exp_float_simd(", "    #[cfg(not(feature = \"rattle\"))]\n    unsafe fn write_exp_float_simd("),
-            ("        *unsafe {\n            d.exp_shifts\n                .data\n                .get_unchecked((bin_exp + i64::from(f64::EXP_OFFSET)) as usize)\n        }\n", "        let at = (bin_exp + i64::from(f64::EXP_OFFSET)) as usize;\n        #[cfg(not(feature = \"rattle\"))]\n        {\n            *unsafe { d.exp_shifts.data.get_unchecked(at) }\n        }\n        #[cfg(feature = \"rattle\")]\n        {\n            d.exp_shifts.data[at]\n        }\n"),
-            ("    #[cfg(not(miri))]\n    #[allow(unused_unsafe)]\n    unsafe {\n        // Force 32-bit", "    #[cfg(all(not(miri), not(feature = \"rattle\")))]\n    #[allow(unused_unsafe)]\n    unsafe {\n        // Force 32-bit"),
-            ("unsafe fn write<Float>(value: Float, mut buffer: *mut u8) -> *mut u8\n", "#[cfg(not(feature = \"rattle\"))]\nunsafe fn write<Float>(value: Float, mut buffer: *mut u8) -> *mut u8\n"),
-            ("    bytes: [MaybeUninit<u8>; BUFFER_SIZE],\n", "    #[cfg(not(feature = \"rattle\"))]\n    bytes: [MaybeUninit<u8>; BUFFER_SIZE],\n    #[cfg(feature = \"rattle\")]\n    bytes: [u8; WIDE],\n"),
-            ("        let bytes = [MaybeUninit::<u8>::uninit(); BUFFER_SIZE];\n", "        #[cfg(not(feature = \"rattle\"))]\n        let bytes = [MaybeUninit::<u8>::uninit(); BUFFER_SIZE];\n        #[cfg(feature = \"rattle\")]\n        let bytes = [0; WIDE];\n"),
-            ("        unsafe {\n            let end = f.write", "        #[cfg(feature = \"rattle\")]\n        {\n            let len = f.write_to_zmij_buffer(&mut self.bytes);\n            match str::from_utf8(&self.bytes[..len]) {\n                Ok(text) => text,\n                Err(_) => unreachable!(),\n            }\n        }\n        #[cfg(not(feature = \"rattle\"))]\n        unsafe {\n            let end = f.write"),
-            ("        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;", "        #[cfg(not(feature = \"rattle\"))]\n        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;\n        #[cfg(feature = \"rattle\")]\n        fn write_to_zmij_buffer(self, buffer: &mut [u8; crate::WIDE]) -> usize;"),
-            ("        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {", "        #[cfg(feature = \"rattle\")]\n        fn write_to_zmij_buffer(self, buffer: &mut [u8; crate::WIDE]) -> usize {\n            crate::write(self, buffer)\n        }\n\n        #[cfg(not(feature = \"rattle\"))]\n        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {"),
-            ("/// Safe API for formatting floating point numbers to text.\n", concat!(include_str!("guvenli/zmij_yaz.rs"), "/// Safe API for formatting floating point numbers to text.\n")),
+            (
+                "        *unsafe {\n            d.exp_shifts\n                .data\n                .get_unchecked((bin_exp + i64::from(f64::EXP_OFFSET)) as usize)\n        }\n",
+                "        let at = (bin_exp + i64::from(f64::EXP_OFFSET)) as usize;\n        #[cfg(not(feature = \"rattle\"))]\n        {\n            *unsafe { d.exp_shifts.data.get_unchecked(at) }\n        }\n        #[cfg(feature = \"rattle\")]\n        {\n            d.exp_shifts.data[at]\n        }\n",
+            ),
+            (
+                "    #[cfg(not(miri))]\n    #[allow(unused_unsafe)]\n    unsafe {\n        // Force 32-bit",
+                "    #[cfg(all(not(miri), not(feature = \"rattle\")))]\n    #[allow(unused_unsafe)]\n    unsafe {\n        // Force 32-bit",
+            ),
+            (
+                "unsafe fn write<Float>(value: Float, mut buffer: *mut u8) -> *mut u8\n",
+                "#[cfg(not(feature = \"rattle\"))]\nunsafe fn write<Float>(value: Float, mut buffer: *mut u8) -> *mut u8\n",
+            ),
+            (
+                "    bytes: [MaybeUninit<u8>; BUFFER_SIZE],\n",
+                "    #[cfg(not(feature = \"rattle\"))]\n    bytes: [MaybeUninit<u8>; BUFFER_SIZE],\n    #[cfg(feature = \"rattle\")]\n    bytes: [u8; WIDE],\n",
+            ),
+            (
+                "        let bytes = [MaybeUninit::<u8>::uninit(); BUFFER_SIZE];\n",
+                "        #[cfg(not(feature = \"rattle\"))]\n        let bytes = [MaybeUninit::<u8>::uninit(); BUFFER_SIZE];\n        #[cfg(feature = \"rattle\")]\n        let bytes = [0; WIDE];\n",
+            ),
+            (
+                "        unsafe {\n            let end = f.write",
+                "        #[cfg(feature = \"rattle\")]\n        {\n            let len = f.write_to_zmij_buffer(&mut self.bytes);\n            match str::from_utf8(&self.bytes[..len]) {\n                Ok(text) => text,\n                Err(_) => unreachable!(),\n            }\n        }\n        #[cfg(not(feature = \"rattle\"))]\n        unsafe {\n            let end = f.write",
+            ),
+            (
+                "        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;",
+                "        #[cfg(not(feature = \"rattle\"))]\n        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8;\n        #[cfg(feature = \"rattle\")]\n        fn write_to_zmij_buffer(self, buffer: &mut [u8; crate::WIDE]) -> usize;",
+            ),
+            (
+                "        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {",
+                "        #[cfg(feature = \"rattle\")]\n        fn write_to_zmij_buffer(self, buffer: &mut [u8; crate::WIDE]) -> usize {\n            crate::write(self, buffer)\n        }\n\n        #[cfg(not(feature = \"rattle\"))]\n        unsafe fn write_to_zmij_buffer(self, buffer: *mut u8) -> *mut u8 {",
+            ),
+            (
+                "/// Safe API for formatting floating point numbers to text.\n",
+                concat!(include_str!("guvenli/zmij_yaz.rs"), "/// Safe API for formatting floating point numbers to text.\n"),
+            ),
         ],
     },
     Known {
@@ -105,7 +138,10 @@ const KNOWN: [Known; 19] = [
             ("    biased_half: AArch64Mem::new(),", "    #[cfg(not(feature = \"rattle\"))]\n    biased_half: AArch64Mem::new(),"),
             ("d.biased_half.get()", "biased_half(d)"),
             ("d.threshold.get()", "threshold(d)"),
-            ("struct AArch64Mem<const VALUE: u64> {", "#[cfg(not(feature = \"rattle\"))]\nfn threshold(d: &Data) -> u64 {\n    d.threshold.get()\n}\n#[cfg(not(feature = \"rattle\"))]\nfn biased_half(d: &Data) -> u64 {\n    d.biased_half.get()\n}\n#[cfg(feature = \"rattle\")]\nfn threshold(_: &Data) -> u64 {\n    1_000_000_000_000_000\n}\n#[cfg(feature = \"rattle\")]\nfn biased_half(_: &Data) -> u64 {\n    (1 << 63) + 6\n}\n\n#[cfg(not(feature = \"rattle\"))]\nstruct AArch64Mem<const VALUE: u64> {"),
+            (
+                "struct AArch64Mem<const VALUE: u64> {",
+                "#[cfg(not(feature = \"rattle\"))]\nfn threshold(d: &Data) -> u64 {\n    d.threshold.get()\n}\n#[cfg(not(feature = \"rattle\"))]\nfn biased_half(d: &Data) -> u64 {\n    d.biased_half.get()\n}\n#[cfg(feature = \"rattle\")]\nfn threshold(_: &Data) -> u64 {\n    1_000_000_000_000_000\n}\n#[cfg(feature = \"rattle\")]\nfn biased_half(_: &Data) -> u64 {\n    (1 << 63) + 6\n}\n\n#[cfg(not(feature = \"rattle\"))]\nstruct AArch64Mem<const VALUE: u64> {",
+            ),
             ("impl<const VALUE: u64> AArch64Mem<VALUE> {", "#[cfg(not(feature = \"rattle\"))]\nimpl<const VALUE: u64> AArch64Mem<VALUE> {"),
         ],
     },
@@ -127,27 +163,38 @@ const KNOWN: [Known; 19] = [
         file: "src/read.rs",
         what: "`Reference` boyutlu tiplerle; metin okuma Rattle'da yer bildirir (tip parametresi `str`/dilim olamaz)",
         swaps: &[
-            ("pub enum Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    Borrowed(&'b T),\n    Copied(&'c T),\n}", "pub enum Reference<B, C> {\n    Borrowed(B),\n    Copied(C),\n}"),
-            ("impl<'b, 'c, T> Deref for Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    type Target = T;\n\n    fn deref(&self) -> &Self::Target {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}", "impl<'b, 'c> Reference<&'b str, &'c str> {\n    pub fn as_str(&self) -> &str {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}"),
+            (
+                "pub enum Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    Borrowed(&'b T),\n    Copied(&'c T),\n}",
+                "pub enum Reference<B, C> {\n    Borrowed(B),\n    Copied(C),\n}",
+            ),
+            (
+                "impl<'b, 'c, T> Deref for Reference<'b, 'c, T>\nwhere\n    T: ?Sized + 'static,\n{\n    type Target = T;\n\n    fn deref(&self) -> &Self::Target {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}",
+                "impl<'b, 'c> Reference<&'b str, &'c str> {\n    pub fn as_str(&self) -> &str {\n        match *self {\n            Reference::Borrowed(b) => b,\n            Reference::Copied(c) => c,\n        }\n    }\n}",
+            ),
             ("use core::ops::Deref;\n", ""),
-            ("    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<'a, 's, T>>\n", "#[cfg(feature = \"rattle\")]\n    /// Where the string is: a range of the input, or `None` if it had escapes and is in the scratch space.\n    fn find_str(&mut self, scratch: &mut Vec<u8>, validate: bool) -> Result<Option<(usize, usize)>> {\n        let mut start = self.index;\n        loop {\n            self.skip_to_escape(validate);\n            if self.index == self.slice.len() {\n                return error(self, ErrorCode::EofWhileParsingString);\n            }\n            match self.slice[self.index] {\n                b'\"' => {\n                    let end = self.index;\n                    self.index += 1;\n                    if scratch.is_empty() {\n                        return Ok(Some((start, end)));\n                    }\n                    scratch.extend_from_slice(&self.slice[start..end]);\n                    return Ok(None);\n                }\n                b'\\\\' => {\n                    scratch.extend_from_slice(&self.slice[start..self.index]);\n                    self.index += 1;\n                    tri!(parse_escape(self, validate, scratch));\n                    start = self.index;\n                }\n                _ => {\n                    self.index += 1;\n                    return error(self, ErrorCode::ControlCharacterWhileParsingString);\n                }\n            }\n        }\n    }\n\n    #[cfg(not(feature = \"rattle\"))]\n    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<&'a T, &'s T>>\n"),
-            ("        self.parse_str_bytes(scratch, true, as_str)\n    }", "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, true, as_str);\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, true)) {\n            Some((start, end)) => as_str(self, &self.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(self, scratch).map(Reference::Copied),\n        }\n    }"),
-            ("        self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes))\n    }", "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes));\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, false)) {\n            Some((start, end)) => Ok(Reference::Borrowed(&self.slice[start..end])),\n            None => Ok(Reference::Copied(scratch)),\n        }\n    }"),
-            ("        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {", "        #[cfg(feature = \"rattle\")]\n        return match tri!(self.delegate.find_str(scratch, true)) {\n            Some((start, end)) => as_str(&self.delegate, &self.delegate.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(&self.delegate, scratch).map(Reference::Copied),\n        };\n        #[cfg(not(feature = \"rattle\"))]\n        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {"),
+            (
+                "    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<'a, 's, T>>\n",
+                "#[cfg(feature = \"rattle\")]\n    /// Where the string is: a range of the input, or `None` if it had escapes and is in the scratch space.\n    fn find_str(&mut self, scratch: &mut Vec<u8>, validate: bool) -> Result<Option<(usize, usize)>> {\n        let mut start = self.index;\n        loop {\n            self.skip_to_escape(validate);\n            if self.index == self.slice.len() {\n                return error(self, ErrorCode::EofWhileParsingString);\n            }\n            match self.slice[self.index] {\n                b'\"' => {\n                    let end = self.index;\n                    self.index += 1;\n                    if scratch.is_empty() {\n                        return Ok(Some((start, end)));\n                    }\n                    scratch.extend_from_slice(&self.slice[start..end]);\n                    return Ok(None);\n                }\n                b'\\\\' => {\n                    scratch.extend_from_slice(&self.slice[start..self.index]);\n                    self.index += 1;\n                    tri!(parse_escape(self, validate, scratch));\n                    start = self.index;\n                }\n                _ => {\n                    self.index += 1;\n                    return error(self, ErrorCode::ControlCharacterWhileParsingString);\n                }\n            }\n        }\n    }\n\n    #[cfg(not(feature = \"rattle\"))]\n    fn parse_str_bytes<'s, T, F>(\n        &'s mut self,\n        scratch: &'s mut Vec<u8>,\n        validate: bool,\n        result: F,\n    ) -> Result<Reference<&'a T, &'s T>>\n",
+            ),
+            (
+                "        self.parse_str_bytes(scratch, true, as_str)\n    }",
+                "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, true, as_str);\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, true)) {\n            Some((start, end)) => as_str(self, &self.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(self, scratch).map(Reference::Copied),\n        }\n    }",
+            ),
+            (
+                "        self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes))\n    }",
+                "        #[cfg(not(feature = \"rattle\"))]\n        return self.parse_str_bytes(scratch, false, |_, bytes| Ok(bytes));\n        #[cfg(feature = \"rattle\")]\n        match tri!(self.find_str(scratch, false)) {\n            Some((start, end)) => Ok(Reference::Borrowed(&self.slice[start..end])),\n            None => Ok(Reference::Copied(scratch)),\n        }\n    }",
+            ),
+            (
+                "        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {",
+                "        #[cfg(feature = \"rattle\")]\n        return match tri!(self.delegate.find_str(scratch, true)) {\n            Some((start, end)) => as_str(&self.delegate, &self.delegate.slice[start..end]).map(Reference::Borrowed),\n            None => as_str(&self.delegate, scratch).map(Reference::Copied),\n        };\n        #[cfg(not(feature = \"rattle\"))]\n        self.delegate.parse_str_bytes(scratch, true, |_, bytes| {",
+            ),
             ("Reference<'de, 's, str>", "Reference<&'de str, &'s str>"),
             ("Reference<'de, 's, [u8]>", "Reference<&'de [u8], &'s [u8]>"),
             ("Reference<'a, 's, str>", "Reference<&'a str, &'s str>"),
             ("Reference<'a, 's, [u8]>", "Reference<&'a [u8], &'s [u8]>"),
         ],
     },
-    Known {
-        krate: "serde_json",
-        file: "src/de.rs",
-        what: "`Reference`'ın metni `as_str` ile",
-        swaps: &[
-            ("Unexpected::Str(&s)", "Unexpected::Str(s.as_str())"),
-        ],
-    },
+    Known { krate: "serde_json", file: "src/de.rs", what: "`Reference`'ın metni `as_str` ile", swaps: &[("Unexpected::Str(&s)", "Unexpected::Str(s.as_str())")] },
     Known {
         krate: "serde_json",
         file: "src/error.rs",
@@ -163,14 +210,7 @@ const KNOWN: [Known; 19] = [
         what: "ödünç verilen varsayılan `const` yerine `static`",
         swaps: &[("const DEFAULT: Value = Value::Null;", "static DEFAULT: Value = Value::Null;")],
     },
-    Known {
-        krate: "toml_writer",
-        file: "src/string.rs",
-        what: "`newline` trait yoluyla",
-        swaps: &[
-            ("writer.newline()", "crate::TomlWrite::newline(writer)"),
-        ],
-    },
+    Known { krate: "toml_writer", file: "src/string.rs", what: "`newline` trait yoluyla", swaps: &[("writer.newline()", "crate::TomlWrite::newline(writer)")] },
     Known {
         krate: "serde_json",
         file: "src/read.rs",
@@ -235,9 +275,7 @@ fn unreachable(text: &str) -> (String, usize) {
     let (mut new, mut n) = (text.to_string(), 0);
     for p in ["core::hint::", "std::hint::", "hint::", ""] {
         let from = format!("unsafe {{ {p}unreachable_unchecked() }}");
-        let to = format!(
-            "{{ #[cfg(not(feature = \"rattle\"))] {{ unsafe {{ {p}unreachable_unchecked () }} }} #[cfg(feature = \"rattle\")] {{ unreachable!() }} }}"
-        );
+        let to = format!("{{ #[cfg(not(feature = \"rattle\"))] {{ unsafe {{ {p}unreachable_unchecked () }} }} #[cfg(feature = \"rattle\")] {{ unreachable!() }} }}");
         n += new.matches(&from).count();
         new = new.replace(&from, &to);
     }
@@ -258,9 +296,7 @@ fn plain(e: &syn::Expr) -> bool {
 
 /// `#[cfg(..)]` Rattle derlemesinde kesin kapalı mı.
 fn off(attrs: &[syn::Attribute], on: &[String]) -> bool {
-    attrs.iter().filter(|a| a.path().is_ident("cfg")).any(|a| {
-        a.parse_args::<syn::Meta>().is_ok_and(|m| crate::cfg_value(&m, on) == Some(false))
-    })
+    attrs.iter().filter(|a| a.path().is_ident("cfg")).any(|a| a.parse_args::<syn::Meta>().is_ok_and(|m| crate::cfg_value(&m, on) == Some(false)))
 }
 
 /// `on`: Rattle derlemesinde açık özellikler. Crate'in o derlemeye giren dosyalarında elle kanıt isteyen `unsafe` var mı.

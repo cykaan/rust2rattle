@@ -23,11 +23,7 @@ struct Edit {
 fn offset(line_starts: &[usize], text: &str, lc: LineColumn) -> usize {
     let start = line_starts[lc.line - 1];
     // `column` karakter sayısı; bayta çevir.
-    text[start..]
-        .char_indices()
-        .nth(lc.column)
-        .map(|(i, _)| start + i)
-        .unwrap_or(text.len())
+    text[start..].char_indices().nth(lc.column).map(|(i, _)| start + i).unwrap_or(text.len())
 }
 
 fn line_starts(text: &str) -> Vec<usize> {
@@ -74,10 +70,7 @@ fn rename_positional(fmt: &str) -> String {
 /// Ek argümanlarda `.0` → `_0`, `.alan` → `alan` (thiserror'ın alan kısaltması).
 fn rename_args(arg: &str) -> String {
     // Belirteçlerin yazımı `. 0 + 1`, `self . x` gibi boşluklu; önce noktaların çevresini sıkıştır.
-    let arg = arg
-        .replace(" . ", ".")
-        .replace(". ", ".")
-        .replace(" .", ".");
+    let arg = arg.replace(" . ", ".").replace(". ", ".").replace(" .", ".");
     let mut out = String::new();
     let mut prev_ident = false;
     let mut chars = arg.chars().peekable();
@@ -145,21 +138,10 @@ fn shape(path: &str, fields: &syn::Fields) -> Shape {
     for (i, f) in fields.iter().enumerate() {
         let name = f.ident.as_ref().map_or(format!("_{i}"), |x| x.to_string());
         let from = f.attrs.iter().any(|a| a.path().is_ident("from"));
-        let source = from
-            || f.attrs.iter().any(|a| a.path().is_ident("source"))
-            || f.ident.as_ref().is_some_and(|x| x == "source");
-        out.push((
-            name,
-            f.ty.to_token_stream().to_string().replace(" :: ", "::"),
-            from,
-            source,
-        ));
+        let source = from || f.attrs.iter().any(|a| a.path().is_ident("source")) || f.ident.as_ref().is_some_and(|x| x == "source");
+        out.push((name, f.ty.to_token_stream().to_string().replace(" :: ", "::"), from, source));
     }
-    Shape {
-        path: path.to_string(),
-        named: matches!(fields, syn::Fields::Named(_)),
-        fields: out,
-    }
+    Shape { path: path.to_string(), named: matches!(fields, syn::Fields::Named(_)), fields: out }
 }
 
 impl Shape {
@@ -169,12 +151,7 @@ impl Shape {
         if self.fields.is_empty() {
             return self.path.clone();
         }
-        let bound: Vec<&str> = self
-            .fields
-            .iter()
-            .map(|f| f.0.as_str())
-            .filter(|n| used(n))
-            .collect();
+        let bound: Vec<&str> = self.fields.iter().map(|f| f.0.as_str()).filter(|n| used(n)).collect();
         if self.named {
             if bound.is_empty() {
                 format!("{} {{ .. }}", self.path)
@@ -184,11 +161,7 @@ impl Shape {
                 format!("{} {{ {}, .. }}", self.path, bound.join(", "))
             }
         } else {
-            let parts: Vec<&str> = self
-                .fields
-                .iter()
-                .map(|f| if used(&f.0) { f.0.as_str() } else { "_" })
-                .collect();
+            let parts: Vec<&str> = self.fields.iter().map(|f| if used(&f.0) { f.0.as_str() } else { "_" }).collect();
             format!("{}({})", self.path, parts.join(", "))
         }
     }
@@ -200,36 +173,19 @@ fn mentions(fmt: &str, args: &[String], name: &str) -> bool {
         t.match_indices(name).any(|(i, _)| {
             let before = t[..i].chars().last();
             let after = t[i + name.len()..].chars().next();
-            !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
-                && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
         })
     };
-    fmt.contains(&format!("{{{name}}}"))
-        || fmt.contains(&format!("{{{name}:"))
-        || args.iter().any(|a| word(a))
+    fmt.contains(&format!("{{{name}}}")) || fmt.contains(&format!("{{{name}:")) || args.iter().any(|a| word(a))
 }
 
 /// Türetilen tür için `Display`, `Error`, `From` uygulamaları. Açılamıyorsa neden.
-fn expand_error(
-    ident: &syn::Ident,
-    generics: &syn::Generics,
-    arms: &[(Shape, Option<Message>, String)],
-    error_path: &str,
-) -> Result<String, String> {
+fn expand_error(ident: &syn::Ident, generics: &syn::Generics, arms: &[(Shape, Option<Message>, String)], error_path: &str) -> Result<String, String> {
     let (ig, tg, wc) = generics.split_for_impl();
-    let tidy = |t: String| {
-        t.replace(" :: ", "::")
-            .replace(" <", "<")
-            .replace("< ", "<")
-            .replace(" >", ">")
-    };
+    let tidy = |t: String| t.replace(" :: ", "::").replace(" <", "<").replace("< ", "<").replace(" >", ">");
     // Boşsa hiç, doluysa önünde boşlukla: `impl<T> X<T> where ...` ya da `impl X`.
-    let (ig, tg, wc) = (
-        tidy(ig.to_token_stream().to_string()),
-        tidy(tg.to_token_stream().to_string()),
-        wc.map(|w| format!(" {}", tidy(w.to_token_stream().to_string())))
-            .unwrap_or_default(),
-    );
+    let (ig, tg, wc) =
+        (tidy(ig.to_token_stream().to_string()), tidy(tg.to_token_stream().to_string()), wc.map(|w| format!(" {}", tidy(w.to_token_stream().to_string()))).unwrap_or_default());
     let mut display = String::new();
     let mut source = String::new();
     let mut sources = 0;
@@ -261,28 +217,16 @@ fn expand_error(
             if sh.fields.len() != 1 {
                 return Err("`#[from]` yalnız tek alanlı varyantta açılıyor".into());
             }
-            let build = if sh.named {
-                format!("{ctor} {{ {f}: s }}")
-            } else {
-                format!("{ctor}(s)")
-            };
-            froms += &format!(
-                "\n\nimpl{ig} ::core::convert::From<{ty}> for {ident}{tg}{wc} {{\n    fn from(s: {ty}) -> Self {{\n        {build}\n    }}\n}}"
-            );
+            let build = if sh.named { format!("{ctor} {{ {f}: s }}") } else { format!("{ctor}(s)") };
+            froms += &format!("\n\nimpl{ig} ::core::convert::From<{ty}> for {ident}{tg}{wc} {{\n    fn from(s: {ty}) -> Self {{\n        {build}\n    }}\n}}");
         }
     }
     let source_fn = if source.is_empty() {
         String::new()
     } else {
         // Her kolun kaynağı varsa `_` kolu erişilmez olurdu.
-        let rest = if sources < arms.len() {
-            "            _ => ::core::option::Option::None,\n"
-        } else {
-            ""
-        };
-        format!(
-            "\n    fn source(&self) -> ::core::option::Option<&(dyn {error_path} + 'static)> {{\n        match self {{\n{source}{rest}        }}\n    }}\n"
-        )
+        let rest = if sources < arms.len() { "            _ => ::core::option::Option::None,\n" } else { "" };
+        format!("\n    fn source(&self) -> ::core::option::Option<&(dyn {error_path} + 'static)> {{\n        match self {{\n{source}{rest}        }}\n    }}\n")
     };
     Ok(format!(
         "\n\n// rust2rattle: thiserror'ın `Error` türetmesi açıldı (Rattle'da proc makro yok).\nimpl{ig} ::core::fmt::Display for {ident}{tg}{wc} {{\n    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{\n        match self {{\n{display}        }}\n    }}\n}}\n\nimpl{ig} {error_path} for {ident}{tg}{wc} {{{source_fn}}}{froms}"
@@ -294,25 +238,13 @@ fn derive_without_error(a: &syn::Attribute, thiserror_imported: bool) -> Option<
     if !a.path().is_ident("derive") {
         return None;
     }
-    let paths = a
-        .parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
-        .ok()?;
-    let is_err = |p: &syn::Path| {
-        path_is(p, &["thiserror::Error"]) || (thiserror_imported && p.is_ident("Error"))
-    };
+    let paths = a.parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated).ok()?;
+    let is_err = |p: &syn::Path| path_is(p, &["thiserror::Error"]) || (thiserror_imported && p.is_ident("Error"));
     if !paths.iter().any(is_err) {
         return None;
     }
-    let rest: Vec<String> = paths
-        .iter()
-        .filter(|p| !is_err(p))
-        .map(|p| p.to_token_stream().to_string().replace(' ', ""))
-        .collect();
-    Some(if rest.is_empty() {
-        String::new()
-    } else {
-        format!("#[derive({})]", rest.join(", "))
-    })
+    let rest: Vec<String> = paths.iter().filter(|p| !is_err(p)).map(|p| p.to_token_stream().to_string().replace(' ', "")).collect();
+    Some(if rest.is_empty() { String::new() } else { format!("#[derive({})]", rest.join(", ")) })
 }
 
 struct Expander<'a> {
@@ -327,10 +259,7 @@ struct Expander<'a> {
 
 impl Expander<'_> {
     fn span(&self, s: proc_macro2::Span) -> (usize, usize) {
-        (
-            offset(&self.starts, self.text, s.start()),
-            offset(&self.starts, self.text, s.end()),
-        )
+        (offset(&self.starts, self.text, s.start()), offset(&self.starts, self.text, s.end()))
     }
 
     fn replace(&mut self, s: proc_macro2::Span, text: String) {
@@ -340,10 +269,7 @@ impl Expander<'_> {
 
     fn attrs(&mut self, attrs: &[syn::Attribute]) {
         for a in attrs {
-            if self.deprecate_until
-                && (a.path().is_ident("deprecate_until")
-                    || path_is(a.path(), &["deprecate_until::deprecate_until"]))
-            {
+            if self.deprecate_until && (a.path().is_ident("deprecate_until") || path_is(a.path(), &["deprecate_until::deprecate_until"])) {
                 let (mut note, mut since) = (None, None);
                 let _ = a.parse_nested_meta(|m| {
                     let v: syn::LitStr = m.value()?.parse()?;
@@ -376,29 +302,19 @@ impl Expander<'_> {
         arms: Vec<(Shape, Option<Message>, String)>,
         inner_attrs: Vec<&syn::Attribute>,
     ) {
-        let Some((derive, new_derive)) = attrs
-            .iter()
-            .find_map(|a| derive_without_error(a, self.thiserror).map(|d| (a, d)))
-        else {
+        let Some((derive, new_derive)) = attrs.iter().find_map(|a| derive_without_error(a, self.thiserror).map(|d| (a, d))) else {
             return;
         };
         match expand_error(ident, generics, &arms, self.error_path) {
             Ok(code) => {
                 self.replace(derive.span(), new_derive);
                 for a in attrs.iter().chain(inner_attrs) {
-                    if ["error", "from", "source", "backtrace"]
-                        .iter()
-                        .any(|n| a.path().is_ident(n))
-                    {
+                    if ["error", "from", "source", "backtrace"].iter().any(|n| a.path().is_ident(n)) {
                         self.replace(a.span(), String::new());
                     }
                 }
                 let (_, end) = self.span(item_span);
-                self.edits.push(Edit {
-                    from: end,
-                    to: end,
-                    text: code,
-                });
+                self.edits.push(Edit { from: end, to: end, text: code });
             }
             Err(e) => self.problems.push(format!("`{ident}`: {e}")),
         }
@@ -409,9 +325,7 @@ impl Expander<'_> {
             match item {
                 syn::Item::Use(u) => {
                     let t = u.tree.to_token_stream().to_string().replace(' ', "");
-                    if (self.thiserror && t == "thiserror::Error")
-                        || (self.deprecate_until && t == "deprecate_until::deprecate_until")
-                    {
+                    if (self.thiserror && t == "thiserror::Error") || (self.deprecate_until && t == "deprecate_until::deprecate_until") {
                         self.replace(u.span(), String::new());
                     }
                 }
@@ -421,11 +335,7 @@ impl Expander<'_> {
                     let mut inner = vec![];
                     for v in &e.variants {
                         let ctor = format!("{}::{}", e.ident, v.ident);
-                        arms.push((
-                            shape(&format!("Self::{}", v.ident), &v.fields),
-                            message(&v.attrs),
-                            ctor,
-                        ));
+                        arms.push((shape(&format!("Self::{}", v.ident), &v.fields), message(&v.attrs), ctor));
                         inner.extend(v.attrs.iter());
                         inner.extend(v.fields.iter().flat_map(|f| f.attrs.iter()));
                     }
@@ -435,8 +345,7 @@ impl Expander<'_> {
                     self.attrs(&s.attrs);
                     let ctor = s.ident.to_string();
                     let arms = vec![(shape("Self", &s.fields), message(&s.attrs), ctor)];
-                    let inner: Vec<&syn::Attribute> =
-                        s.fields.iter().flat_map(|f| f.attrs.iter()).collect();
+                    let inner: Vec<&syn::Attribute> = s.fields.iter().flat_map(|f| f.attrs.iter()).collect();
                     self.error_item(&s.attrs, &s.ident, &s.generics, s.span(), arms, inner);
                 }
                 syn::Item::Fn(f) => self.attrs(&f.attrs),
@@ -491,25 +400,15 @@ fn rs_files(d: &Path, out: &mut Vec<PathBuf>) {
 /// Bir crate'in (`dir`, içinde `Cargo.toml`) proc makrolarını açar. Değişen dosyalar ve açılamayanlar.
 pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let manifest = fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| e.to_string())?;
-    let mut doc: toml::Table = manifest
-        .parse()
-        .map_err(|e: toml::de::Error| e.to_string())?;
-    let has = |n: &str| {
-        doc.get("dependencies")
-            .and_then(|d| d.as_table())
-            .is_some_and(|d| d.contains_key(n))
-    };
+    let mut doc: toml::Table = manifest.parse().map_err(|e: toml::de::Error| e.to_string())?;
+    let has = |n: &str| doc.get("dependencies").and_then(|d| d.as_table()).is_some_and(|d| d.contains_key(n));
     let (thiserror, deprecate_until) = (has("thiserror"), has("deprecate-until"));
     if !thiserror && !deprecate_until {
         return Ok((vec![], vec![]));
     }
     let lib = dir.join("src/lib.rs");
     let no_std = fs::read_to_string(&lib).is_ok_and(|t| t.contains("#![no_std]"));
-    let error_path = if no_std {
-        "::core::error::Error"
-    } else {
-        "::std::error::Error"
-    };
+    let error_path = if no_std { "::core::error::Error" } else { "::std::error::Error" };
     let mut files = vec![];
     rs_files(&dir.join("src"), &mut files);
     files.sort();
@@ -519,15 +418,7 @@ pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), Str
         let Ok(ast) = syn::parse_file(&text) else {
             continue;
         };
-        let mut x = Expander {
-            text: &text,
-            starts: line_starts(&text),
-            edits: vec![],
-            thiserror,
-            deprecate_until,
-            error_path,
-            problems: vec![],
-        };
+        let mut x = Expander { text: &text, starts: line_starts(&text), edits: vec![], thiserror, deprecate_until, error_path, problems: vec![] };
         x.attrs(&ast.attrs);
         x.items(&ast.items);
         problems.extend(x.problems.iter().map(|p| format!("{}: {p}", f.display())));
@@ -561,10 +452,7 @@ pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), Str
     }
     let mut removed = false;
     if let Some(d) = doc.get_mut("dependencies").and_then(|d| d.as_table_mut()) {
-        for (n, code) in [
-            ("thiserror", "thiserror::"),
-            ("deprecate-until", "deprecate_until"),
-        ] {
+        for (n, code) in [("thiserror", "thiserror::"), ("deprecate-until", "deprecate_until")] {
             if d.contains_key(n) && !left.contains(code) {
                 d.remove(n);
                 removed = true;
@@ -577,10 +465,7 @@ pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), Str
             .lines()
             .filter(|l| {
                 let k = l.split('=').next().unwrap_or("").trim();
-                !((k == "thiserror" || k == "deprecate-until")
-                    && !doc["dependencies"]
-                        .as_table()
-                        .is_some_and(|d| d.contains_key(k)))
+                !((k == "thiserror" || k == "deprecate-until") && !doc["dependencies"].as_table().is_some_and(|d| d.contains_key(k)))
             })
             .map(|l| format!("{l}\n"))
             .collect();
@@ -599,11 +484,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("r2r-makro-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("src")).unwrap();
-        fs::write(
-            d.join("Cargo.toml"),
-            "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nthiserror = \"2\"\ndeprecate-until = \"1\"\n",
-        )
-        .unwrap();
+        fs::write(d.join("Cargo.toml"), "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nthiserror = \"2\"\ndeprecate-until = \"1\"\n")
+            .unwrap();
         fs::write(
             d.join("src/lib.rs"),
             r#"use deprecate_until::deprecate_until;
@@ -631,33 +513,18 @@ pub fn eski() {}
         assert_eq!(changed.len(), 2);
         let t = fs::read_to_string(d.join("src/lib.rs")).unwrap();
         assert!(t.contains("#[derive(Debug, PartialEq)]"), "{t}");
-        assert!(
-            t.contains("#[deprecated(since = \"1.0.0\", note = \"yenisini kullan\")]"),
-            "{t}"
-        );
-        assert!(
-            t.contains("impl ::core::convert::From<std::fmt::Error> for E {"),
-            "{t}"
-        );
-        assert!(
-            !t.contains("use thiserror") && !t.contains("#[error"),
-            "{t}"
-        );
+        assert!(t.contains("#[deprecated(since = \"1.0.0\", note = \"yenisini kullan\")]"), "{t}");
+        assert!(t.contains("impl ::core::convert::From<std::fmt::Error> for E {"), "{t}");
+        assert!(!t.contains("use thiserror") && !t.contains("#[error"), "{t}");
         assert!(t.contains("write!(f, \"{} kez\", _0 + 1)"), "{t}");
         let c = fs::read_to_string(d.join("Cargo.toml")).unwrap();
-        assert!(
-            !c.contains("thiserror") && !c.contains("deprecate-until"),
-            "{c}"
-        );
+        assert!(!c.contains("thiserror") && !c.contains("deprecate-until"), "{c}");
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
     fn konum_ve_arguman() {
-        assert_eq!(
-            rename_positional("{0} ve {{0}} {1:?}"),
-            "{_0} ve {{0}} {_1:?}"
-        );
+        assert_eq!(rename_positional("{0} ve {{0}} {1:?}"), "{_0} ve {{0}} {_1:?}");
         assert_eq!(rename_args(".0 + 1"), "_0 + 1");
         assert_eq!(rename_args("self.x"), "self.x");
         assert_eq!(rename_args(".name.len()"), "name.len()");

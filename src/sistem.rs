@@ -50,12 +50,7 @@ pub(crate) fn run(root: &Path, rattle: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
             touched = true;
-            out.push(format!(
-                "{} {}: {} `asm!` sistem çağrısı Rattle'da std sarmalayıcısıyla",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                found.len()
-            ));
+            out.push(format!("{} {}: {} `asm!` sistem çağrısı Rattle'da std sarmalayıcısıyla", c.name, f.strip_prefix(root).unwrap_or(f).display(), found.len()));
         }
         if touched {
             crate::kuresel::ensure_std_for_rattle(&c.dir.join("src/lib.rs"));
@@ -85,11 +80,8 @@ fn raw_wrappers(rattle: &Path) -> HashMap<String, Wrapper> {
         }
         let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
         let Some(params) = rest.split_once('(').and_then(|(_, r)| r.rsplit_once(')')).map(|(p, _)| p) else { continue };
-        let params: Vec<String> = if params.trim().is_empty() {
-            vec![]
-        } else {
-            params.split(',').filter_map(|p| p.split_once(':').map(|(_, ty)| ty.trim().to_string())).collect()
-        };
+        let params: Vec<String> =
+            if params.trim().is_empty() { vec![] } else { params.split(',').filter_map(|p| p.split_once(':').map(|(_, ty)| ty.trim().to_string())).collect() };
         if params.iter().any(|p| !(p == "&mut [u8]" || p == "&[u8]" || ["u32", "u64", "usize", "i32", "i64", "isize"].contains(&p.as_str()))) {
             continue; // yalnız düz sayılar ve bayt dilimleri
         }
@@ -141,12 +133,7 @@ fn twin(func: &syn::ItemFn, wrappers: &HashMap<String, Wrapper>) -> Option<Strin
     let args: Vec<String> = ARGS.iter().take(arity).map(|r| regs.get(*r).cloned()).collect::<Option<_>>()?;
     let sig = quote::ToTokens::to_token_stream(&func.sig).to_string();
     let vis = quote::ToTokens::to_token_stream(&func.vis).to_string();
-    let attrs: String = func
-        .attrs
-        .iter()
-        .filter(|a| !a.path().is_ident("doc"))
-        .map(|a| quote::ToTokens::to_token_stream(a).to_string() + "\n")
-        .collect();
+    let attrs: String = func.attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| quote::ToTokens::to_token_stream(a).to_string() + "\n").collect();
     // Yazmaç argümanlarını sarmalayıcının parametrelerine dağıt.
     let (mut call, mut guards, mut k) = (vec![], vec![], 0);
     for p in &w.params {
@@ -164,11 +151,7 @@ fn twin(func: &syn::ItemFn, wrappers: &HashMap<String, Wrapper>) -> Option<Strin
         }
     }
     let call = format!("::__r2r_std::os::linux::{name}({})", call.join(", "));
-    let body = if guards.is_empty() {
-        format!("unsafe {{ {call} as _ }}")
-    } else {
-        format!("if {} {{ 0 as _ }} else {{ unsafe {{ {call} as _ }} }}", guards.join(" || "))
-    };
+    let body = if guards.is_empty() { format!("unsafe {{ {call} as _ }}") } else { format!("if {} {{ 0 as _ }} else {{ unsafe {{ {call} as _ }} }}", guards.join(" || ")) };
     Some(format!(
         "// rattle-tr: Rattle'da `asm!` yok; aynı sistem çağrısı std'nin sarmalayıcısıyla (rust2rattle).\n\
          #[cfg(all(feature = \"rattle\", not(r2r_rustc)))]\n{attrs}{vis} {sig} {{\n    {body}\n}}"
@@ -240,17 +223,75 @@ pub(crate) fn ensure_check_cfg(manifest: &Path) {
     }
     let add = "\n# rust2rattle: `r2r_rustc`, Rust'taki denetimlerde açılan işaret (Rattle'da kapalı); bkz. rust2rattle `sistem`.\n";
     // `[lints] workspace = true` yanında `[lints.rust]` yazılamaz (manifest bozulur); işaret orada yalnız uyarı verir.
-    let shared = t
-        .parse::<toml::Table>()
-        .ok()
-        .and_then(|d| d.get("lints")?.get("workspace")?.as_bool())
-        .unwrap_or(false);
+    let shared = t.parse::<toml::Table>().ok().and_then(|d| d.get("lints")?.get("workspace")?.as_bool()).unwrap_or(false);
     let nt = if shared || t.contains("[lints.rust]") || t.contains("check-cfg") {
         format!("{t}{add}")
     } else {
         format!("{t}{add}[lints.rust]\nunexpected_cfgs = {{ level = \"warn\", check-cfg = ['cfg(r2r_rustc)'] }}\n")
     };
     let _ = fs::write(manifest, nt);
+}
+
+/// Yalnız yorumdan oluşan `asm!` (`asm!("/*{0}*/", inout(reg) x)`): derleyiciye "x'i bilmiyorsun" diyen
+/// iyileştirme engeli, komut yok; anlamı boş. Rattle'da `asm!` olmadığından o satır Rattle derlemesinde kapanır
+/// (zmij). Rust'taki denetimler (`r2r_rustc`) satırı görmeye devam eder.
+pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
+    let mut crates = Vec::new();
+    find_crates(root, &mut crates);
+    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
+    let mut out = vec![];
+    for c in &crates {
+        let mut files = Vec::new();
+        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut touched = false;
+        for f in files.iter().filter(|f| !is_shell(&f.display().to_string())) {
+            let Ok(text) = fs::read_to_string(f) else { continue };
+            if !text.contains("asm!") {
+                continue;
+            }
+            let mut lines: Vec<String> = text.lines().map(String::from).collect();
+            let mut n = 0;
+            let mut i = 0;
+            while i < lines.len() {
+                let l = lines[i].trim_start();
+                let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
+                let is_barrier = (l.starts_with("asm!(\"/*") || l.starts_with("core::arch::asm!(\"/*"))
+                    && l.split('"').nth(1).is_some_and(|tpl| tpl.trim().starts_with("/*") && tpl.trim().ends_with("*/"))
+                    && l.trim_end().ends_with(");");
+                let prev = if i > 0 { lines[i - 1].trim() } else { "" };
+                if is_barrier && !prev.contains("r2r_rustc") {
+                    lines.insert(i, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))] // rust2rattle: komutsuz `asm!` engeli; Rattle'da `asm!` yok"));
+                    n += 1;
+                    i += 1;
+                }
+                i += 1;
+            }
+            // Bütün `asm!`'ler kapandıysa içe aktarması da (`use core::arch::asm;`).
+            let open_asm = lines.iter().enumerate().filter(|(_, l)| l.contains("asm!(")).any(|(k, _)| k == 0 || !lines[k - 1].contains("r2r_rustc"));
+            if n > 0 && !open_asm {
+                let mut k = 0;
+                while k < lines.len() {
+                    let t = lines[k].trim();
+                    if (t == "use core::arch::asm;" || t == "use std::arch::asm;") && (k == 0 || !lines[k - 1].contains("r2r_rustc")) {
+                        let indent: String = lines[k].chars().take_while(|c| c.is_whitespace()).collect();
+                        lines.insert(k, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
+                        k += 1;
+                    }
+                    k += 1;
+                }
+            }
+            if n > 0 {
+                fs::write(f, lines.join("\n") + "\n").ok();
+                touched = true;
+                out.push(format!("{} {}: {n} komutsuz `asm!` engeli Rattle derlemesinde kapalı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
+            }
+        }
+        if touched {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            ensure_check_cfg(&c.dir.join("Cargo.toml"));
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -297,76 +338,4 @@ unsafe fn getrandom_syscall(buf: *mut u8, buflen: usize, flags: u32) -> isize {
         assert!(t.contains("::__r2r_std::os::linux::getrandom(::core::slice::from_raw_parts_mut((buf) as *mut u8, (buflen) as usize), (flags) as u32)"), "{t}");
         assert!(t.contains("if (buflen) as usize == 0"), "{t}");
     }
-}
-
-/// Yalnız yorumdan oluşan `asm!` (`asm!("/*{0}*/", inout(reg) x)`): derleyiciye "x'i bilmiyorsun" diyen
-/// iyileştirme engeli, komut yok; anlamı boş. Rattle'da `asm!` olmadığından o satır Rattle derlemesinde kapanır
-/// (zmij). Rust'taki denetimler (`r2r_rustc`) satırı görmeye devam eder.
-pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
-    let mut crates = Vec::new();
-    find_crates(root, &mut crates);
-    let crate_dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
-    let mut out = vec![];
-    for c in &crates {
-        let mut files = Vec::new();
-        rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let mut touched = false;
-        for f in files.iter().filter(|f| !is_shell(&f.display().to_string())) {
-            let Ok(text) = fs::read_to_string(f) else { continue };
-            if !text.contains("asm!") {
-                continue;
-            }
-            let mut lines: Vec<String> = text.lines().map(String::from).collect();
-            let mut n = 0;
-            let mut i = 0;
-            while i < lines.len() {
-                let l = lines[i].trim_start();
-                let indent: String = lines[i].chars().take_while(|c| c.is_whitespace()).collect();
-                let is_barrier = (l.starts_with("asm!(\"/*") || l.starts_with("core::arch::asm!(\"/*"))
-                    && l.split('"').nth(1).is_some_and(|tpl| tpl.trim().starts_with("/*") && tpl.trim().ends_with("*/"))
-                    && l.trim_end().ends_with(");");
-                let prev = if i > 0 { lines[i - 1].trim() } else { "" };
-                if is_barrier && !prev.contains("r2r_rustc") {
-                    lines.insert(i, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))] // rust2rattle: komutsuz `asm!` engeli; Rattle'da `asm!` yok"));
-                    n += 1;
-                    i += 1;
-                }
-                i += 1;
-            }
-            // Bütün `asm!`'ler kapandıysa içe aktarması da (`use core::arch::asm;`).
-            let open_asm = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.contains("asm!("))
-                .any(|(k, _)| k == 0 || !lines[k - 1].contains("r2r_rustc"));
-            if n > 0 && !open_asm {
-                let mut k = 0;
-                while k < lines.len() {
-                    let t = lines[k].trim();
-                    if (t == "use core::arch::asm;" || t == "use std::arch::asm;")
-                        && (k == 0 || !lines[k - 1].contains("r2r_rustc"))
-                    {
-                        let indent: String = lines[k].chars().take_while(|c| c.is_whitespace()).collect();
-                        lines.insert(k, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
-                        k += 1;
-                    }
-                    k += 1;
-                }
-            }
-            if n > 0 {
-                fs::write(f, lines.join("\n") + "\n").ok();
-                touched = true;
-                out.push(format!(
-                    "{} {}: {n} komutsuz `asm!` engeli Rattle derlemesinde kapalı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
-            }
-        }
-        if touched {
-            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-            ensure_check_cfg(&c.dir.join("Cargo.toml"));
-        }
-    }
-    out
 }

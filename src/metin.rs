@@ -25,14 +25,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             };
             let dir = f.parent().unwrap_or(&c.dir);
             let read = |p: &str, from_manifest: bool| -> Option<Vec<u8>> {
-                let p = if from_manifest {
-                    c.dir.join(p.trim_start_matches('/'))
-                } else {
-                    dir.join(p)
-                };
-                (fs::metadata(&p).ok()?.len() <= MAX)
-                    .then(|| fs::read(&p).ok())
-                    .flatten()
+                let p = if from_manifest { c.dir.join(p.trim_start_matches('/')) } else { dir.join(p) };
+                (fs::metadata(&p).ok()?.len() <= MAX).then(|| fs::read(&p).ok()).flatten()
             };
             let src = fs::canonicalize(c.dir.join("src")).unwrap_or_default();
             let inside = |p: &str| fs::canonicalize(dir.join(p)).is_ok_and(|p| p.starts_with(&src));
@@ -43,10 +37,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         }
         if n > 0 {
             kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-            out.push(format!(
-                "`{}`: {n} gömülü dosya (`include_str!`/`include_bytes!`) Rattle derlemesinde sabit metin (Rust'ta yine dosyadan)",
-                c.name
-            ));
+            out.push(format!("`{}`: {n} gömülü dosya (`include_str!`/`include_bytes!`) Rattle derlemesinde sabit metin (Rust'ta yine dosyadan)", c.name));
         }
     }
     out
@@ -70,10 +61,7 @@ struct Call {
 impl<'ast> Visit<'ast> for Finder {
     fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
         let before = self.in_test;
-        self.in_test |= m
-            .attrs
-            .iter()
-            .any(|a| a.path().is_ident("cfg") && quote_tokens(a).contains("test"));
+        self.in_test |= m.attrs.iter().any(|a| a.path().is_ident("cfg") && quote_tokens(a).contains("test"));
         self.depth += 1;
         visit::visit_item_mod(self, m);
         self.depth -= 1;
@@ -88,13 +76,7 @@ impl<'ast> Visit<'ast> for Finder {
                 syn::MacroDelimiter::Bracket(d) => d.span.close(),
             };
             let r = e.mac.path.span().byte_range().start..end.byte_range().end;
-            self.found.push(Call {
-                at: r,
-                args: e.mac.tokens.clone(),
-                depth: self.depth,
-                bytes: name == "include_bytes",
-                test: self.in_test,
-            });
+            self.found.push(Call { at: r, args: e.mac.tokens.clone(), depth: self.depth, bytes: name == "include_bytes", test: self.in_test });
         }
     }
 }
@@ -108,19 +90,12 @@ fn target(args: &proc_macro2::TokenStream) -> Option<(String, bool)> {
     if !m.path.is_ident("concat") {
         return None;
     }
-    let args = m
-        .parse_body_with(
-            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
-        )
-        .ok()?;
+    let args = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated).ok()?;
     let mut args = args.iter();
-    let (Some(syn::Expr::Macro(dir)), Some(syn::Expr::Lit(p)), None) =
-        (args.next(), args.next(), args.next())
-    else {
+    let (Some(syn::Expr::Macro(dir)), Some(syn::Expr::Lit(p)), None) = (args.next(), args.next(), args.next()) else {
         return None;
     };
-    let dir = dir.mac.path.is_ident("env")
-        && dir.mac.tokens.to_string().trim_end_matches([',', ' ']) == "\"CARGO_MANIFEST_DIR\"";
+    let dir = dir.mac.path.is_ident("env") && dir.mac.tokens.to_string().trim_end_matches([',', ' ']) == "\"CARGO_MANIFEST_DIR\"";
     match &p.lit {
         syn::Lit::Str(p) if dir => Some((p.value(), true)),
         _ => None,
@@ -128,20 +103,12 @@ fn target(args: &proc_macro2::TokenStream) -> Option<(String, bool)> {
 }
 
 /// Yeni metin ve kaç dosyanın yazıldığı.
-fn rewrite(
-    text: &str,
-    read: &dyn Fn(&str, bool) -> Option<Vec<u8>>,
-    inside: &dyn Fn(&str) -> bool,
-) -> Option<(String, usize)> {
+fn rewrite(text: &str, read: &dyn Fn(&str, bool) -> Option<Vec<u8>>, inside: &dyn Fn(&str) -> bool) -> Option<(String, usize)> {
     if !text.contains("include_str!") && !text.contains("include_bytes!") {
         return None;
     }
     let ast = syn::parse_file(text).ok()?;
-    let mut v = Finder {
-        depth: 0,
-        in_test: false,
-        found: vec![],
-    };
+    let mut v = Finder { depth: 0, in_test: false, found: vec![] };
     v.visit_file(&ast);
     let mut names: Vec<(String, bool)> = vec![];
     let (mut edits, mut consts) = (vec![], String::new());
@@ -220,7 +187,11 @@ fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
                 let at = s.span().byte_range();
                 let (attrs, vis, id) = (s.attrs.iter().map(quote_tokens).collect::<Vec<_>>().join("\n"), quote::ToTokens::to_token_stream(&s.vis), &s.ident);
                 let call = quote::ToTokens::to_token_stream(&p.path).to_string().replace(' ', "").replace(&n, &n.to_lowercase());
-                self.statics.push((n, at, format!("{attrs}\n#[cfg(feature = \"rattle\")]\n{vis} static {id}: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {call}());\n")));
+                self.statics.push((
+                    n,
+                    at,
+                    format!("{attrs}\n#[cfg(feature = \"rattle\")]\n{vis} static {id}: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {call}());\n"),
+                ));
             } else {
                 let before = std::mem::take(&mut self.body);
                 visit::visit_item_static(self, s);
@@ -277,9 +248,9 @@ fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
         }
         let low = n.to_lowercase();
         // Rust'taki ikiz (`not(feature = "rattle")`) dosyayı okur; uzunluk Rattle'dakinden bilinir.
-        let long = ast.items.iter().any(|o| {
-            matches!(o, syn::Item::Const(o) if o.ident == c.ident && matches!(&*o.expr, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value().len() > PART))
-        });
+        let long = ast.items.iter().any(
+            |o| matches!(o, syn::Item::Const(o) if o.ident == c.ident && matches!(&*o.expr, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value().len() > PART)),
+        );
         if !long {
             continue;
         }
@@ -337,9 +308,7 @@ mod tests {
         assert!(new.contains("{ super::__R2R_METIN_1 }"));
         assert!(new.contains("const Y: &str = include_str!(\"yok\");"));
         assert!(new.contains("const T: &str = include_str!(\"t\");"));
-        assert!(new.contains(
-            "#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_0: &str = include_str!(\"a.txt\");"
-        ));
+        assert!(new.contains("#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_0: &str = include_str!(\"a.txt\");"));
         assert!(new.contains("const __R2R_METIN_0: &str = \"a.txt \\\"false\\\"\\n\";"));
         assert!(new.contains("const __R2R_METIN_1: &str = \"/b \\\"true\\\"\\n\";"));
         assert!(syn::parse_file(&new).is_ok());
@@ -356,7 +325,9 @@ mod tests {
     #[test]
     fn uzun_metin_parcalanir() {
         let long = "ş".repeat(9000);
-        let src = format!("static T: &str = __R2R_METIN_0;\nfn f() -> usize {{ __R2R_METIN_0.len() }}\nfn g() -> usize {{ __R2R_METIN_1.len() }}\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_0: &str = include_str!(\"a.txt\");\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_0: &str = {long:?};\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_1: &str = include_str!(\"b\");\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_1: &str = \"kisa\";\n");
+        let src = format!(
+            "static T: &str = __R2R_METIN_0;\nfn f() -> usize {{ __R2R_METIN_0.len() }}\nfn g() -> usize {{ __R2R_METIN_1.len() }}\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_0: &str = include_str!(\"a.txt\");\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_0: &str = {long:?};\n#[cfg(not(feature = \"rattle\"))]\nconst __R2R_METIN_1: &str = include_str!(\"b\");\n#[cfg(feature = \"rattle\")]\nconst __R2R_METIN_1: &str = \"kisa\";\n"
+        );
         let new = crate::soyut::apply(&src, long_texts(&src));
         assert!(syn::parse_file(&new).is_ok(), "{new}");
         assert!(new.contains("static T: std::sync::LazyLock<&'static str>") && new.contains("static T: &str = include_str!(\"a.txt\");"), "{}", &new[..600]);

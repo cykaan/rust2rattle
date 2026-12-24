@@ -35,12 +35,7 @@ struct Info {
     checked: Vec<String>,
 }
 
-pub(crate) fn run(
-    root: &Path,
-    rattle: &Path,
-    available: &HashSet<String>,
-    thin: bool,
-) -> Result<(), String> {
+pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin: bool) -> Result<(), String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     // Rust'taki bütün denetimler `r2r_rustc` işaretiyle: Rattle'a özgü kod (std'nin sistem çağrısı sarmalayıcıları gibi,
     // Rust'ta yok) yalnız Rattle'da derlenir; Rust aynı yerde asıl kodu görür. Rattle bu işareti tanımaz, kapalı sayar.
@@ -56,10 +51,7 @@ pub(crate) fn run(
     let rattle = std::path::absolute(rattle).map_err(|e| format!("{}: {e}", rattle.display()))?;
     let module_dir = rattle.join("rattle");
     if !module_dir.join("MODULE.bazel").exists() {
-        return Err(format!(
-            "{}: Rattle deposu değil (rattle/MODULE.bazel yok)",
-            rattle.display()
-        ));
+        return Err(format!("{}: Rattle deposu değil (rattle/MODULE.bazel yok)", rattle.display()));
     }
     // rattle-tr'nin `kutuphaneler/` klasöründe Rattle'a çevrilmiş kütüphaneler: kodları kabuğa gitmez.
     let ported: HashSet<String> = fs::read_dir(rattle.join("kutuphaneler"))
@@ -84,11 +76,7 @@ pub(crate) fn run(
     for c in &all {
         let (changed, problems) = crate::makro::expand_crate(&c.dir)?;
         if changed.iter().any(|f| f.ends_with(".rs")) {
-            gated.push(format!(
-                "`{}`: proc makrolar ({}) düz Rust'a açıldı",
-                c.name,
-                crate::makro::EXPANDED.join(", ")
-            ));
+            gated.push(format!("`{}`: proc makrolar ({}) düz Rust'a açıldı", c.name, crate::makro::EXPANDED.join(", ")));
         }
         gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
         // clap kayıttaysa komut satırı kodu da Rattle'a girer; değilse kabukta kalır, türetmeye dokunulmaz.
@@ -109,11 +97,7 @@ pub(crate) fn run(
         match crate::turet::expand_serde(&root, &c.dir, &c.pkg) {
             Ok((changed, problems)) => {
                 if !changed.is_empty() {
-                    gated.push(format!(
-                        "`{}`: serde türetmeleri (`Serialize`/`Deserialize`) düz Rust'a açıldı ({} dosya)",
-                        c.name,
-                        changed.len()
-                    ));
+                    gated.push(format!("`{}`: serde türetmeleri (`Serialize`/`Deserialize`) düz Rust'a açıldı ({} dosya)", c.name, changed.len()));
                 }
                 gated.extend(problems.into_iter().map(|p| format!("açılamadı: {p}")));
             }
@@ -132,11 +116,7 @@ pub(crate) fn run(
     gated.extend(crate::betik::inline_includes(&root));
     // Testleri kabuklamadan önce de derlenmeyen crate'ler (ör. lazy_static: `#![deny(warnings)]` ile yeni
     // Rust'ın bir uyarısı): sonraki denetimde kabuklama suçlanmasın, yalnız kütüphane denetlensin.
-    let tests_broken_before: HashSet<String> = all
-        .iter()
-        .filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"]))
-        .map(|c| c.pkg.clone())
-        .collect();
+    let tests_broken_before: HashSet<String> = all.iter().filter(|c| !cargo_ok(&root, &c.pkg, &["--tests"])).map(|c| c.pkg.clone()).collect();
     let _ = crate::sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).filter(|p| !tests_broken_before.contains(p)).collect());
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::drop_doc_includes(&root));
@@ -216,6 +196,7 @@ pub(crate) fn run(
     gated.extend(crate::gercek::run(&root));
     gated.extend(crate::yerel::run(&root));
     gated.extend(crate::metinsi::run(&root));
+    gated.extend(crate::denetimli::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
     gated.extend(crate::metin::split_long(&root));
@@ -253,22 +234,8 @@ pub(crate) fn run(
     eprintln!("4/6 Rattle'a girecek crate'ler");
     let mut crates = Vec::new();
     find_crates(&root, &mut crates);
-    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or_default();
-    let mut infos: Vec<Info> = crates
-        .iter()
-        .map(|c| {
-            info(
-                c,
-                &root,
-                &workspace,
-                findings.get(&c.name).copied(),
-                &rattle,
-            )
-        })
-        .collect();
+    let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+    let mut infos: Vec<Info> = crates.iter().map(|c| info(c, &root, &workspace, findings.get(&c.name).copied(), &rattle)).collect();
     infos.sort_by(|a, b| a.rel.cmp(&b.rel));
     exclude_dependents(&mut infos);
 
@@ -286,8 +253,7 @@ pub(crate) fn run(
             match kopru::bridge(f) {
                 Ok(b) => {
                     i.bridged = true;
-                    i.hand
-                        .extend(b.hand.into_iter().map(|h| format!("kopru_{}: {h}", b.id)));
+                    i.hand.extend(b.hand.into_iter().map(|h| format!("kopru_{}: {h}", b.id)));
                 }
                 Err(e) if e.contains("modül olarak bulunamadı") => {}
                 Err(e) => {
@@ -301,30 +267,20 @@ pub(crate) fn run(
         }
         let mut runs = vec![vec![]];
         if i.bridged {
-            let missing: HashSet<String> = all
-                .iter()
-                .find(|c| c.dir == i.dir)
-                .map(|c| c.external.difference(available).cloned().collect())
-                .unwrap_or_default();
+            let missing: HashSet<String> = all.iter().find(|c| c.dir == i.dir).map(|c| c.external.difference(available).cloned().collect()).unwrap_or_default();
             kopru::gate_left_imports(&i.dir, &missing);
             runs.push(vec!["--features", "kopru-dene"]);
         } else if has_rattle_feature(&i.dir) {
             // Rattle'da kapatılan dilim uygulamaları olmadan da derlenmeli: kendi kullanımları gömülür.
             let n = inline_index_uses(&root, &i.pkg, &templates);
             if n > 0 {
-                i.checked.push(format!(
-                    "{n} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi"
-                ));
+                i.checked.push(format!("{n} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi"));
             }
             runs.push(vec!["--features", "rattle"]);
         }
         // Rattle'ın göreceği özellik listesiyle (BUILD'deki) sınama: varsayılan özellikler Rattle'da başka olabilir
         // (hashbrown'da `allocator-api2` yok). Bu listeyle derlenmeyen yalnız-test öğeleri Rattle'da kapanır.
-        let rattle_list = if !i.bridged && has_rattle_feature(&i.dir) {
-            rattle_feature_names(i, &rattle.join("kutuphaneler"))
-        } else {
-            vec![]
-        };
+        let rattle_list = if !i.bridged && has_rattle_feature(&i.dir) { rattle_feature_names(i, &rattle.join("kutuphaneler")) } else { vec![] };
         let rattle_list_arg = rattle_list.join(",");
         if !rattle_list.is_empty() {
             let closed = crate::kismi::gate_test_errors(&root, &i.pkg, &["--no-default-features", "--features", &rattle_list_arg]);
@@ -340,9 +296,7 @@ pub(crate) fn run(
         }
         let tests_too = !tests_broken_before.contains(&i.pkg);
         if !tests_too {
-            i.checked.push(
-                "testleri kabuklamadan önce de derlenmiyordu: yalnız kütüphane denetlendi".into(),
-            );
+            i.checked.push("testleri kabuklamadan önce de derlenmiyordu: yalnız kütüphane denetlendi".into());
         }
         for extra in runs {
             // Programda `rattle` özelliğiyle yalnız kütüphane denenir (`main.rs` Rattle'a girmez).
@@ -368,13 +322,8 @@ pub(crate) fn run(
                     }
                 }
             }
-            let what = if extra.is_empty() {
-                "cargo check".to_string()
-            } else {
-                format!("cargo check {}", extra.join(" "))
-            };
-            i.checked
-                .push(format!("{what}: {}", if ok { "geçti" } else { "HATA" }));
+            let what = if extra.is_empty() { "cargo check".to_string() } else { format!("cargo check {}", extra.join(" ")) };
+            i.checked.push(format!("{what}: {}", if ok { "geçti" } else { "HATA" }));
             if !ok && i.out.is_none() {
                 i.out = Some(if extra.is_empty() {
                     "kabuklamadan sonra derlenmedi".into()
@@ -382,10 +331,7 @@ pub(crate) fn run(
                     if extra.contains(&"rattle") {
                         "`rattle` özelliğiyle Rust'ta derlenmedi (Rattle'da kapatılan bir öğeyi crate kendisi kullanıyor)".into()
                     } else {
-                        format!(
-                            "köprü Rust'ta denenirken derlenmedi ({} öğe elle yazılmalı)",
-                            i.hand.len()
-                        )
+                        format!("köprü Rust'ta denenirken derlenmedi ({} öğe elle yazılmalı)", i.hand.len())
                     }
                 });
             }
@@ -395,10 +341,7 @@ pub(crate) fn run(
     gated.extend(crate::program::settle_rattle_main(&root));
     for i in infos.iter_mut().filter(|i| i.out.is_none() && crate::program::is_program(&i.dir)) {
         let (inside, total) = crate::program::core_lines(&i.dir);
-        i.checked.push(format!(
-            "çekirdek: fonksiyon satırlarının %{}'i Rattle'da ({inside}/{total})",
-            inside * 100 / total.max(1)
-        ));
+        i.checked.push(format!("çekirdek: fonksiyon satırlarının %{}'i Rattle'da ({inside}/{total})", inside * 100 / total.max(1)));
     }
     gated.extend(crate::bagla::run(&root));
 
@@ -411,19 +354,11 @@ pub(crate) fn run(
 /// Rattle'a girmeyen bir crate'e bağlı olan da giremez.
 fn exclude_dependents(infos: &mut [Info]) {
     loop {
-        let outs: HashSet<String> = infos
-            .iter()
-            .filter(|i| i.out.is_some())
-            .map(|i| i.name.clone())
-            .collect();
+        let outs: HashSet<String> = infos.iter().filter(|i| i.out.is_some()).map(|i| i.name.clone()).collect();
         let known: HashSet<String> = infos.iter().map(|i| i.name.clone()).collect();
         let mut changed = false;
         for i in infos.iter_mut().filter(|i| i.out.is_none()) {
-            if let Some(d) = i
-                .path_deps
-                .iter()
-                .find(|d| outs.contains(*d) || !known.contains(*d))
-            {
+            if let Some(d) = i.path_deps.iter().find(|d| outs.contains(*d) || !known.contains(*d)) {
                 i.out = Some(format!("`{d}`'e bağlı, o Rattle'a girmiyor"));
                 changed = true;
             }
@@ -434,21 +369,9 @@ fn exclude_dependents(infos: &mut [Info]) {
     }
 }
 
-fn info(
-    c: &Crate,
-    root: &Path,
-    workspace: &toml::Table,
-    blockers: Option<usize>,
-    rattle: &Path,
-) -> Info {
-    let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or_default();
-    let ws_deps = workspace
-        .get("workspace")
-        .and_then(|w| w.get("dependencies"))
-        .and_then(|d| d.as_table());
+fn info(c: &Crate, root: &Path, workspace: &toml::Table, blockers: Option<usize>, rattle: &Path) -> Info {
+    let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
+    let ws_deps = workspace.get("workspace").and_then(|w| w.get("dependencies")).and_then(|d| d.as_table());
     let mut path_deps = vec![];
     let mut ext = vec![];
     let mut tables = vec![];
@@ -456,10 +379,7 @@ fn info(
         tables.push(t);
     }
     if let Some(t) = doc.get("target").and_then(|t| t.as_table()) {
-        tables.extend(
-            t.values()
-                .filter_map(|c| c.get("dependencies").and_then(|d| d.as_table())),
-        );
+        tables.extend(t.values().filter_map(|c| c.get("dependencies").and_then(|d| d.as_table())));
     }
     for t in tables {
         for (key, spec) in t {
@@ -470,11 +390,7 @@ fn info(
                 let extra = spec.get("features").cloned();
                 spec = w.clone();
                 if let (Some(toml::Value::Array(f)), Some(t)) = (extra, spec.as_table_mut()) {
-                    let mut all = t
-                        .get("features")
-                        .and_then(|x| x.as_array())
-                        .cloned()
-                        .unwrap_or_default();
+                    let mut all = t.get("features").and_then(|x| x.as_array()).cloned().unwrap_or_default();
                     all.extend(f);
                     t.insert("features".into(), toml::Value::Array(all));
                 }
@@ -486,109 +402,50 @@ fn info(
             }
             let version = match &spec {
                 toml::Value::String(v) => v.clone(),
-                _ => spec
-                    .get("version")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("*")
-                    .to_string(),
+                _ => spec.get("version").and_then(|v| v.as_str()).unwrap_or("*").to_string(),
             };
             ext.push(Ext {
                 key: key.replace('-', "_"),
-                package: spec
-                    .get("package")
-                    .and_then(|p| p.as_str())
-                    .unwrap_or(key)
-                    .to_string(),
+                package: spec.get("package").and_then(|p| p.as_str()).unwrap_or(key).to_string(),
                 version,
-                default_features: spec
-                    .get("default-features")
-                    .and_then(|d| d.as_bool())
-                    .unwrap_or(true),
-                features: spec
-                    .get("features")
-                    .and_then(|f| f.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_str().map(String::from))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                default_features: spec.get("default-features").and_then(|d| d.as_bool()).unwrap_or(true),
+                features: spec.get("features").and_then(|f| f.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             });
         }
     }
     let package = doc.get("package");
     let edition = match package.and_then(|p| p.get("edition")) {
         Some(toml::Value::String(e)) => e.clone(),
-        Some(t) if t.get("workspace").is_some() => workspace
-            .get("workspace")
-            .and_then(|w| w.get("package"))
-            .and_then(|p| p.get("edition"))
-            .and_then(|e| e.as_str())
-            .unwrap_or("2021")
-            .to_string(),
+        Some(t) if t.get("workspace").is_some() => {
+            workspace.get("workspace").and_then(|w| w.get("package")).and_then(|p| p.get("edition")).and_then(|e| e.as_str()).unwrap_or("2021").to_string()
+        }
         _ => "2021".into(),
     };
     let lib = doc.get("lib");
-    let types: Vec<String> = lib
-        .and_then(|l| l.get("crate-type"))
-        .and_then(|t| t.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
+    let types: Vec<String> =
+        lib.and_then(|l| l.get("crate-type")).and_then(|t| t.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
     let out = if !c.dir.join("src/lib.rs").exists() {
         Some("kütüphane değil (src/lib.rs yok); Rattle'a şimdilik kütüphaneler giriyor".into())
-    } else if lib
-        .and_then(|l| l.get("proc-macro"))
-        .and_then(|p| p.as_bool())
-        == Some(true)
-    {
+    } else if lib.and_then(|l| l.get("proc-macro")).and_then(|p| p.as_bool()) == Some(true) {
         Some("procedural macro: Rattle'da yok".into())
     } else if !types.is_empty() && !types.iter().any(|t| t == "lib" || t == "rlib") {
-        Some(format!(
-            "yalnız {} olarak derleniyor (tarayıcı ya da C kütüphanesi)",
-            types.join(", ")
-        ))
+        Some(format!("yalnız {} olarak derleniyor (tarayıcı ya da C kütüphanesi)", types.join(", ")))
     } else if let Some(e) = ext.iter().find(|e| {
         let d = rattle.join("kutuphaneler").join(&e.package);
         d.is_dir() && !d.join("BUILD.bazel").exists()
     }) {
-        Some(format!(
-            "`{}` Rattle'a çevrildi ama henüz Rattle'da derlenmedi (rattle-tr kutuphaneler/{0}, BUILD.bazel yok)",
-            e.package
-        ))
+        Some(format!("`{}` Rattle'a çevrildi ama henüz Rattle'da derlenmedi (rattle-tr kutuphaneler/{0}, BUILD.bazel yok)", e.package))
     } else if c.web {
         Some("tarayıcıya yazılmış (web-sys / wasm-bindgen): Rust'ta kalır".into())
     } else {
         match blockers {
             Some(0) => None,
-            Some(n) => Some(format!(
-                "uyum denetiminde {n} engel (`rust2rattle check` ayrıntıyı verir)"
-            )),
+            Some(n) => Some(format!("uyum denetiminde {n} engel (`rust2rattle check` ayrıntıyı verir)")),
             None => Some("uyum denetimi okuyamadı".into()),
         }
     };
-    let rel = c
-        .dir
-        .strip_prefix(root)
-        .unwrap_or(&c.dir)
-        .to_string_lossy()
-        .replace('\\', "/");
-    Info {
-        name: c.name.clone(),
-        pkg: c.pkg.clone(),
-        dir: c.dir.clone(),
-        rel,
-        edition,
-        path_deps,
-        ext,
-        out,
-        bridged: false,
-        hand: vec![],
-        checked: vec![],
-    }
+    let rel = c.dir.strip_prefix(root).unwrap_or(&c.dir).to_string_lossy().replace('\\', "/");
+    Info { name: c.name.clone(), pkg: c.pkg.clone(), dir: c.dir.clone(), rel, edition, path_deps, ext, out, bridged: false, hand: vec![], checked: vec![] }
 }
 
 /// Dosyayı yazar; elle yazılmış (işaretsiz) bir dosyanın üstüne yazmaz.
@@ -643,17 +500,9 @@ fn gate_slice_impls(root: &Path) -> (Vec<String>, HashMap<String, String>) {
                     _ => false,
                 };
                 let Some((_, t, _)) = &i.trait_ else { continue };
-                let name = t
-                    .segments
-                    .last()
-                    .map(|s| s.ident.to_string())
-                    .unwrap_or_default();
+                let name = t.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
                 let assoc = i.items.iter().any(|x| matches!(x, syn::ImplItem::Type(_)));
-                let already = i.attrs.iter().any(|a| {
-                    quote_tokens(a)
-                        .replace(' ', "")
-                        .contains("feature=\"rattle\"")
-                });
+                let already = i.attrs.iter().any(|a| quote_tokens(a).replace(' ', "").contains("feature=\"rattle\""));
                 if on_slice && !already && (assoc || !own.contains(&name)) {
                     if let Some((ty, tpl)) = index_template(i) {
                         templates.entry(ty).or_insert(tpl);
@@ -665,9 +514,7 @@ fn gate_slice_impls(root: &Path) -> (Vec<String>, HashMap<String, String>) {
                         c.name,
                         f.strip_prefix(root).unwrap_or(f).display(),
                         at,
-                        quote::ToTokens::to_token_stream(&*i.self_ty)
-                            .to_string()
-                            .replace(' ', "")
+                        quote::ToTokens::to_token_stream(&*i.self_ty).to_string().replace(' ', "")
                     ));
                 }
             }
@@ -676,14 +523,8 @@ fn gate_slice_impls(root: &Path) -> (Vec<String>, HashMap<String, String>) {
             }
             let mut ls: Vec<String> = text.lines().map(String::from).collect();
             for at in lines.into_iter().rev() {
-                let indent: String = ls[at - 1]
-                    .chars()
-                    .take_while(|c| c.is_whitespace())
-                    .collect();
-                ls.insert(
-                    at - 1,
-                    format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle dilime/str'ye bu trait'i henüz uygulamıyor"),
-                );
+                let indent: String = ls[at - 1].chars().take_while(|c| c.is_whitespace()).collect();
+                ls.insert(at - 1, format!("{indent}#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle dilime/str'ye bu trait'i henüz uygulamıyor"));
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
             touched = true;
@@ -706,9 +547,7 @@ fn index_template(i: &syn::ItemImpl) -> Option<(String, String)> {
     let syn::GenericArgument::Type(ty) = a.args.first()? else {
         return None;
     };
-    let ty = quote::ToTokens::to_token_stream(ty)
-        .to_string()
-        .replace(' ', "");
+    let ty = quote::ToTokens::to_token_stream(ty).to_string().replace(' ', "");
     let f = i.items.iter().find_map(|x| match x {
         syn::ImplItem::Fn(f) if f.sig.ident == "index" || f.sig.ident == "index_mut" => Some(f),
         _ => None,
@@ -730,14 +569,7 @@ fn index_template(i: &syn::ItemImpl) -> Option<(String, String)> {
     let syn::Expr::Index(ix) = e else { return None };
     let range = quote::ToTokens::to_token_stream(&*ix.index).to_string();
     // Belirteç dizisinde parametre adını yer tutucuyla değiştir (yalnız tam belirteçler).
-    let tpl = range
-        .split(' ')
-        .map(|t| if t == param { "{}" } else { t })
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace(" . ", ".")
-        .replace(" .. ", "..")
-        .replace(" ..= ", "..=");
+    let tpl = range.split(' ').map(|t| if t == param { "{}" } else { t }).collect::<Vec<_>>().join(" ").replace(" . ", ".").replace(" .. ", "..").replace(" ..= ", "..=");
     Some((ty, tpl))
 }
 
@@ -747,22 +579,11 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
     let mut done = 0;
     let spec = crate::pkg_spec(root, pkg);
     for _ in 0..6 {
-        let out = std::process::Command::new(
-            std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
-        )
-        .args([
-            "check",
-            "-q",
-            "--tests",
-            "--message-format=json",
-            "-p",
-            &spec,
-            "--features",
-            "rattle",
-        ])
-        .current_dir(root)
-        .stderr(std::process::Stdio::null())
-        .output();
+        let out = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["check", "-q", "--tests", "--message-format=json", "-p", &spec, "--features", "rattle"])
+            .current_dir(root)
+            .stderr(std::process::Stdio::null())
+            .output();
         let Ok(out) = out else { break };
         let mut edits: BTreeMap<PathBuf, Vec<(usize, usize, String)>> = BTreeMap::new();
         for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -771,38 +592,23 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
             };
             let Some(m) = v.get("message") else { continue };
             let text = m.get("message").and_then(|x| x.as_str()).unwrap_or("");
-            let Some(ty) = text
-                .split("cannot be indexed by `")
-                .nth(1)
-                .and_then(|t| t.split('`').next())
-            else {
+            let Some(ty) = text.split("cannot be indexed by `").nth(1).and_then(|t| t.split('`').next()) else {
                 continue;
             };
             // Hata tipi yoluyla yazabilir (`search::Span`); şablon kısa adla kayıtlı.
             let ty = ty.replace(' ', "");
-            let Some(tpl) = templates
-                .get(&ty)
-                .or_else(|| templates.get(ty.rsplit("::").next().unwrap_or(&ty)))
+            let Some(tpl) = templates.get(&ty).or_else(|| templates.get(ty.rsplit("::").next().unwrap_or(&ty))) else {
+                continue;
+            };
+            let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| s.iter().find(|x| x.get("is_primary") == Some(&serde_json::Value::Bool(true)))) else {
+                continue;
+            };
+            let (Some(file), Some(a), Some(b)) =
+                (span.get("file_name").and_then(|x| x.as_str()), span.get("byte_start").and_then(|x| x.as_u64()), span.get("byte_end").and_then(|x| x.as_u64()))
             else {
                 continue;
             };
-            let Some(span) = m.get("spans").and_then(|s| s.as_array()).and_then(|s| {
-                s.iter()
-                    .find(|x| x.get("is_primary") == Some(&serde_json::Value::Bool(true)))
-            }) else {
-                continue;
-            };
-            let (Some(file), Some(a), Some(b)) = (
-                span.get("file_name").and_then(|x| x.as_str()),
-                span.get("byte_start").and_then(|x| x.as_u64()),
-                span.get("byte_end").and_then(|x| x.as_u64()),
-            ) else {
-                continue;
-            };
-            edits
-                .entry(root.join(file))
-                .or_default()
-                .push((a as usize, b as usize, tpl.clone()));
+            edits.entry(root.join(file)).or_default().push((a as usize, b as usize, tpl.clone()));
         }
         if edits.is_empty() {
             break;
@@ -815,9 +621,7 @@ fn inline_index_uses(root: &Path, pkg: &str, templates: &HashMap<String, String>
             es.dedup();
             for (a, b, tpl) in es.into_iter().rev() {
                 let expr = t[a..b].to_string();
-                let simple = expr
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+                let simple = expr.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
                 let expr = if simple { expr } else { format!("({expr})") };
                 t.replace_range(a..b, &tpl.replace("{}", &expr));
                 done += 1;
@@ -842,10 +646,8 @@ pub(crate) static FEATURES: std::sync::OnceLock<(PathBuf, bool, Vec<String>)> = 
 /// `set_boxed_logger`'ı) hiç derlenmeden "geçti" sayılır.
 pub(crate) fn chosen_feature_args(root: &Path, pkg: &str) -> Vec<String> {
     let Some((r, no_default, extra)) = FEATURES.get() else { return vec![] };
-    let root_pkg = fs::read_to_string(root.join("Cargo.toml"))
-        .ok()
-        .and_then(|m| m.parse::<toml::Table>().ok())
-        .and_then(|t| Some(t.get("package")?.get("name")?.as_str()?.to_string()));
+    let root_pkg =
+        fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()).and_then(|t| Some(t.get("package")?.get("name")?.as_str()?.to_string()));
     if !fs::canonicalize(root).is_ok_and(|d| &d == r) || root_pkg.as_deref() != Some(pkg) {
         return vec![];
     }
@@ -861,32 +663,20 @@ pub(crate) fn chosen_feature_args(root: &Path, pkg: &str) -> Vec<String> {
 }
 
 pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, HashSet<String>) {
-    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|m| m.parse::<toml::Table>().ok())
-    else {
+    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()) else {
         return (vec![], HashSet::new(), HashSet::new());
     };
     // isteğe bağlı bağımlılık: anahtar → paket adı
     // `[dependencies]` ve hedefe özel `[target.'cfg(..)'.dependencies]` (hashbrown'ın `cfg(any())` serde'si).
     let mut dep_tables: Vec<&toml::Table> = doc.get("dependencies").and_then(|d| d.as_table()).into_iter().collect();
     if let Some(targets) = doc.get("target").and_then(|t| t.as_table()) {
-        dep_tables.extend(
-            targets
-                .values()
-                .filter_map(|v| v.get("dependencies").and_then(|d| d.as_table())),
-        );
+        dep_tables.extend(targets.values().filter_map(|v| v.get("dependencies").and_then(|d| d.as_table())));
     }
     let optional: HashMap<String, String> = dep_tables
         .iter()
         .flat_map(|t| t.iter())
         .filter(|(_, v)| v.get("optional").and_then(|o| o.as_bool()) == Some(true))
-        .map(|(k, v)| {
-            (
-                k.clone(),
-                v.get("package").and_then(|p| p.as_str()).unwrap_or(k).to_string(),
-            )
-        })
+        .map(|(k, v)| (k.clone(), v.get("package").and_then(|p| p.as_str()).unwrap_or(k).to_string()))
         .collect();
     let table = doc.get("features").and_then(|f| f.as_table());
     // Yalnız işlemciye özgü komut modülünü açan özellik Rattle'da açılmaz (base64'ün `simd-unsafe`'i).
@@ -946,16 +736,14 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
 
 /// `cargo check -q -p <ad@sürüm> <ekler>` geçti mi.
 pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
-    std::process::Command::new(
-        std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()),
-    )
-    .args(["check", "-q", "-p", &crate::pkg_spec(root, pkg)])
-    .args(extra)
-    .current_dir(root)
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .status()
-    .is_ok_and(|s| s.success())
+    std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+        .args(["check", "-q", "-p", &crate::pkg_spec(root, pkg)])
+        .args(extra)
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// Rattle'da açık kalan bir `#[test]` var mı: hepsi kapandıysa (syn) test hedefi "has no tests" ile düşer.
@@ -983,10 +771,7 @@ mod open_tests {
 }
 
 fn has_rattle_feature(dir: &Path) -> bool {
-    fs::read_to_string(dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|m| m.parse::<toml::Table>().ok())
-        .is_some_and(|d| d.get("features").and_then(|f| f.get("rattle")).is_some())
+    fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()).is_some_and(|d| d.get("features").and_then(|f| f.get("rattle")).is_some())
 }
 
 /// Crate ya da altındaki bir crate köprüden yabancı kod çağırıyor mu.
@@ -1014,13 +799,7 @@ fn list(items: &[String]) -> String {
     if items.is_empty() {
         return "[]".into();
     }
-    format!(
-        "[\n{}    ]",
-        items
-            .iter()
-            .map(|i| format!("        \"{i}\",\n"))
-            .collect::<String>()
-    )
+    format!("[\n{}    ]", items.iter().map(|i| format!("        \"{i}\",\n")).collect::<String>())
 }
 
 fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, String> {
@@ -1032,8 +811,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
     let by_name: HashMap<&str, &Info> = ins.iter().map(|i| (i.name.as_str(), *i)).collect();
 
     // Rattle'ın kendi ayarları: rules_rust sürümü, Rust derleyicisi, Bazel sürümü.
-    let rattle_module =
-        fs::read_to_string(module_dir.join("MODULE.bazel")).map_err(|e| e.to_string())?;
+    let rattle_module = fs::read_to_string(module_dir.join("MODULE.bazel")).map_err(|e| e.to_string())?;
     let rules_rust = rattle_module
         .lines()
         .find(|l| l.contains("name = \"rules_rust\"") && l.contains("version"))
@@ -1041,13 +819,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         .and_then(|v| v.split('"').next())
         .unwrap_or("0.74.0")
         .to_string();
-    let toolchain = match (
-        rattle_module.find("rust = use_extension("),
-        rattle_module.find("use_repo(rust, \"rust_toolchains\")"),
-    ) {
-        (Some(a), Some(b)) if a < b => {
-            rattle_module[a..b].to_string() + "use_repo(rust, \"rust_toolchains\")\n"
-        }
+    let toolchain = match (rattle_module.find("rust = use_extension("), rattle_module.find("use_repo(rust, \"rust_toolchains\")")) {
+        (Some(a), Some(b)) if a < b => rattle_module[a..b].to_string() + "use_repo(rust, \"rust_toolchains\")\n",
         _ => return Err("Rattle'ın MODULE.bazel'inde Rust derleyici ayarı bulunamadı".into()),
     };
     let mut exts: Vec<Ext> = vec![];
@@ -1065,14 +838,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         }
     }
     exts.sort_by(|a, b| a.package.cmp(&b.package));
-    let name = root
-        .file_name()
-        .map(|n| {
-            n.to_string_lossy()
-                .to_lowercase()
-                .replace(|c: char| !c.is_ascii_alphanumeric(), "_")
-        })
-        .unwrap_or_else(|| "proje".into());
+    let name = root.file_name().map(|n| n.to_string_lossy().to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_")).unwrap_or_else(|| "proje".into());
     let mut m = format!(
         "{MARK}; elle değiştirirseniz bu satırı silin (silinmezse yeniden üretilir).\n\
          \"\"\"Projenin Rattle derlemesi. Cargo düzeni olduğu gibi kalır.\"\"\"\n\n\
@@ -1084,11 +850,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         kopru::relative(root, module_dir)
     );
     let kutuphaneler = module_dir.parent().map(|r| r.join("kutuphaneler"));
-    if let Some(k) = kutuphaneler.as_ref().filter(|k| {
-        ins.iter()
-            .flat_map(|i| &i.ext)
-            .any(|e| k.join(&e.package).join("BUILD.bazel").exists())
-    }) {
+    if let Some(k) = kutuphaneler.as_ref().filter(|k| ins.iter().flat_map(|i| &i.ext).any(|e| k.join(&e.package).join("BUILD.bazel").exists())) {
         let _ = write!(
             m,
             "\n# Rattle'a çevrilmiş kütüphaneler (rattle-tr `kutuphaneler/`).\nbazel_dep(name = \"rattle_kutuphaneler\")\nlocal_path_override(\n    module_name = \"rattle_kutuphaneler\",\n    path = \"{}\",\n)\n",
@@ -1102,11 +864,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 m,
                 "crate.spec(\n    default_features = {},\n    features = [{}],\n    package = \"{}\",\n    version = \"{}\",\n)",
                 if e.default_features { "True" } else { "False" },
-                e.features
-                    .iter()
-                    .map(|f| format!("\"{f}\""))
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                e.features.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", "),
                 e.package,
                 e.version
             );
@@ -1133,21 +891,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 Ok(old) => {
                     let hides = |l: &str| {
                         let l = l.trim().trim_matches('/');
-                        !l.is_empty()
-                            && ins
-                                .iter()
-                                .any(|i| i.rel == l || i.rel.starts_with(&format!("{l}/")))
+                        !l.is_empty() && ins.iter().any(|i| i.rel == l || i.rel.starts_with(&format!("{l}/")))
                     };
                     if old.lines().any(hides) {
-                        let kept: String = old
-                            .lines()
-                            .filter(|l| !hides(l))
-                            .map(|l| format!("{l}\n"))
-                            .collect();
+                        let kept: String = old.lines().filter(|l| !hides(l)).map(|l| format!("{l}\n")).collect();
                         fs::write(root.join(f), kept).map_err(|e| e.to_string())?;
-                        written.push(format!(
-                            "{f}: Rattle'a giren crate'lerin klasörleri çıkarıldı"
-                        ));
+                        written.push(format!("{f}: Rattle'a giren crate'lerin klasörleri çıkarıldı"));
                     }
                 }
             }
@@ -1184,8 +933,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             fs_.iter()
                 .filter(|f| {
                     let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                    !stem.ends_with("_kopru")
-                        && !f.with_file_name(format!("rattle_{stem}.rs")).exists()
+                    !stem.ends_with("_kopru") && !f.with_file_name(format!("rattle_{stem}.rs")).exists()
                 })
                 .filter_map(|f| fs::read_to_string(f).ok())
                 .collect::<String>()
@@ -1200,22 +948,12 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             if optional.contains(&e.package) && !enabled.contains(&e.package) {
                 continue;
             }
-            if optional.contains(&e.package)
-                && !module_dir
-                    .parent()
-                    .is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists())
-            {
+            if optional.contains(&e.package) && !module_dir.parent().is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists()) {
                 missing_optional.push(e.key.clone());
                 continue;
             }
             // Rattle'a çevrilmiş kütüphane (rattle-tr `kutuphaneler/`): Rattle tarafı onu kullanır.
-            if (!i.bridged || rattle_text.contains(e.key.as_str()))
-                && module_dir.parent().is_some_and(|r| {
-                r.join("kutuphaneler")
-                    .join(&e.package)
-                    .join("BUILD.bazel")
-                    .exists()
-            }) {
+            if (!i.bridged || rattle_text.contains(e.key.as_str())) && module_dir.parent().is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists()) {
                 let d = format!("@rattle_kutuphaneler//{}:{}", e.package, e.package.replace('-', "_"));
                 if !deps.contains(&d) {
                     deps.push(d);
@@ -1240,41 +978,23 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             if program { "\"rattle_binary\", " } else { "" }
         );
         // Yabancı kod çağıran bir crate'in test programı libc ile başlar: Rattle bunu açıkça ister.
-        let test_cc = if foreign_below(&i.name, &by_name) {
-            "    cc_deps = [],\n"
-        } else {
-            ""
-        };
+        let test_cc = if foreign_below(&i.name, &by_name) { "    cc_deps = [],\n" } else { "" };
         let rattle_feature = "    crate_features = [\"rattle\"],\n".to_string();
         // Rattle, testi olmayan crate için test hedefini reddeder ("has no tests").
         let tests = {
             let mut fs_ = Vec::new();
             rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
-            let has = fs_
-                .iter()
-                .any(|f| fs::read_to_string(f).is_ok_and(|t| has_open_test(&t)));
+            let has = fs_.iter().any(|f| fs::read_to_string(f).is_ok_and(|t| has_open_test(&t)));
             // Kütüphane denetimden geçtiyse ASCII olmayan adlar testlerdedir (bitflags: `const 一`):
             // Rattle onları okuyamaz, testler kurulmaz; kütüphane yine kurulur.
-            let odd = fs_.iter().find_map(|f| {
-                fs::read_to_string(f)
-                    .ok()
-                    .and_then(|t| crate::uyum::non_ascii_ident(&t))
-                    .map(|x| (f.clone(), x))
-            });
+            let odd = fs_.iter().find_map(|f| fs::read_to_string(f).ok().and_then(|t| crate::uyum::non_ascii_ident(&t)).map(|x| (f.clone(), x)));
             if let (true, Some((f, x))) = (has, &odd) {
-                println!(
-                    "- `{}`: testleri Rattle'da kurulmadı: {} içinde ASCII olmayan ad `{x}` var, Rattle okuyamıyor",
-                    i.pkg,
-                    f.display()
-                );
+                println!("- `{}`: testleri Rattle'da kurulmadı: {} içinde ASCII olmayan ad `{x}` var, Rattle okuyamıyor", i.pkg, f.display());
             }
             has && odd.is_none()
         };
         let (features, rust_deps) = if i.bridged {
-            (
-                rattle_feature,
-                format!("    rust_deps = [\":{n}_rust\"],\n"),
-            )
+            (rattle_feature, format!("    rust_deps = [\":{n}_rust\"],\n"))
         } else if has_rattle_feature(&i.dir) {
             (rattle_feature, String::new())
         } else {
@@ -1283,66 +1003,32 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         // İsteğe bağlı bir bağımlılık Rattle'a çevrilmişse onu açan özellik de açılır (ör. `serde`):
         // yoksa ona bağlı kod (açılmış serde türetmeleri gibi) Rattle'da hiç derlenmezdi.
         let features = {
-            let mut names: Vec<String> = if features.is_empty() {
-                vec![]
-            } else {
-                vec!["rattle".into()]
-            };
+            let mut names: Vec<String> = if features.is_empty() { vec![] } else { vec!["rattle".into()] };
             // Kodda anılmasa da açık olan isteğe bağlı bağımlılık (örtük özelliğiyle) Rattle'da yoksa o da kapanır.
             for p in &enabled {
-                let present = module_dir
-                    .parent()
-                    .is_some_and(|r| r.join("kutuphaneler").join(p).join("BUILD.bazel").exists());
+                let present = module_dir.parent().is_some_and(|r| r.join("kutuphaneler").join(p).join("BUILD.bazel").exists());
                 if !present && !missing_optional.contains(p) {
                     missing_optional.push(p.clone());
                 }
             }
             let off = features_needing(&i.dir, &missing_optional);
             names.extend(default_features(&i.dir).0.into_iter().filter(|f| !off.contains(f)));
-            if names.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "    crate_features = [{}],\n",
-                    names
-                        .iter()
-                        .map(|f| format!("\"{f}\""))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
+            if names.is_empty() { String::new() } else { format!("    crate_features = [{}],\n", names.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ")) }
         };
         // Sabitlenmiş derleme betiğinin `cargo:rustc-env` değerleri: `env!` bunları bulur.
         let features = {
             let mut env = crate::betik::build_env(&i.dir);
             env.extend(cargo_env(root, &i.dir));
-            if env.is_empty() {
-                features
-            } else {
-                format!(
-                    "{features}    crate_env = {{{}}},\n",
-                    env.iter()
-                        .map(|(k, v)| format!("{k:?}: {v:?}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
+            if env.is_empty() { features } else { format!("{features}    crate_env = {{{}}},\n", env.iter().map(|(k, v)| format!("{k:?}: {v:?}")).collect::<Vec<_>>().join(", ")) }
         };
         let _ = write!(
             b,
             "# Rattle'da, kanıtsız: derlenir{}.\n# const_eval: `thread_local!` gibi sabitler std'nin tiplerini derleme anında ister (fastrand).\nrattle_library(\n    name = \"{n}\",\n    const_eval = True,\n{features}    proved = False,\n    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
-            if tests {
-                " ve testleri çalışır"
-            } else {
-                " (kendi testi yok)"
-            },
+            if tests { " ve testleri çalışır" } else { " (kendi testi yok)" },
             list(&deps)
         );
         if tests {
-            let _ = write!(
-                b,
-                "\nrattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n"
-            );
+            let _ = write!(b, "\nrattle_test(\n    name = \"{n}_test\",\n    size = \"large\",\n{test_cc}    crate = \":{n}\",\n    proved = False,\n)\n");
         }
         if program {
             let bag = crate::bagla::wired(&i.dir);
@@ -1365,29 +1051,14 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         }
         // Köprülü crate de kanıtlanır: kabuğun fonksiyonları kanıtsız kabul edilir (`rust_deps`).
         {
-            let kdeps: Vec<String> = deps
-                .iter()
-                .map(|d| {
-                    if d.starts_with("//") || d.starts_with("@rattle_kutuphaneler//") {
-                        format!("{d}.kanitli")
-                    } else {
-                        d.clone()
-                    }
-                })
-                .collect();
+            let kdeps: Vec<String> = deps.iter().map(|d| if d.starts_with("//") || d.starts_with("@rattle_kutuphaneler//") { format!("{d}.kanitli") } else { d.clone() }).collect();
             // Çevrilmiş kütüphanenin kanıtlı hedefi yoksa (ör. kanıtı elle sözleşme ister) bu da kanıtlanamaz.
-            let libs_proved = kdeps
-                .iter()
-                .filter(|d| d.starts_with("@rattle_kutuphaneler//"))
-                .all(|d| {
-                    let (pkg, name) = d["@rattle_kutuphaneler//".len()..]
-                        .split_once(':')
-                        .unwrap_or(("", ""));
-                    module_dir.parent().is_some_and(|r| {
-                        fs::read_to_string(r.join("kutuphaneler").join(pkg).join("BUILD.bazel"))
-                            .is_ok_and(|t| t.contains(&format!("name = \"{name}\"")))
-                    })
-                });
+            let libs_proved = kdeps.iter().filter(|d| d.starts_with("@rattle_kutuphaneler//")).all(|d| {
+                let (pkg, name) = d["@rattle_kutuphaneler//".len()..].split_once(':').unwrap_or(("", ""));
+                module_dir
+                    .parent()
+                    .is_some_and(|r| fs::read_to_string(r.join("kutuphaneler").join(pkg).join("BUILD.bazel")).is_ok_and(|t| t.contains(&format!("name = \"{name}\""))))
+            });
             // `unsafe` kod (ham işaretçi, `unsafe impl Send/Sync`) kanıtlı derlemede elle kanıt (proofs/) ister; yoksa
             // kanıtlı hedef yazılmaz (temel ölçüm 21 Ara: lazy_static, scopeguard "no rule proves this statement").
             let needs_hand_proof = !i.dir.join("proofs").is_dir() && {
@@ -1424,15 +1095,9 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     } else {
                         let mut names = vec![];
                         bridged_below(&i.name, &by_name, &mut names);
-                        format!(
-                            "    axioms = [{}],\n",
-                            names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", ")
-                        )
+                        format!("    axioms = [{}],\n", names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(", "))
                     };
-                    let _ = write!(
-                        b,
-                        "\nrattle_test(\n    name = \"{n}_kanitli_test\",\n    size = \"large\",\n{axioms}{test_cc}    crate = \":{n}.kanitli\",\n)\n"
-                    );
+                    let _ = write!(b, "\nrattle_test(\n    name = \"{n}_kanitli_test\",\n    size = \"large\",\n{axioms}{test_cc}    crate = \":{n}.kanitli\",\n)\n");
                 }
             }
         }
@@ -1446,21 +1111,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             }
             if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
-        let alias_text = if aliases.is_empty() {
-            String::new()
-        } else {
-            format!("    aliases = {{\n{}    }},\n", aliases.concat())
-        };
+        let alias_text = if aliases.is_empty() { String::new() } else { format!("    aliases = {{\n{}    }},\n", aliases.concat()) };
         // Bazel proc-macro bağımlılığını `deps`'te istemez (thiserror'ın `thiserror-impl`'i): `proc_macro_deps`.
         let pms = crate::ayikla::proc_macro_deps(&i.dir);
-        let (pm_deps, rdeps): (Vec<String>, Vec<String>) = rdeps.into_iter().partition(|l| {
-            l.strip_prefix("@crates//:").is_some_and(|p| pms.contains(&p.replace('-', "_")))
-        });
-        let pm_text = if pm_deps.is_empty() {
-            String::new()
-        } else {
-            format!("    proc_macro_deps = {},\n", list(&pm_deps))
-        };
+        let (pm_deps, rdeps): (Vec<String>, Vec<String>) = rdeps.into_iter().partition(|l| l.strip_prefix("@crates//:").is_some_and(|p| pms.contains(&p.replace('-', "_"))));
+        let pm_text = if pm_deps.is_empty() { String::new() } else { format!("    proc_macro_deps = {},\n", list(&pm_deps)) };
         // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
         if !infos.iter().any(|x| x.bridged || x.dir.join("src/r2r_bag.rs").exists()) {
             write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
@@ -1469,11 +1124,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         let _ = write!(
             b,
             "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
-            if i.bridged {
-                "gerçek kabuk ve Rattle'ın çağırdığı köprü."
-            } else {
-                "köprülü bir crate buna bağlıysa onun Rust tarafı için."
-            },
+            if i.bridged { "gerçek kabuk ve Rattle'ın çağırdığı köprü." } else { "köprülü bir crate buna bağlıysa onun Rust tarafı için." },
             i.edition,
             list(&rdeps)
         );
@@ -1484,11 +1135,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
 
 fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
     let ins: Vec<&Info> = infos.iter().filter(|i| i.out.is_none()).collect();
-    let mut s = format!(
-        "# Rattle'a çeviri\n\n{} crate'ten {}'i Rattle'a giriyor.\n\n| Crate | Rattle'da | Köprü | Sınama |\n|---|---|---|---|\n",
-        infos.len(),
-        ins.len()
-    );
+    let mut s = format!("# Rattle'a çeviri\n\n{} crate'ten {}'i Rattle'a giriyor.\n\n| Crate | Rattle'da | Köprü | Sınama |\n|---|---|---|---|\n", infos.len(), ins.len());
     for i in infos {
         let _ = writeln!(
             s,
@@ -1505,11 +1152,7 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
             } else {
                 format!("kuruldu, {} elle", i.hand.len())
             },
-            if i.checked.is_empty() {
-                "-".into()
-            } else {
-                i.checked.join("; ")
-            }
+            if i.checked.is_empty() { "-".into() } else { i.checked.join("; ") }
         );
     }
     let hand: Vec<&String> = ins.iter().flat_map(|i| &i.hand).collect();
@@ -1541,10 +1184,8 @@ mod tests {
 
     #[test]
     fn dilim_dizini_sablonu() {
-        let i: syn::ItemImpl = syn::parse_str(
-            "impl std::ops::Index<Match> for [u8] { type Output = [u8]; fn index(&self, index: Match) -> &[u8] { &self[index.start..index.end] } }",
-        )
-        .unwrap();
+        let i: syn::ItemImpl =
+            syn::parse_str("impl std::ops::Index<Match> for [u8] { type Output = [u8]; fn index(&self, index: Match) -> &[u8] { &self[index.start..index.end] } }").unwrap();
         let (ty, tpl) = index_template(&i).unwrap();
         assert_eq!(ty, "Match");
         assert_eq!(tpl, "{}.start..{}.end");
@@ -1564,19 +1205,10 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
         let Ok(file) = syn::parse_file(&text) else { continue };
         let here = f.parent().unwrap_or(Path::new("."));
         let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
-        let base = if matches!(stem, "lib" | "main" | "mod") {
-            here.to_path_buf()
-        } else {
-            here.join(stem)
-        };
+        let base = if matches!(stem, "lib" | "main" | "mod") { here.to_path_buf() } else { here.join(stem) };
         for item in &file.items {
             let syn::Item::Mod(m) = item else { continue };
-            let cfg: String = m
-                .attrs
-                .iter()
-                .filter(|a| a.path().is_ident("cfg"))
-                .map(|a| a.meta.to_token_stream().to_string())
-                .collect();
+            let cfg: String = m.attrs.iter().filter(|a| a.path().is_ident("cfg")).map(|a| a.meta.to_token_stream().to_string()).collect();
             if !cfg.contains("target_arch") {
                 continue;
             }
@@ -1616,11 +1248,8 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
     // Özelliğin başka bir kullanımı (`target_arch`'sız bir koşulda) varsa yalnız komut açmıyordur (chacha20'nin
     // `rng`'si AVX2 modülünü de açar ama asıl işi başka).
     // Kabuk dosyaları öznitelikleri boşluklu yazar (`# [cfg (..`); aynı biçime getirilir.
-    let texts: Vec<String> = files
-        .iter()
-        .filter_map(|f| fs::read_to_string(f).ok())
-        .map(|t| t.replace("# ! [", "#![").replace("# [", "#[").replace("feature =\"", "feature = \""))
-        .collect();
+    let texts: Vec<String> =
+        files.iter().filter_map(|f| fs::read_to_string(f).ok()).map(|t| t.replace("# ! [", "#![").replace("# [", "#[").replace("feature =\"", "feature = \"")).collect();
     out.retain(|f| {
         let pat = format!("feature = \"{f}\"");
         texts.iter().all(|t| {
@@ -1648,8 +1277,7 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
                 }
                 let attr = &t[open..end.min(t.len())];
                 // Yalnız uyarı ayarı (`cfg_attr(feature = "x", deny(unsafe_code))`) davranışı değiştirmez.
-                let lint_only = attr.contains("cfg_attr")
-                    && ["forbid(", "deny(", "allow(", "warn(", "expect("].iter().any(|l| attr.contains(l));
+                let lint_only = attr.contains("cfg_attr") && ["forbid(", "deny(", "allow(", "warn(", "expect("].iter().any(|l| attr.contains(l));
                 // Özellik açıkken bile her zaman yanlış olan koşul (`all(feature = "x", any())`: hedef sabitlemesinin
                 // kapattığı aarch64 kolu) kod açmaz.
                 let never = attr
@@ -1659,7 +1287,7 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
                     .and_then(|a| syn::parse_str::<syn::Meta>(a).ok())
                     .filter(|m| m.path().is_ident("cfg"))
                     .and_then(|m| m.require_list().ok().and_then(|l| l.parse_args::<syn::Meta>().ok()))
-                    .and_then(|c| crate::cfg_value(&c, &[f.clone()]))
+                    .and_then(|c| crate::cfg_value(&c, std::slice::from_ref(f)))
                     == Some(false);
                 end > i && (attr.contains("target_arch") || attr.contains("target_feature") || lint_only || never)
             })
@@ -1684,8 +1312,7 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 /// değerlerinde `dep:x`, `x` ya da `x/..` geçenler (dolaylı olarak açanlar da).
 fn features_needing(dir: &Path, keys: &[String]) -> HashSet<String> {
     let mut off: HashSet<String> = keys.iter().cloned().collect();
-    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok())
-    else {
+    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()) else {
         return off;
     };
     let Some(table) = doc.get("features").and_then(|f| f.as_table()) else { return off };
@@ -1746,9 +1373,7 @@ fn library_feature_gaps(dir: &Path, on: &[String], kutuphaneler: &Path) -> Vec<S
         let Some(lib) = lib else { continue };
         let build = read(lib.join("BUILD.bazel")).unwrap_or_default();
         let open = build.lines().find(|l| l.trim_start().starts_with("crate_features")).unwrap_or("");
-        let declared = read(lib.join("Cargo.toml"))
-            .and_then(|t| t.parse::<toml::Table>().ok())
-            .is_some_and(|t| t.get("features").and_then(|f| f.get(&feature)).is_some());
+        let declared = read(lib.join("Cargo.toml")).and_then(|t| t.parse::<toml::Table>().ok()).is_some_and(|t| t.get("features").and_then(|f| f.get(&feature)).is_some());
         // `std` açıkken `alloc`'un kattığı bir şey yok (serde_core'da ayrı ayrı yazılı).
         let covered = feature == "alloc" && open.contains("\"std\"");
         // serde'nin türetmesi Rattle'a gitmez: `turet` onu düz koda açar, açılmayanı uyum denetimi engel sayar.
@@ -1765,9 +1390,7 @@ fn cargo_env(root: &Path, dir: &Path) -> Vec<(String, String)> {
     let mut files = Vec::new();
     rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
     let text: String = files.iter().filter_map(|f| fs::read_to_string(f).ok()).collect();
-    let table = |p: &Path| -> toml::Table {
-        fs::read_to_string(p.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default()
-    };
+    let table = |p: &Path| -> toml::Table { fs::read_to_string(p.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default() };
     let (own, workspace) = (table(dir), table(root));
     let field = |k: &str| -> Option<String> {
         let v = own.get("package")?.get(k)?;

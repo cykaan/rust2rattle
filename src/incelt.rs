@@ -37,18 +37,8 @@ impl Ra {
             .stderr(Stdio::null())
             .spawn()
             .unwrap_or_else(|e| panic!("{bin} çalıştırılamadı ({e}); `rustup component add rust-analyzer` ya da RUST2RATTLE_RA"));
-        let (inp, out) = (
-            child.stdin.take().unwrap(),
-            BufReader::new(child.stdout.take().unwrap()),
-        );
-        let mut ra = Ra {
-            _child: child,
-            inp,
-            out,
-            id: 0,
-            docs: HashMap::new(),
-            made: HashMap::new(),
-        };
+        let (inp, out) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
+        let mut ra = Ra { _child: child, inp, out, id: 0, docs: HashMap::new(), made: HashMap::new() };
         let root = fs::canonicalize(root).unwrap();
         ra.request(
             "initialize",
@@ -157,10 +147,7 @@ impl Ra {
     /// `at` baytındaki adın (değişken, alan) üzerinde hover'ın düz metni.
     pub(crate) fn hover_at(&mut self, path: &Path, text: &str, at: usize) -> Option<String> {
         self.set(path, text);
-        let r = self.request(
-            "textDocument/hover",
-            json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}),
-        );
+        let r = self.request("textDocument/hover", json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}));
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             eprintln!("  hover@ {:?}: {}", &text[at..(at + 12).min(text.len())], r);
         }
@@ -168,27 +155,16 @@ impl Ra {
     }
 
     /// `start..end` baytlarındaki ifadenin tipi (rust-analyzer'ın aralık üzerindeki hover'ı).
-    pub(crate) fn expr_type(
-        &mut self,
-        path: &Path,
-        text: &str,
-        start: usize,
-        end: usize,
-    ) -> Option<String> {
+    pub(crate) fn expr_type(&mut self, path: &Path, text: &str, start: usize, end: usize) -> Option<String> {
         self.set(path, text);
         let (a, b) = (lsp_pos(text, start), lsp_pos(text, end));
-        let r = self.request(
-            "textDocument/hover",
-            json!({"textDocument": {"uri": uri(path)}, "position": {"start": a, "end": b}}),
-        );
+        let r = self.request("textDocument/hover", json!({"textDocument": {"uri": uri(path)}, "position": {"start": a, "end": b}}));
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             eprintln!("  hover {:?}: {}", &text[start..end], r);
         }
         // Makro içinde rust-analyzer sorulan aralığın değil, çevresindeki ifadenin (bütün makronun) tipini
         // verebilir; cevaptaki aralık sorulanla aynı değilse bu tip bizim ifademizin değildir.
-        if r.get("range")
-            .is_some_and(|g| g["start"] != a || g["end"] != b)
-        {
+        if r.get("range").is_some_and(|g| g["start"] != a || g["end"] != b) {
             return None;
         }
         let md = r["contents"]["value"].as_str()?;
@@ -198,25 +174,14 @@ impl Ra {
             None => md,
         };
         // Zorlamada iki satır gelir ("Type: *mut A" / "Coerced to: *const A"): ifadenin kendi tipi ilki.
-        let body = body
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("Type:"))
-            .unwrap_or(body);
+        let body = body.lines().find_map(|l| l.trim().strip_prefix("Type:")).unwrap_or(body);
         Some(body.trim().to_string())
     }
 
     /// `at` baytındaki adın tanımı: dosya ve o dosyadaki bayt konumu (rust-analyzer'ın goto-definition'ı).
-    pub(crate) fn definition(
-        &mut self,
-        path: &Path,
-        text: &str,
-        at: usize,
-    ) -> Option<(PathBuf, usize)> {
+    pub(crate) fn definition(&mut self, path: &Path, text: &str, at: usize) -> Option<(PathBuf, usize)> {
         self.set(path, text);
-        let r = self.request(
-            "textDocument/definition",
-            json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}),
-        );
+        let r = self.request("textDocument/definition", json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}));
         // Cevap tek Location, Location dizisi ya da LocationLink dizisi olabilir.
         let l = if r.is_array() { r.get(0)?.clone() } else { r };
         let u = l.get("targetUri").or_else(|| l.get("uri"))?.as_str()?;
@@ -235,15 +200,7 @@ impl Ra {
             json!({"textDocument": {"uri": uri(path)}, "range": {"start": a, "end": b},
                    "context": {"diagnostics": [], "only": ["refactor.extract"]}}),
         );
-        let act = acts
-            .as_array()?
-            .iter()
-            .find(|a| {
-                a["title"]
-                    .as_str()
-                    .is_some_and(|t| t.starts_with("Extract into function"))
-            })?
-            .clone();
+        let act = acts.as_array()?.iter().find(|a| a["title"].as_str().is_some_and(|t| t.starts_with("Extract into function")))?.clone();
         let edit = match act.get("edit") {
             Some(e) => e.clone(),
             None => self.request("codeAction/resolve", act)["edit"].clone(),
@@ -280,15 +237,8 @@ fn lsp_pos(text: &str, byte: usize) -> Value {
 }
 
 fn from_lsp(text: &str, p: &Value) -> Option<usize> {
-    let (line, col) = (
-        p["line"].as_u64()? as usize,
-        p["character"].as_u64()? as usize,
-    );
-    let ls = if line == 0 {
-        0
-    } else {
-        text.match_indices('\n').nth(line - 1)?.0 + 1
-    };
+    let (line, col) = (p["line"].as_u64()? as usize, p["character"].as_u64()? as usize);
+    let ls = if line == 0 { 0 } else { text.match_indices('\n').nth(line - 1)?.0 + 1 };
     let (mut units, mut at) = (0, ls);
     for ch in text[ls..].chars() {
         if units >= col || ch == '\n' {
@@ -399,11 +349,7 @@ fn has_attrs(s: &syn::Stmt) -> bool {
 
 /// `#[cfg]` öznitelikleri, metin olarak.
 fn cfgs(attrs: &[syn::Attribute]) -> String {
-    attrs
-        .iter()
-        .filter(|a| a.path().is_ident("cfg"))
-        .map(|a| a.to_token_stream().to_string() + "\n")
-        .collect()
+    attrs.iter().filter(|a| a.path().is_ident("cfg")).map(|a| a.to_token_stream().to_string() + "\n").collect()
 }
 
 /// Akışı dışarı taşıyan ifadeler: çıkarılınca anlamı değişir.
@@ -460,8 +406,7 @@ impl Finder<'_> {
             }
             _ => {}
         }
-        self.tainted
-            .extend(ids.into_iter().filter(|i| i != "mut" && i != "ref"));
+        self.tainted.extend(ids.into_iter().filter(|i| i != "mut" && i != "ref"));
     }
 
     fn block(&mut self, b: &syn::Block) {
@@ -482,12 +427,7 @@ impl Finder<'_> {
     /// ifadeler. `#[cfg]`li satırın içine de girilir; oradan çıkan parça o korumayı taşır.
     fn inner(&mut self, s: &syn::Stmt) {
         let attrs = leading_attrs(s.to_token_stream());
-        if attrs.iter().any(|g| {
-            !g.stream()
-                .into_iter()
-                .next()
-                .is_some_and(|x| x.to_string() == "cfg")
-        }) {
+        if attrs.iter().any(|g| !g.stream().into_iter().next().is_some_and(|x| x.to_string() == "cfg")) {
             return;
         }
         let e = match s {
@@ -574,12 +514,7 @@ impl Finder<'_> {
         };
         for k in kids {
             if let Some((start, end)) = self.big_pure(k) {
-                self.out.push(Cand {
-                    host: self.host.clone(),
-                    cfg: self.cfg.clone(),
-                    start,
-                    end,
-                });
+                self.out.push(Cand { host: self.host.clone(), cfg: self.cfg.clone(), start, end });
             } else {
                 self.exprs(k);
             }
@@ -589,20 +524,7 @@ impl Finder<'_> {
     /// Ayrı fonksiyon olmaya değecek kadar büyük ve saf mı; öyleyse yeri.
     fn big_pure(&self, e: &syn::Expr) -> Option<(usize, usize)> {
         use syn::Expr as E;
-        if matches!(
-            e,
-            E::Path(_)
-                | E::Lit(_)
-                | E::Reference(_)
-                | E::Field(_)
-                | E::Index(_)
-                | E::Macro(_)
-                | E::Closure(_)
-                | E::Let(_)
-                | E::Unsafe(_)
-                | E::Async(_)
-                | E::Paren(_)
-        ) {
+        if matches!(e, E::Path(_) | E::Lit(_) | E::Reference(_) | E::Field(_) | E::Index(_) | E::Macro(_) | E::Closure(_) | E::Let(_) | E::Unsafe(_) | E::Async(_) | E::Paren(_)) {
             return None;
         }
         let toks: Vec<TokenTree> = e.to_token_stream().into_iter().collect();
@@ -620,13 +542,7 @@ impl Finder<'_> {
         idents(e.to_token_stream(), &mut ids);
         let borrows = self.self_held && ids.contains("self");
         let writes = writes_outside(&[e.to_token_stream()]);
-        (b.reasons.is_empty()
-            && !b.os
-            && !f.0
-            && ids.is_disjoint(&self.tainted)
-            && !borrows
-            && !writes)
-            .then_some((start, end))
+        (b.reasons.is_empty() && !b.os && !f.0 && ids.is_disjoint(&self.tainted) && !borrows && !writes).then_some((start, end))
     }
 
     fn flush(&mut self, run: &mut Vec<&syn::Stmt>) {
@@ -635,23 +551,10 @@ impl Finder<'_> {
             let start = self.t.at(toks[0].span().start());
             let toks: Vec<TokenTree> = last.to_token_stream().into_iter().collect();
             let end = self.t.at(toks[toks.len() - 1].span().end());
-            let ts: Vec<proc_macro2::TokenStream> =
-                run.iter().map(|s| s.to_token_stream()).collect();
+            let ts: Vec<proc_macro2::TokenStream> = run.iter().map(|s| s.to_token_stream()).collect();
             let borrows = self.self_held && ts.iter().any(|t| mentions_self(t.clone()));
-            if self.t.s[start..end]
-                .lines()
-                .filter(|l| !l.trim().is_empty() && !l.trim().starts_with("//"))
-                .count()
-                >= MIN_LINES
-                && !borrows
-                && !writes_outside(&ts)
-            {
-                self.out.push(Cand {
-                    host: self.host.clone(),
-                    cfg: self.cfg.clone(),
-                    start,
-                    end,
-                });
+            if self.t.s[start..end].lines().filter(|l| !l.trim().is_empty() && !l.trim().starts_with("//")).count() >= MIN_LINES && !borrows && !writes_outside(&ts) {
+                self.out.push(Cand { host: self.host.clone(), cfg: self.cfg.clone(), start, end });
             }
         }
         run.clear();
@@ -663,8 +566,7 @@ impl Finder<'_> {
         self.self_held = false;
         for input in &sig.inputs {
             if let syn::FnArg::Typed(pt) = input {
-                let mut b =
-                    BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
+                let mut b = BodyVisitor::new(self.ctx, self.imports, self.globs, self.impl_ty.clone());
                 b.visit_type(&pt.ty);
                 if !b.reasons.is_empty() {
                     let mut ids = HashSet::new();
@@ -677,25 +579,8 @@ impl Finder<'_> {
     }
 }
 
-fn candidates(
-    ctx: &CrateCtx,
-    imports: &HashMap<String, Vec<String>>,
-    globs: &[String],
-    ast: &syn::File,
-    t: &Text,
-) -> Vec<Cand> {
-    let mut f = Finder {
-        ctx,
-        imports,
-        globs,
-        t,
-        impl_ty: None,
-        host: String::new(),
-        cfg: String::new(),
-        tainted: HashSet::new(),
-        self_held: false,
-        out: Vec::new(),
-    };
+fn candidates(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], ast: &syn::File, t: &Text) -> Vec<Cand> {
+    let mut f = Finder { ctx, imports, globs, t, impl_ty: None, host: String::new(), cfg: String::new(), tainted: HashSet::new(), self_held: false, out: Vec::new() };
     for item in &ast.items {
         match item {
             syn::Item::Fn(x) => {
@@ -729,26 +614,13 @@ struct Made {
     impl_head: Option<String>,
 }
 
-fn find_made(
-    ctx: &CrateCtx,
-    imports: &HashMap<String, Vec<String>>,
-    globs: &[String],
-    ast: &syn::File,
-    t: &Text,
-    name: &str,
-) -> Option<Made> {
+fn find_made(ctx: &CrateCtx, imports: &HashMap<String, Vec<String>>, globs: &[String], ast: &syn::File, t: &Text, name: &str) -> Option<Made> {
     for item in &ast.items {
         match item {
             syn::Item::Fn(f) if f.sig.ident == name => {
                 let (start, end) = t.extent(item.to_token_stream());
-                let pure =
-                    fn_reasons(ctx, imports, globs, None, &f.attrs, &f.sig, &f.block).is_empty();
-                return Some(Made {
-                    start,
-                    end,
-                    pure,
-                    impl_head: None,
-                });
+                let pure = fn_reasons(ctx, imports, globs, None, &f.attrs, &f.sig, &f.block).is_empty();
+                return Some(Made { start, end, pure, impl_head: None });
             }
             syn::Item::Impl(i) => {
                 let ty = match &*i.self_ty {
@@ -760,26 +632,11 @@ fn find_made(
                         && f.sig.ident == name
                     {
                         let (start, end) = t.extent(m.to_token_stream());
-                        let pure = i.trait_.is_none()
-                            && fn_reasons(
-                                ctx,
-                                imports,
-                                globs,
-                                ty.clone(),
-                                &f.attrs,
-                                &f.sig,
-                                &f.block,
-                            )
-                            .is_empty();
+                        let pure = i.trait_.is_none() && fn_reasons(ctx, imports, globs, ty.clone(), &f.attrs, &f.sig, &f.block).is_empty();
                         let ts = item.to_token_stream();
                         let head = t.at(after_attrs(ts)?.span().start());
                         let open = t.at(i.brace_token.span.open().start());
-                        return Some(Made {
-                            start,
-                            end,
-                            pure,
-                            impl_head: Some(t.s[head..open].trim_end().to_string()),
-                        });
+                        return Some(Made { start, end, pure, impl_head: Some(t.s[head..open].trim_end().to_string()) });
                     }
                 }
             }
@@ -797,11 +654,7 @@ fn replace_word(text: &str, from: &str, to: &str) -> String {
         let after = rest[i + from.len()..].chars().next();
         let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
         out.push_str(&rest[..i]);
-        out.push_str(if word(before) || word(after) {
-            from
-        } else {
-            to
-        });
+        out.push_str(if word(before) || word(after) { from } else { to });
         rest = &rest[i + from.len()..];
     }
     out.push_str(rest);
@@ -818,12 +671,7 @@ struct Done {
 /// Bir crate'in `<ad>_kabuk.rs` dosyalarını inceltir; kaç fonksiyon geri alındığını döndürür.
 /// rust-analyzer'ın çıkarması bazen derlenmez (ödünç alma, eksik `use`): her turdan sonra
 /// `cargo check` çalışır, hatanın düştüğü parça yasaklanır ve crate baştan inceltilir.
-pub(crate) fn crate_files(
-    ra: &mut Ra,
-    ctx: &CrateCtx,
-    shells: &[PathBuf],
-    target: Option<&str>,
-) -> usize {
+pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], target: Option<&str>) -> usize {
     // Tarayıcı crate'i tarayıcı hedefiyle, diğerleri bilgisayar hedefiyle: öbür hedefte kod kapalı
     // (cfg) kalır, rust-analyzer tipleri bilemez.
     if ctx.c.web != target.is_some_and(|t| t.starts_with("wasm32")) {
@@ -832,12 +680,7 @@ pub(crate) fn crate_files(
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     for sh in shells {
         let sh = fs::canonicalize(sh).unwrap();
-        let parent = sh.with_file_name(
-            sh.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .replace("_kabuk.rs", ".rs"),
-        );
+        let parent = sh.with_file_name(sh.file_name().unwrap().to_string_lossy().replace("_kabuk.rs", ".rs"));
         for p in [sh, parent] {
             if let Ok(t) = fs::read_to_string(&p) {
                 files.push((p, t));
@@ -864,11 +707,7 @@ pub(crate) fn crate_files(
         }
         let (mut errors, warnings, fixes) = cargo_check(&ctx.c.dir, &ctx.c.pkg, target);
         // Yeni parçanın kendi uyarısı (örn. hiç kullanılmıyor) da hata sayılır; dışarıdakiler sayılmaz.
-        errors.extend(
-            warnings
-                .into_iter()
-                .filter(|(f, l)| fn_at(f, *l).is_some_and(|n| done.iter().any(|d| d.name == n))),
-        );
+        errors.extend(warnings.into_iter().filter(|(f, l)| fn_at(f, *l).is_some_and(|n| done.iter().any(|d| d.name == n))));
         if errors.is_empty() {
             apply_fixes(&fixes);
             return done.len();
@@ -884,34 +723,13 @@ pub(crate) fn crate_files(
             let src = text.lines().nth(line.saturating_sub(1)).unwrap_or("");
             let at = fn_at(file, *line);
             if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
-                eprintln!(
-                    "  hata {}:{line}: {} → {:?}",
-                    file.display(),
-                    src.trim(),
-                    at
-                );
+                eprintln!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), at);
             }
-            inside.extend(
-                done.iter()
-                    .filter(|d| at.as_deref() == Some(d.name.as_str()))
-                    .map(|d| d.key.clone()),
-            );
-            named.extend(
-                done.iter()
-                    .filter(|d| src.contains(&format!("{}(", d.name)))
-                    .map(|d| d.key.clone()),
-            );
-            host.extend(
-                done.iter()
-                    .filter(|d| at.as_deref() == Some(d.host.as_str()))
-                    .map(|d| d.key.clone()),
-            );
+            inside.extend(done.iter().filter(|d| at.as_deref() == Some(d.name.as_str())).map(|d| d.key.clone()));
+            named.extend(done.iter().filter(|d| src.contains(&format!("{}(", d.name))).map(|d| d.key.clone()));
+            host.extend(done.iter().filter(|d| at.as_deref() == Some(d.host.as_str())).map(|d| d.key.clone()));
         }
-        let earliest = |set: &HashSet<String>| {
-            done.iter()
-                .find(|d| set.contains(&d.key))
-                .map(|d| d.key.clone())
-        };
+        let earliest = |set: &HashSet<String>| done.iter().find(|d| set.contains(&d.key)).map(|d| d.key.clone());
         let bad: HashSet<String> = if !inside.is_empty() {
             inside
         } else if let Some(k) = earliest(&named).or_else(|| earliest(&host)) {
@@ -921,20 +739,10 @@ pub(crate) fn crate_files(
         };
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             for d in done.iter().filter(|d| bad.contains(&d.key)) {
-                eprintln!(
-                    "  yasak: {} ← {}",
-                    d.name,
-                    d.key.lines().nth(1).unwrap_or("").trim()
-                );
+                eprintln!("  yasak: {} ← {}", d.name, d.key.lines().nth(1).unwrap_or("").trim());
             }
         }
-        eprintln!(
-            "{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı",
-            ctx.c.name,
-            round,
-            errors.len(),
-            bad.len()
-        );
+        eprintln!("{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı", ctx.c.name, round, errors.len(), bad.len());
         blocked.extend(bad);
     }
     for (p, t) in &files {
@@ -970,10 +778,7 @@ fn apply_fixes(fixes: &[Fix]) {
 /// Rattle'ın özellikleri (`rattle`, `kopru`, `kopru-dene`) dışındaki bütün özellikler. Onlar açılınca Rust'ta da
 /// Rattle için kapatılan kod düşer, sağlam parça hatalı görünürdü.
 fn all_but_rattle(dir: &Path) -> Vec<String> {
-    let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml"))
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .unwrap_or_default();
+    let manifest: toml::Table = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
     let own = |f: &str| ["rattle", "kopru", "kopru-dene"].contains(&f);
     let features = manifest.get("features").and_then(|f| f.as_table());
     let Some(features) = features.filter(|f| f.keys().any(|k| own(k))) else {
@@ -1044,11 +849,7 @@ fn name_lifetimes(body: &str) -> String {
 
 /// Varsayılan ve tüm özelliklerle derler. Döndürür: hatalar, uyarılar (dosya, satır) ve
 /// `unused_mut` düzeltmeleri.
-pub(crate) fn cargo_check(
-    dir: &Path,
-    pkg: &str,
-    target: Option<&str>,
-) -> (Vec<At>, Vec<At>, Vec<Fix>) {
+pub(crate) fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<At>, Vec<At>, Vec<Fix>) {
     let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
     let (mut errors, mut warnings, mut fixes) = (Vec::new(), Vec::new(), Vec::new());
     let spec = crate::pkg_spec(dir, pkg);
@@ -1058,8 +859,7 @@ pub(crate) fn cargo_check(
             break;
         }
         let mut cmd = Command::new(&cargo);
-        cmd.args(["check", "-q", "--message-format=json", "-p", &spec])
-            .current_dir(dir);
+        cmd.args(["check", "-q", "--message-format=json", "-p", &spec]).current_dir(dir);
         if all {
             cmd.args(all_but_rattle(dir));
         }
@@ -1067,10 +867,7 @@ pub(crate) fn cargo_check(
             Some(t) => drop(cmd.args(["--target", t])),
             None => drop(cmd.arg("--all-targets")),
         }
-        let out = cmd
-            .stderr(Stdio::null())
-            .output()
-            .unwrap_or_else(|e| panic!("{cargo} çalıştırılamadı: {e}"));
+        let out = cmd.stderr(Stdio::null()).output().unwrap_or_else(|e| panic!("{cargo} çalıştırılamadı: {e}"));
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             let Ok(m) = serde_json::from_str::<Value>(line) else {
                 continue;
@@ -1082,10 +879,7 @@ pub(crate) fn cargo_check(
             if level != "error" && level != "warning" {
                 continue;
             }
-            let root = PathBuf::from(m["manifest_path"].as_str().unwrap_or(""))
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_default();
+            let root = PathBuf::from(m["manifest_path"].as_str().unwrap_or("")).parent().map(Path::to_path_buf).unwrap_or_default();
             for sp in m["message"]["spans"].as_array().into_iter().flatten() {
                 // Yol çalışma alanının kökünden yazılır: paketin klasöründen yukarı doğru ara.
                 let name = sp["file_name"].as_str().unwrap_or("");
@@ -1096,24 +890,14 @@ pub(crate) fn cargo_check(
                 let at = (f.clone(), sp["line_start"].as_u64().unwrap_or(0) as usize);
                 if level == "error" {
                     if std::env::var("RUST2RATTLE_DEBUG").is_ok() && sp["is_primary"] == true {
-                        eprintln!(
-                            "  derleyici {}:{}: {}",
-                            at.0.file_name().unwrap_or_default().to_string_lossy(),
-                            at.1,
-                            m["message"]["message"].as_str().unwrap_or("")
-                        );
+                        eprintln!("  derleyici {}:{}: {}", at.0.file_name().unwrap_or_default().to_string_lossy(), at.1, m["message"]["message"].as_str().unwrap_or(""));
                     }
                     errors.push(at);
                 } else if m["message"]["code"]["code"] == "unused_mut" {
                     for ch in m["message"]["children"].as_array().into_iter().flatten() {
                         for cs in ch["spans"].as_array().into_iter().flatten() {
                             if let Some(r) = cs["suggested_replacement"].as_str() {
-                                fixes.push((
-                                    f.clone(),
-                                    cs["byte_start"].as_u64().unwrap_or(0) as usize,
-                                    cs["byte_end"].as_u64().unwrap_or(0) as usize,
-                                    r.to_string(),
-                                ));
+                                fixes.push((f.clone(), cs["byte_start"].as_u64().unwrap_or(0) as usize, cs["byte_end"].as_u64().unwrap_or(0) as usize, r.to_string()));
                             }
                         }
                     }
@@ -1131,10 +915,7 @@ fn fn_at(file: &Path, line: usize) -> Option<String> {
     let ast = syn::parse_file(&fs::read_to_string(file).ok()?).ok()?;
     let inside = |ts: proc_macro2::TokenStream| {
         let toks: Vec<TokenTree> = ts.into_iter().collect();
-        let (a, b) = (
-            toks.first()?.span().start().line,
-            toks.last()?.span().end().line,
-        );
+        let (a, b) = (toks.first()?.span().start().line, toks.last()?.span().end().line);
         Some((a..=b).contains(&line))
     };
     for item in &ast.items {
@@ -1178,17 +959,8 @@ pub(crate) fn use_names(ast: &syn::File) -> Vec<(String, Vec<String>)> {
 
 /// Kabuktaki `use`'dan, kullanılan ve dosyada olmayan adların satırları. Aynı ad iki kez tanımlanmasın:
 /// kabuktaki satır başka görünürlükte (`pub(super) use ..`) ya da başka gruplanmış olabilir.
-fn missing_use(
-    text: &str,
-    u: &syn::ItemUse,
-    used: &HashSet<String>,
-    have: &HashSet<String>,
-) -> String {
-    let names = use_names(&syn::File {
-        shebang: None,
-        attrs: Vec::new(),
-        items: vec![syn::Item::Use(u.clone())],
-    });
+fn missing_use(text: &str, u: &syn::ItemUse, used: &HashSet<String>, have: &HashSet<String>) -> String {
+    let names = use_names(&syn::File { shebang: None, attrs: Vec::new(), items: vec![syn::Item::Use(u.clone())] });
     let attrs: String = u
         .attrs
         .iter()
@@ -1211,12 +983,7 @@ fn missing_use(
         .collect()
 }
 
-fn thin_files(
-    ra: &mut Ra,
-    ctx: &CrateCtx,
-    shells: &[PathBuf],
-    blocked: &HashSet<String>,
-) -> Vec<Done> {
+fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet<String>) -> Vec<Done> {
     let mut done = Vec::new();
     for shell in shells {
         let shell = &fs::canonicalize(shell).unwrap();
@@ -1239,28 +1006,16 @@ fn thin_files(
                 break;
             };
             // Kabuk, dosyanın adlarını `use super::*` ile görür: onun `use` satırları da sayılır.
-            let (mut imports, mut globs) = syn::parse_file(&parent)
-                .map(|p| super::imports(&p))
-                .unwrap_or_default();
+            let (mut imports, mut globs) = syn::parse_file(&parent).map(|p| super::imports(&p)).unwrap_or_default();
             let (own, own_globs) = super::imports(&ast);
             imports.extend(own);
             globs.extend(own_globs);
-            let globs: Vec<String> = globs
-                .into_iter()
-                .filter(|g| ctx.c.external.contains(g))
-                .collect();
+            let globs: Vec<String> = globs.into_iter().filter(|g| ctx.c.external.contains(g)).collect();
             let t = Text::new(&text);
             if std::env::var("RUST2RATTLE_DEBUG").is_ok() && n == 0 && tried.is_empty() {
-                eprintln!(
-                    "  {}: {} aday",
-                    shell.display(),
-                    candidates(ctx, &imports, &globs, &ast, &t).len()
-                );
+                eprintln!("  {}: {} aday", shell.display(), candidates(ctx, &imports, &globs, &ast, &t).len());
             }
-            let Some(c) = candidates(ctx, &imports, &globs, &ast, &t)
-                .into_iter()
-                .find(|c| !tried.contains(&format!("{}\n{}", c.host, &text[c.start..c.end])))
-            else {
+            let Some(c) = candidates(ctx, &imports, &globs, &ast, &t).into_iter().find(|c| !tried.contains(&format!("{}\n{}", c.host, &text[c.start..c.end]))) else {
                 break;
             };
             tried.insert(format!("{}\n{}", c.host, &text[c.start..c.end]));
@@ -1276,11 +1031,7 @@ fn thin_files(
             };
             let Some(new) = new else {
                 if debug {
-                    eprintln!(
-                        "  RA çıkaramadı: {} {}..",
-                        c.host,
-                        text[c.start..c.end].lines().next().unwrap_or("")
-                    );
+                    eprintln!("  RA çıkaramadı: {} {}..", c.host, text[c.start..c.end].lines().next().unwrap_or(""));
                 }
                 continue;
             };
@@ -1307,13 +1058,7 @@ fn thin_files(
             };
             if !made.pure {
                 if debug {
-                    eprintln!(
-                        "  saf değil: {}",
-                        new[made.start..made.end]
-                            .lines()
-                            .find(|l| l.contains("fn "))
-                            .unwrap_or("")
-                    );
+                    eprintln!("  saf değil: {}", new[made.start..made.end].lines().find(|l| l.contains("fn ")).unwrap_or(""));
                 }
                 continue; // RA'nın açtığı parametreler dış tipte: geri al (metin eskisi gibi kalır)
             }
@@ -1327,28 +1072,12 @@ fn thin_files(
                 idents(f.to_token_stream(), &mut used);
             }
             let mut extra = String::new();
-            let mut have: HashSet<String> = syn::parse_file(&parent)
-                .map(|p| use_names(&p).into_iter().map(|(n, _)| n).collect())
-                .unwrap_or_default();
+            let mut have: HashSet<String> = syn::parse_file(&parent).map(|p| use_names(&p).into_iter().map(|(n, _)| n).collect()).unwrap_or_default();
             for item in &nast.items {
                 if let syn::Item::Use(u) = item {
-                    let f = syn::File {
-                        shebang: None,
-                        attrs: Vec::new(),
-                        items: vec![item.clone()],
-                    };
-                    let root = u
-                        .tree
-                        .to_token_stream()
-                        .into_iter()
-                        .next()
-                        .map(|t| t.to_string())
-                        .unwrap_or_default();
-                    if super::imports(&f).1.is_empty()
-                        && !ctx.c.external.contains(&root)
-                        && root != "super"
-                        && root != "self"
-                    {
+                    let f = syn::File { shebang: None, attrs: Vec::new(), items: vec![item.clone()] };
+                    let root = u.tree.to_token_stream().into_iter().next().map(|t| t.to_string()).unwrap_or_default();
+                    if super::imports(&f).1.is_empty() && !ctx.c.external.contains(&root) && root != "super" && root != "self" {
                         extra.push_str(&missing_use(&new, u, &used, &have));
                         have.extend(use_names(&f).into_iter().map(|(n, _)| n));
                     }
@@ -1359,29 +1088,15 @@ fn thin_files(
                 None => format!("{}{}", c.cfg, body.trim_start_matches('\n')),
             };
             let at = parent.find(FOOTER).unwrap_or(parent.len());
-            parent.insert_str(
-                at,
-                &format!(
-                    "\n{extra}{}",
-                    moved.trim_end_matches('\n').to_string() + "\n"
-                ),
-            );
+            parent.insert_str(at, &format!("\n{extra}{}", moved.trim_end_matches('\n').to_string() + "\n"));
             text = format!("{}{}", &new[..made.start], &new[made.end..]);
             ra.set(&parent_path, &parent);
             ra.set(shell, &text);
             fs::write(&parent_path, &parent).unwrap();
             fs::write(shell, &text).unwrap();
-            eprintln!(
-                "{}: {name} dosyaya geri alındı ({} satır)",
-                parent_path.display(),
-                body.lines().count()
-            );
+            eprintln!("{}: {name} dosyaya geri alındı ({} satır)", parent_path.display(), body.lines().count());
             n += 1;
-            done.push(Done {
-                key,
-                name,
-                host: c.host.clone(),
-            });
+            done.push(Done { key, name, host: c.host.clone() });
         }
     }
     done
@@ -1393,14 +1108,8 @@ mod tests {
 
     #[test]
     fn cikan_fonksiyonun_omru_yazilir() {
-        assert_eq!(
-            name_lifetimes("fn a(f: impl Fn(&str) -> bool) -> &str { \"\" }"),
-            "fn a(f: impl Fn(&str) -> bool) -> &'static str { \"\" }"
-        );
-        assert_eq!(
-            name_lifetimes("fn b(r: &R, p: &String) -> [&str; 2] { x }"),
-            "fn b<'a>(r: &'a R, p: &'a String) -> [&'a str; 2] { x }"
-        );
+        assert_eq!(name_lifetimes("fn a(f: impl Fn(&str) -> bool) -> &str { \"\" }"), "fn a(f: impl Fn(&str) -> bool) -> &'static str { \"\" }");
+        assert_eq!(name_lifetimes("fn b(r: &R, p: &String) -> [&str; 2] { x }"), "fn b<'a>(r: &'a R, p: &'a String) -> [&'a str; 2] { x }");
         for same in ["fn c(r: &R) -> &str { x }", "fn d(r: &R, p: &R) -> u8 { x }"] {
             assert_eq!(name_lifetimes(same), same);
         }
@@ -1424,18 +1133,12 @@ mod tests {
     fn dosyada_olan_ad_yeniden_yazilmaz() {
         let src = "#[allow(unused_imports)]\npub(super) use crate::review::{self, Review, Oteki as O};\n";
         let f = syn::parse_file(src).unwrap();
-        let syn::Item::Use(u) = &f.items[0] else {
-            panic!()
-        };
+        let syn::Item::Use(u) = &f.items[0] else { panic!() };
         let set = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
         let used = set(&["review", "Review", "O"]);
         assert_eq!(missing_use(src, u, &used, &set(&["review", "Review", "O"])), "");
-        assert_eq!(
-            missing_use(src, u, &used, &set(&["Review"])),
-            "#[allow(unused_imports)]\nuse crate::review::Oteki as O;\n#[allow(unused_imports)]\nuse crate::review;\n"
-        );
+        assert_eq!(missing_use(src, u, &used, &set(&["Review"])), "#[allow(unused_imports)]\nuse crate::review::Oteki as O;\n#[allow(unused_imports)]\nuse crate::review;\n");
     }
-
 
     #[test]
     fn konum_ve_ad_değiştirme() {
@@ -1443,9 +1146,6 @@ mod tests {
         let at = t.find('x').unwrap();
         assert_eq!(lsp_pos(t, at), json!({"line": 1, "character": 4})); // 𝄞 UTF-16'da iki birim
         assert_eq!(from_lsp(t, &json!({"line": 1, "character": 4})), Some(at));
-        assert_eq!(
-            replace_word("fun_name(x); my_fun_name; fun_name2", "fun_name", "f_saf1"),
-            "f_saf1(x); my_fun_name; fun_name2"
-        );
+        assert_eq!(replace_word("fun_name(x); my_fun_name; fun_name2", "fun_name", "f_saf1"), "f_saf1(x); my_fun_name; fun_name2");
     }
 }

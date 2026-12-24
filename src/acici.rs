@@ -34,12 +34,7 @@ pub(crate) fn crate_macros(files: &[PathBuf]) -> HashMap<String, Macro> {
 }
 
 /// Öğe yerindeki yerel makro çağrılarından `want(belirteçler (boşluksuz), açılım)` olanları açar.
-pub(crate) fn open_calls(
-    text: &str,
-    macros: &HashMap<String, Macro>,
-    why: &str,
-    want: &dyn Fn(&str, &syn::File) -> bool,
-) -> (String, usize) {
+pub(crate) fn open_calls(text: &str, macros: &HashMap<String, Macro>, why: &str, want: &dyn Fn(&str, &syn::File) -> bool) -> (String, usize) {
     let Ok(ast) = syn::parse_file(text) else { return (text.to_string(), 0) };
     let mut spans: Vec<(usize, usize, String)> = vec![];
     for item in &ast.items {
@@ -89,16 +84,10 @@ pub(crate) fn open_module_macros(root: &Path) -> Vec<String> {
         }
         for f in &files {
             let Ok(text) = fs::read_to_string(f) else { continue };
-            let (new, n) = open_calls(&text, &macros, "Rattle makronun tanımladığı modülleri okumuyor", &|_, file| {
-                file.items.iter().any(|i| matches!(i, syn::Item::Mod(_)))
-            });
+            let (new, n) = open_calls(&text, &macros, "Rattle makronun tanımladığı modülleri okumuyor", &|_, file| file.items.iter().any(|i| matches!(i, syn::Item::Mod(_))));
             if n > 0 {
                 fs::write(f, new).ok();
-                out.push(format!(
-                    "{} {}: modül tanımlayan {n} makro çağrısı açıldı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: modül tanımlayan {n} makro çağrısı açıldı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
     }
@@ -284,24 +273,11 @@ fn m(pats: &[Pat], t: &[TokenTree], b: &mut HashMap<String, Bind>, budget: &mut 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rep(
-    inner: &[Pat],
-    sep: Option<&TokenTree>,
-    op: char,
-    rest: &[Pat],
-    t: &[TokenTree],
-    b: &mut HashMap<String, Bind>,
-    done: Vec<HashMap<String, Bind>>,
-    budget: &mut u32,
-) -> bool {
+fn rep(inner: &[Pat], sep: Option<&TokenTree>, op: char, rest: &[Pat], t: &[TokenTree], b: &mut HashMap<String, Bind>, done: Vec<HashMap<String, Bind>>, budget: &mut u32) -> bool {
     let names = var_names(inner);
     // Bir yineleme daha (açgözlü), olmazsa burada bitir.
     if op != '?' || done.is_empty() {
-        let start = if !done.is_empty() && sep.is_some() {
-            if t.first().is_some_and(|x| same(x, sep.unwrap())) { Some(1) } else { None }
-        } else {
-            Some(0)
-        };
+        let start = if !done.is_empty() && sep.is_some() { if t.first().is_some_and(|x| same(x, sep.unwrap())) { Some(1) } else { None } } else { Some(0) };
         if let Some(s) = start {
             for end in (s + 1..=t.len()).rev() {
                 let mut one = HashMap::new();
@@ -463,10 +439,8 @@ mod tests {
 
     #[test]
     fn serde_deref_impl() {
-        let mac: syn::ItemMacro = syn::parse_str(
-            "macro_rules! deref_impl { ( $(#[$attr:meta])* <$($desc:tt)+ ) => { $(#[$attr])* impl <$($desc)+ { fn f(&self) { (**self).g() } } }; }",
-        )
-        .unwrap();
+        let mac: syn::ItemMacro =
+            syn::parse_str("macro_rules! deref_impl { ( $(#[$attr:meta])* <$($desc:tt)+ ) => { $(#[$attr])* impl <$($desc)+ { fn f(&self) { (**self).g() } } }; }").unwrap();
         let m = parse_macro(mac.mac.tokens).unwrap();
         let call: TokenStream = "#[cfg(feature = \"std\")] <'a, T> Serialize for Cow<'a, T> where T: ?Sized + Serialize + ToOwned".parse().unwrap();
         let out = m.expand(call).unwrap().to_string();
@@ -477,8 +451,7 @@ mod tests {
 
     #[test]
     fn ayiricili_yineleme() {
-        let mac: syn::ItemMacro =
-            syn::parse_str("macro_rules! m { ($($t:ty),* ; $e:expr) => { $(impl X for $t { const N: u8 = $e; })* }; }").unwrap();
+        let mac: syn::ItemMacro = syn::parse_str("macro_rules! m { ($($t:ty),* ; $e:expr) => { $(impl X for $t { const N: u8 = $e; })* }; }").unwrap();
         let m = parse_macro(mac.mac.tokens).unwrap();
         let out = m.expand("u8, Vec<u16> ; 1 + 2".parse().unwrap()).unwrap().to_string();
         assert_eq!(out.matches("impl X for").count(), 2, "{out}");
