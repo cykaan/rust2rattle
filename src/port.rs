@@ -196,6 +196,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::gercek::run(&root));
     gated.extend(crate::yerel::run(&root));
     gated.extend(crate::metinsi::run(&root));
+    gated.extend(crate::denetimli::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
     gated.extend(crate::metin::split_long(&root));

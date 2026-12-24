@@ -24,6 +24,7 @@ mod bagla;
 mod beklenen;
 mod betik;
 mod bicim;
+mod denetimli;
 mod dilim;
 mod dilimptr;
 mod dizi;
