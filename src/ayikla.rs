@@ -799,6 +799,11 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
         if !files.iter().any(by_path) {
             dev.remove("pretty_assertions");
         }
+        let single = files.iter().filter(|f| !crate::is_shell(&f.display().to_string())).map(|f| gate_single_tests(f, &dev)).sum::<usize>();
+        if single > 0 {
+            crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+            out.push(format!("{}: {single} test Rattle derlemesinde kapalı (Rattle'da olmayan test bağımlılığı); modülün kalanı açık", c.name));
+        }
         // (dosya, öznitelik satırı, modül adı, içerik)
         let mut mods: Vec<(PathBuf, usize, String, String)> = vec![];
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
@@ -814,7 +819,8 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
                 if gated.contains(&i) {
                     continue;
                 }
-                let uses_dev = dev.iter().any(|d| mentions_crate(body, d));
+                let open = without_closed_tests(body);
+                let uses_dev = dev.iter().any(|d| mentions_crate(&open, d));
                 let uses_gated = names.iter().any(|n| path_use(body, n));
                 if uses_dev || uses_gated {
                     gated.push(i);
@@ -867,6 +873,47 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
         ));
     }
     out
+}
+
+fn external_tests(text: &str, which: &dyn Fn(&syn::ItemFn) -> bool) -> Vec<std::ops::Range<usize>> {
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        if let syn::Item::Fn(f) = i
+            && f.attrs.iter().any(|a| a.path().is_ident("test"))
+            && which(f)
+        {
+            out.push(syn::spanned::Spanned::span(f).byte_range());
+        }
+    }
+    out
+}
+
+fn blanked(text: &str, ranges: &[std::ops::Range<usize>]) -> String {
+    let mut t = text.to_string();
+    for r in ranges.iter().rev() {
+        t.replace_range(r.clone(), "");
+    }
+    t
+}
+
+/// Bağımlılığı yalnız birkaç `#[test]` anıyorsa (smallvec'in `test_serde`'si) onlar kapanır, modülün kalanı çalışır.
+fn gate_single_tests(file: &Path, dev: &HashSet<String>) -> usize {
+    let Ok(text) = fs::read_to_string(file) else { return 0 };
+    let found = external_tests(&text, &|f| !crate::uyum::off_in_rattle(&f.attrs) && dev.iter().any(|d| mentions_crate(&text[syn::spanned::Spanned::span(f).byte_range()], d)));
+    let rest = blanked(&text, &found);
+    if found.is_empty() || dev.iter().any(|d| mentions_crate(&rest, d)) {
+        return 0;
+    }
+    let edits = found.iter().map(|r| (r.start..r.start, format!("{NOT_RATTLE} // rattle-tr: Rattle'da olmayan test bağımlılığı\n"))).collect();
+    fs::write(file, crate::soyut::apply(&text, edits)).ok();
+    found.len()
+}
+
+fn without_closed_tests(body: &str) -> String {
+    blanked(body, &external_tests(body, &|f| crate::uyum::off_in_rattle(&f.attrs)))
 }
 
 /// Yalnız `dev-dependencies`'te olan bağımlılıkların koddaki adları.

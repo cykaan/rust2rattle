@@ -18,6 +18,7 @@ ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözle�
 ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
+ap.add_argument('--cikar', default='', help='`--zorla` ile: kanıt hedefinde kapanacak seçenekler ve aynı adlı bağımlılıklar (ör. serde)')
 ap.add_argument('--sure', default='60')
 ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
 A = ap.parse_args()
@@ -35,7 +36,8 @@ def hedefler(d):
     exec(open(os.path.join(d, 'BUILD.bazel')).read(), G(glob=lambda *a, **k: [], load=lambda *a: None, package=lambda **k: None, True_=True))
     kws = [kw for k, kw in out if k == 'rattle_library']
     if A.zorla and kws and not any(k['name'].endswith('.kanitli') for k in kws):
-        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', []))
+        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', [])); cik = [x for x in A.cikar.split(',') if x]
+        f = [x for x in f if x not in cik]; kw['deps'] = [x for x in kw.get('deps', []) if x.startswith('@rattle//') or x.rsplit('/', 1)[-1].split(':')[0] not in cik]
         if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
         kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]
         kws.append(kw)

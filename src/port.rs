@@ -223,6 +223,8 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
     // Rattle özelliğiyle derlenir hâle geldikten sonra: `--kismi`'de öncesi derlenmez.
     gated.extend(crate::soyut::late(&root));
+    gated.extend(crate::vektor::run(&root));
+    gated.extend(crate::bayt::run(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| {
