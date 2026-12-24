@@ -331,6 +331,18 @@ rand_chacha (14), getrandom, sha2, toml, parking_lot_core, errno ve ppv-lite86'n
 kabukladıktan sonra geçiyor; time'ın birim testi de (entegrasyon testleri crates.io paketinde
 özgün hâliyle de derlenmiyor).
 
+### serde biçimlerinde ömürler
+
+serde biçimi (JSON, TOML gibi) yazan crate'te Rust'ın kabul ettiği, kanıtın etmediği dört yazım kendiliğinden değişir.
+Hepsi rustc ile denetlenir, davranış aynıdır:
+
+- `Err(E::invalid_type(.., &self))`, `&visitor`: okuyucu hata metnine `'de` ömrünü adında taşıyan sarmalayıcıyla
+  verilir (`beklenen`).
+- `fn deserialize_enum(self, _name: &str, ..)`: trait'teki gibi `&'static str` (`imza`).
+- `impl<'de, 'a, R: Read<'de> + 'a> SeqAccess<'de> for Seq<'a, R>`: tipin kendisi `R: 'a` diyorsa koşul düşer (`imza`).
+- `value.serialize(&mut ser)`, `ser` somut yazıcıyken: çağrı yazıcının genel yardımcısından geçer, yoksa kanıt adım
+  sınırını aşar (`yazici`).
+
 ## Rattle'ın kütüphanesine göre kabuklama (`kabukla --rattle`)
 
 `--rattle <rattle-tr>` verilince (`port` bunu hep yapar) kabuklama, ne projede ne Rattle'ın

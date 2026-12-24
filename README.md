@@ -168,9 +168,9 @@ undefined behaviour, went through with no hand-written contracts.
 | regex 1.13.2, regex-automata 0.4.19, aho-corasick 1.1.5, smallvec 1.16.7, itertools 0.16.0, earcutr 0.5.0 | yes | yes | not yet | ported with no hand edits; measured 23 Dec 2026 (7, 197, 130, 52, 4 and 27 tests). This is the real regex, with `bytes`, `RegexSet` and `\p{..}`; SIMD search is off under `rattle`, so it gives the same answers more slowly. `caps["name"]` can't be written there (`Index` can't return `str`): use `caps.name("name")` |
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
-| serde_core / serde | yes | yes (serde_core) | no | with 32 GB RAM the proof runs (about 28 GB, 16 min) and stops at prover limits in serde's `Content` helpers (lifetime bounds, recursion through `Visitor`); `CStr`, `Path`, `OsStr` and `Cow` impls are not available under `rattle` |
+| serde_core 1.0.230, serde 1.0.230, serde_json 1.0.157, serde_spanned 1.1.3, toml_datetime 1.1.3, toml 1.2.3 | yes | yes (serde_core, toml) | yes | ported with no hand edits from a serde whose reader and writer traits have no proof cycles (`--serde`); measured 24 Dec 2026 on a 32 GB machine. serde_core's theorem takes about 95 minutes, each of the others 1 to 6. A program that reads and writes JSON gives the same answers and error texts as with upstream serde_json |
 | rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type |
-| rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it waits on the serde proof |
+| rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it hasn't been tried since serde was proved |
 | scopeguard | yes | yes | not yet | |
 | hashbrown 0.17.2, anyhow 1.0.105, log 0.4.35, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
 | heck 0.5.0 | yes | yes | yes | ported with no hand edits; measured 22 Dec 2026 |
@@ -206,8 +206,10 @@ at first and now port with no hand edits (serde_core: serde_json output identica
 - **serde_core.** Rattle has no single generic `Cow<T>` or `Box<T>`, only one type per form (`CowStr`,
   `CowSlice`, `BoxPath` and so on), and serde writes its impls with a macro. `port` opens the crate's own
   `macro_rules!` and splits each generic impl into those forms. The result writes and reads JSON exactly like
-  upstream serde through serde_json on 22 cases. Proving it is the open problem: it
-  needs about 28 GB of RAM and stops at prover limits described under [rattle-tr](https://github.com/cykaan/rattle-tr).
+  upstream serde through serde_json on 22 cases. Its proof took three changes: a `Visitor` and `Deserializer` that
+  no longer call each other in a circle, a compiler that checks a contract with many generic methods in parts, and
+  signatures that name each lifetime as the trait does. Since 24 December serde_core, serde, serde_json and toml are
+  proved in Rattle.
 
 ## How it works
 
@@ -412,9 +414,9 @@ after this passes. `scripts/sunucu-baslat.sh` is what a build server runs at boo
   Rattle compiler has the final word.
 - Safe stand-ins for known `unsafe` code are matched by exact text (serde_json 1.0.157, zmij 1.0.23, winnow 1.0.5). Another version is left
   as it is and gets no proved target. The stand-ins are only on in the Rattle build; under rustc they pass the same tests, and
-  zmij's prints every `f32` like upstream. All three compile in Rattle; the winnow and zmij ones are proved too, the serde_json one is not yet.
-- `bicim` checks its work with rustc: the converted crates pass their own tests and write the same bytes, but nothing
-  of it has been compiled or proved in Rattle yet. Serializers that hold a borrow and are passed by value (toml's
+  zmij's prints every `f32` like upstream. All three compile in Rattle and are proved too.
+- `bicim` checks its work with rustc: the converted crates pass their own tests and write the same bytes. Of the
+  formats, serde_json and toml are compiled and proved in Rattle; the others haven't been tried there. Serializers that hold a borrow and are passed by value (toml's
   `ValueSerializer<'d>`) stay on the slower `dyn` path.
 - Proc macros other than `thiserror`, `serde` and `deprecate-until` are not expanded.
 - Some things are closed under `rattle` rather than ported (listed per crate in the table above),
