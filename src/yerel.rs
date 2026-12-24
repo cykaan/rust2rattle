@@ -35,6 +35,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(foreign_ranges, "başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
+    rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");
     rule(byte_cows, "bayt metninden `Cow` dilim olarak yazıldı");
     rule(racy_reads, "iyimser (`read_volatile`) okuma yolu Rattle'da kapalı, kilitli yol kullanılır");
     rule(caught_panics, "yakalanan panikleri toplayan dal Rattle'da ulaşılmaz (panik programı durdurur)");
@@ -783,7 +784,7 @@ pub(crate) mod __r2r_denetim {
     #[cfg(not(feature = "rattle"))]
     mod with {
         #[inline(always)]
-        pub(crate) unsafe fn char_of(code: u32) -> char {
+        pub(crate) const unsafe fn char_of(code: u32) -> char {
             unsafe { ::core::char::from_u32_unchecked(code) }
         }
         #[inline(always)]
@@ -795,6 +796,10 @@ pub(crate) mod __r2r_denetim {
             unsafe { items.get_unchecked_mut(at) }
         }
         #[inline(always)]
+        pub(crate) unsafe fn some<T>(it: Option<T>) -> T {
+            unsafe { it.unwrap_unchecked() }
+        }
+@NZ_RUST        #[inline(always)]
         pub(crate) unsafe fn never() -> ! {
             unsafe { ::core::hint::unreachable_unchecked() }
         }
@@ -802,8 +807,8 @@ pub(crate) mod __r2r_denetim {
     #[cfg(feature = "rattle")]
     mod with {
         #[inline(always)]
-        pub(crate) fn char_of(code: u32) -> char {
-            match ::core::char::from_u32(code) {
+        pub(crate) const fn char_of(code: u32) -> char {
+            match char::from_u32(code) {
                 Some(it) => it,
                 None => unreachable!(),
             }
@@ -817,12 +822,19 @@ pub(crate) mod __r2r_denetim {
             &mut items[at]
         }
         #[inline(always)]
+        pub(crate) fn some<T>(it: Option<T>) -> T {
+            match it {
+                Some(it) => it,
+                None => unreachable!(),
+            }
+        }
+@NZ_RATTLE        #[inline(always)]
         pub(crate) fn never() -> ! {
             unreachable!()
         }
     }
     #[allow(unused_imports)]
-    pub(crate) use with::{char_of, get, get_mut, never};
+    pub(crate) use with::{char_of, get, get_mut, never, some@NZ_NAMES};
 }
 "#;
     let found = |text: &str| -> Vec<Edit> {
@@ -855,6 +867,10 @@ pub(crate) mod __r2r_denetim {
                     "get_unchecked_mut" => Some(("get_mut", "&mut ")),
                     _ => None,
                 };
+                if m.method == "unwrap_unchecked" && m.args.is_empty() {
+                    self.1.push((m.span().byte_range(), format!("crate::__r2r_denetim::some({})", &self.0[m.receiver.span().byte_range()])));
+                    return;
+                }
                 if let (Some((to, by)), 1) = (to, m.args.len()) {
                     let (r, a) = (m.receiver.span().byte_range(), m.args[0].span().byte_range());
                     self.1.push((m.span().byte_range(), format!("crate::__r2r_denetim::{to}({by}{}, {})", &self.0[r], &self.0[a])));
@@ -876,6 +892,7 @@ pub(crate) mod __r2r_denetim {
         let Some(ast) = parse(text) else { return vec![] };
         let mut v = V(text, vec![]);
         v.visit_file(&ast);
+        v.1.extend(unchecked_paths(text));
         v.1
     };
     if before.iter().all(|(_, t)| found(t).is_empty()) || before.iter().any(|(_, t)| t.contains("mod __r2r_denetim")) {
@@ -883,12 +900,82 @@ pub(crate) mod __r2r_denetim {
     }
     need_feature(before);
     let mut withal = before.clone();
-    withal[li].1.push_str(MODULE);
+    withal[li].1.push_str(&with_nonzero(MODULE, before));
     let r = each_edit(&withal, attempt, found, "denetimsiz çağrı Rattle'da denetimli karşılığıyla");
     if !matches!(r, Some(Ok(_))) {
         crate::dilim::write_all(before);
     }
     r
+}
+
+/// `NonZeroU16::new_unchecked(x)` için yalnız crate'in kullandığı genişlikler.
+fn with_nonzero(module: &str, before: &Texts) -> String {
+    let (mut rust, mut rattle, mut names) = (String::new(), String::new(), String::new());
+    for (ty, int) in NONZERO {
+        if !before.iter().any(|(_, t)| unchecked_paths(t).iter().any(|(_, n)| n.ends_with(&format!("nonzero_{int}")))) {
+            continue;
+        }
+        rust.push_str(&format!("        #[inline(always)]\n        pub(crate) const unsafe fn nonzero_{int}(it: {int}) -> ::core::num::{ty} {{\n            unsafe {{ ::core::num::{ty}::new_unchecked(it) }}\n        }}\n"));
+        rattle.push_str(&format!("        #[inline(always)]\n        pub(crate) const fn nonzero_{int}(it: {int}) -> ::core::num::{ty} {{\n            match ::core::num::{ty}::new(it) {{\n                Some(it) => it,\n                None => unreachable!(),\n            }}\n        }}\n"));
+        names.push_str(&format!(", nonzero_{int}"));
+    }
+    module.replace("@NZ_RUST", &rust).replace("@NZ_RATTLE", &rattle).replace("@NZ_NAMES", &names)
+}
+
+const NONZERO: [(&str, &str); 6] = [("NonZeroU8", "u8"), ("NonZeroU16", "u16"), ("NonZeroU32", "u32"), ("NonZeroU64", "u64"), ("NonZeroU128", "u128"), ("NonZeroUsize", "usize")];
+
+/// Makro gövdelerinde de aranan yollar: `NonZeroU16::new_unchecked(` (her yerde), `char::from_u32_unchecked(` (yalnız
+/// makroda; dışarıdakini çağrı gezgini bulur).
+fn unchecked_paths(text: &str) -> Vec<Edit> {
+    use proc_macro2::{TokenStream, TokenTree as T};
+    fn walk(ts: TokenStream, in_macro: bool, out: &mut Vec<Edit>) {
+        let v: Vec<T> = ts.into_iter().collect();
+        let name = |k: usize| if let Some(T::Ident(i)) = v.get(k) { i.to_string() } else { String::new() };
+        let colons = |k: usize| matches!((v.get(k), v.get(k + 1)), (Some(T::Punct(a)), Some(T::Punct(b))) if a.as_char() == ':' && b.as_char() == ':');
+        let mut k = 0;
+        while k < v.len() {
+            if name(k) == "mod" && name(k + 1).starts_with("__r2r") {
+                k += 3;
+                continue;
+            }
+            if let T::Group(g) = &v[k] {
+                let inside = in_macro || k >= 3 && name(k - 3) == "macro_rules";
+                walk(g.stream(), inside, out);
+            }
+            if let T::Ident(_) = &v[k]
+                && (k < 2 || !colons(k - 2) || k < 3 || !matches!(v[k - 3], T::Ident(_)))
+            {
+                // Yolun sonu.
+                let mut e = k;
+                while colons(e + 1) && matches!(v.get(e + 3), Some(T::Ident(_))) {
+                    e += 3;
+                }
+                if e > k && matches!(v.get(e + 1), Some(T::Group(_))) {
+                    let (last, ty) = (name(e), name(e - 3));
+                    let to = match last.as_str() {
+                        "new_unchecked" => NONZERO.iter().find(|n| n.0 == ty).map(|n| format!("nonzero_{}", n.1)),
+                        "from_u32_unchecked" if in_macro && ty == "char" => Some("char_of".into()),
+                        _ => None,
+                    };
+                    if let Some(to) = to {
+                        let from = if k >= 2 && colons(k - 2) { k - 2 } else { k };
+                        let r = v[from].span().byte_range().start..v[e].span().byte_range().end;
+                        out.push((r, format!("{}crate::__r2r_denetim::{to}", if in_macro { "$" } else { "" })));
+                    }
+                }
+                k = e;
+            }
+            k += 1;
+        }
+    }
+    if !text.contains("_unchecked(") {
+        return vec![];
+    }
+    let mut out = vec![];
+    if let Ok(ts) = text.parse::<TokenStream>() {
+        walk(ts, false, &mut out);
+    }
+    out
 }
 
 /// `impl Iterator for .. { fn count(self) -> usize { self.size_hint().0 } }` (tinyvec, regex, utf8_iter): trait'in hazır
@@ -982,17 +1069,10 @@ fn transmute_asserts(text: &str) -> Vec<Edit> {
     }
 }
 
-/// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
-/// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
-fn enums_from_bits(text: &str) -> Vec<Edit> {
-    if !text.contains("transmute::<u8, ") {
-        return vec![];
-    }
-    let Some(ast) = parse(text) else { return vec![] };
-    let mut items = vec![];
-    items_deep(&ast.items, &mut items);
+/// Alansız enum'ların sayı → ad eşlemesi.
+fn unit_enums(items: &[&syn::Item]) -> std::collections::HashMap<String, Vec<(u32, String)>> {
     let mut enums: std::collections::HashMap<String, Vec<(u32, String)>> = Default::default();
-    for i in &items {
+    for i in items {
         let syn::Item::Enum(e) = i else { continue };
         let mut next = 0;
         let mut all = vec![];
@@ -1015,6 +1095,80 @@ fn enums_from_bits(text: &str) -> Vec<Edit> {
             enums.insert(e.ident.to_string(), all);
         }
     }
+    enums
+}
+
+/// `macro_rules! byte_methods { ($byte:ident) => { unsafe fn new_unchecked($byte: u8) -> Self { transmute($byte) } } }`
+/// ve `impl Ascii { byte_methods!(ascii); }` (utf_types): enum'lar makronun çağrıldığı yerden bilinir.
+fn enums_from_bits_in_macros(text: &str) -> Vec<Edit> {
+    if !text.contains("transmute($") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let enums = unit_enums(&items);
+    let mut out = vec![];
+    let mut given: Vec<String> = vec![];
+    for m in &items {
+        let syn::Item::Macro(m) = m else { continue };
+        let Some(name) = &m.ident else { continue };
+        let r = m.span().byte_range();
+        let src = &text[r.clone()];
+        let mut here = vec![];
+        for (at, _) in src.match_indices("transmute($") {
+            let Some(end) = src[at..].find(')').map(|e| at + e + 1) else { continue };
+            let arg = &src[at + "transmute(".len()..end - 1];
+            let Some(f) = src[..at].rfind("fn ") else { continue };
+            let head = src[f..].split('{').next().unwrap_or("").replace(' ', "");
+            if !head.contains(&format!("({arg}:u8)->Self")) {
+                continue;
+            }
+            let from = src[..at].rfind(|c: char| !c.is_alphanumeric() && c != ':' && c != '_').map_or(0, |i| i + 1);
+            here.push((r.start + from..r.start + end, format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ Self::__r2r_from_bits({arg}) }} }}", &src[from..end])));
+        }
+        if here.is_empty() {
+            continue;
+        }
+        let users: Vec<&syn::ItemImpl> = items
+            .iter()
+            .filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None })
+            .filter(|i| i.items.iter().any(|x| matches!(x, syn::ImplItem::Macro(x) if x.mac.path.is_ident(name))))
+            .collect();
+        // Makro başka makrodan ya da enum olmayan bir tipte de çağrılıyorsa eşleme eksik kalırdı.
+        let calls = text.matches(&format!("{name}!")).count();
+        if users.is_empty() || calls != users.len() || !users.iter().all(|u| enums.contains_key(&toks(&u.self_ty))) {
+            continue;
+        }
+        out.extend(here);
+        for u in users {
+            let ty = toks(&u.self_ty);
+            if given.contains(&ty) {
+                continue;
+            }
+            let arms: String = enums[&ty].iter().map(|(n, v)| format!("            {n} => Self::{v},\n")).collect();
+            let end = u.span().byte_range().end;
+            out.push((end..end, format!("\n\n// rust2rattle: Rattle'da `transmute` yerine sayıları tek tek eşleyen `match`.\n#[cfg(feature = \"rattle\")]\nimpl {ty} {{\n    const fn __r2r_from_bits(bits: u8) -> Self {{\n        match bits {{\n{arms}            _ => unreachable!(),\n        }}\n    }}\n}}")));
+            given.push(ty);
+        }
+    }
+    // Makro ile eşlemeler tek değişiklik olmalı.
+    if out.is_empty() {
+        return out;
+    }
+    vec![(0..text.len(), crate::soyut::apply(text, out))]
+}
+
+/// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
+/// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
+fn enums_from_bits(text: &str) -> Vec<Edit> {
+    if !text.contains("transmute::<u8, ") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let enums = unit_enums(&items);
     let mut v = Calls(
         text,
         |c: &syn::ExprCall, src: &str| {
@@ -1528,6 +1682,11 @@ mod tests {
         assert!(t.contains("D<'p, A: Array + 'p>") && !t.contains("'p + 'p"), "{t}");
         let t = done(quick_overrides, "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }");
         assert_eq!(t.matches("r2r_kanit").count(), 3, "{t}");
+        let t = done(enums_from_bits_in_macros, "enum A { X = 0, Y = 9 } macro_rules! m { ($b:ident) => { const unsafe fn n($b: u8) -> Self { unsafe { core::mem::transmute($b) } } }; } impl A { m!(b); }");
+        assert!(t.contains("{ Self::__r2r_from_bits($b) }") && t.contains("9 => Self::Y"), "{t}");
+        assert_eq!(done(enums_from_bits_in_macros, "struct A; macro_rules! m { ($b:ident) => { fn n($b: u8) -> Self { transmute($b) } }; } impl A { m!(b); }").matches("cfg").count(), 0);
+        let t = done(unchecked_paths, "macro_rules! m { () => { char::from_u32_unchecked(1); NonZeroU16::new_unchecked(x) }; } fn f() { ::core::num::NonZeroU8::new_unchecked(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }");
+        assert_eq!(t, "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }");
         let t = done(enums_from_bits, "enum S { A = 0, B = 1 } const fn f(d: u8) -> S { unsafe { mem::transmute::<u8, S>(d & 1) } }");
         assert!(t.contains("match d & 1 { 0 => S::A, 1 => S::B, _ => unreachable!() }"), "{t}");
         let t = done(transmute_asserts, "use core::{mem, fmt};\nmacro_rules! s { ($( $bool: expr, )+) => { fn _static_assert() { $( let _ = mem::transmute::<[u8; $bool as usize], u8>; )+\n } } }");
