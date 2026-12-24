@@ -256,6 +256,7 @@ def kanitla(kw, d):
         for ad in A.parca.split(','):
             t = time.time(); k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.deneme', ['--trial', '--no-callees', '--only', ad, *(antt(kw, d, 'proofs', '--antt') or otomatik())])
             print(f"{ad}: {'eksik yok' if not k else 'DÜŞTÜ'} ({time.time()-t:.0f} sn)", flush=True); son |= k
+            if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
             if k: yaz(m)
         return son
     k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', antt(kw, d, 'proofs', '--antt') or otomatik())
@@ -263,6 +264,7 @@ def kanitla(kw, d):
         hepsi = list(dict.fromkeys([f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in b if not x.startswith(STD)] + [c]))
         k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem'])
     print(f"{kw['name']}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
+    if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
     if k: yaz(m)
     elif A.yaz: hedef_yaz(kw, d)
     # Her biri yüzlerce MB. Kayıtta başka bir crate'in kullandığı sözleşme kalır (onun altındakiler de bunu okur).

@@ -33,14 +33,22 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 
 /// Her crate için `rule`'u dener; `None`: yapılacak iş yok. Derlenmezse her şey geri alınır.
 pub(crate) fn each_crate(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
+    each_with_root(root, &["src/lib.rs"], rule)
+}
+
+/// `each_crate`, yalnız `src/main.rs`'i olan programlarla birlikte.
+pub(crate) fn each_target(root: &Path, rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
+    each_with_root(root, &["src/lib.rs", "src/main.rs"], rule)
+}
+
+fn each_with_root(root: &Path, mains: &[&str], rule: impl Fn(&Texts, usize, &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>>) -> Vec<String> {
     let mut crates = Vec::new();
     find_crates(root, &mut crates);
     let dirs: HashSet<PathBuf> = crates.iter().map(|c| c.dir.clone()).collect();
     let mut out = vec![];
     for c in &crates {
         let before = crate_texts(&c.dir, &dirs);
-        let lib = c.dir.join("src/lib.rs");
-        let Some(li) = before.iter().position(|(f, _)| *f == lib) else { continue };
+        let Some(li) = mains.iter().find_map(|m| before.iter().position(|(f, _)| *f == c.dir.join(m))) else { continue };
         let toml = c.dir.join("Cargo.toml");
         let manifest = fs::read_to_string(&toml).ok();
         let attempt = |texts: &Texts| {

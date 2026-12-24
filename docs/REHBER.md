@@ -255,7 +255,15 @@ hatası (`*ptr.add(i)`) aynı düzende reddedildi.
 | --- | --- |
 | brug, Sculta-TR lang / cli / mcp, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
 | kımıltı (27 bin satır), sculta-core (43 bin satır) | bütün modüller tek tek (`--parca`) eksiksiz; tek parça teorem 6 GB'a sığmıyor (sculta-core'da denenmedi) |
-| fl0wers-core | 44 modülün 43'ü; `build_map` (3.203 satırlık tek işlev) kanıt aracının sınırını aşıyor, bölünmeli |
+| fl0wers-core | 44 modülün hepsi (`--parca`); `build_map` kendiliğinden bölünerek |
+
+**Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
+aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
+dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`
+`ControlFlow` ile dışarı taşınır. fl0wers `build_map` (28 bin parça) bölünmeden sınırı aşıyor, 3 parça ayrılınca geçiyor;
+13 haritanın çıktısı bayt bayt aynı. Sınırı yalnız boy belirlemez: kısa bir işlev takılırsa `R2R_BOL=4000 rust2rattle kural bol .`
+eşiği düşürür. Derlenmeyen parça bölünmez; `const`, `async` işlevlere ve makro içindeki çıkışlara dokunulmaz, uzun kalan
+işlevin adı yazılır.
 
 Kanıt için eklenen iki kural: kapanış içindeki `ptr::eq`, başka crate'in dizi sabiti. sculta-core'un SIMD yazımları Rattle'da
 kapalı (düz yazım derlenir), kanıt onları kapsamaz. Gerçek teorem için eksik kalanlar: clap_builder'da `OsStr` ve `Str`'nin

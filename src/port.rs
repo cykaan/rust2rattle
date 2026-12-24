@@ -201,6 +201,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
     gated.extend(crate::metin::split_long(&root));
+    gated.extend(crate::bol::run(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
