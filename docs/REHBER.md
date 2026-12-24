@@ -260,7 +260,8 @@ hatası (`*ptr.add(i)`) aynı düzende reddedildi.
 Kanıt için eklenen iki kural: kapanış içindeki `ptr::eq`, başka crate'in dizi sabiti. sculta-core'un SIMD yazımları Rattle'da
 kapalı (düz yazım derlenir), kanıt onları kapsamaz. Gerçek teorem için eksik kalanlar: clap_builder'da `OsStr` ve `Str`'nin
 `AsRef<Path>`'i `specs/Impls.antt` ister (denemede çıkarıldı); earcutr'ın kullandığı `tuples`, `tuple_windows`
-itertools'un kanıtlı hedefinde kapalı; miniz_oxide, png, anyhow kanıtsız.
+itertools'un kanıtlı hedefinde kapalı; anyhow, clap, clap_builder,
+anstream ve earcutr'ın kanıtlı hedefi yok (miniz_oxide, flate2 ve png 24 Aralık'ta kanıtlandı).
 
 Kanıt 10.000 parçadan uzun sabiti kabul etmez; `metin` 8.000 bayttan uzun gömülü metni Rattle'da parçalardan birleştirir.
 
