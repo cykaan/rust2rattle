@@ -1,0 +1,3 @@
+# DENEME: imzaları aynı, içi boş toml. Yalnız uygulamanın kendi kodundaki kanıt engellerini yerelde görmek için.
+rattle_library(name = "toml", crate_features = ["rattle"], proved = False, root = "src/lib.rs", deps = ["@rattle//library/std"])
+rattle_library(name = "toml.kanitli", crate_features = ["rattle"], root = "src/lib.rs", deps = ["@rattle//library/std"])

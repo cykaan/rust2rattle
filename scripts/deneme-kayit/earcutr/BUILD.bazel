@@ -1,0 +1,3 @@
+# DENEME: imzaları aynı, içi boş earcutr. Yalnız uygulamanın kendi kodundaki kanıt engellerini yerelde görmek için.
+rattle_library(name = "earcutr", crate_features = ["rattle"], proved = False, root = "src/lib.rs", deps = ["@rattle//library/std"])
+rattle_library(name = "earcutr.kanitli", crate_features = ["rattle"], root = "src/lib.rs", deps = ["@rattle//library/std"])

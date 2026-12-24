@@ -1,0 +1,3 @@
+# DENEME: imzaları aynı, içi boş serde_json. Yalnız uygulamanın kendi kodundaki kanıt engellerini yerelde görmek için.
+rattle_library(name = "serde_json", crate_features = ["rattle"], proved = False, root = "src/lib.rs", deps = ["@rattle//library/std"])
+rattle_library(name = "serde_json.kanitli", crate_features = ["rattle"], root = "src/lib.rs", deps = ["@rattle//library/std"])
