@@ -85,9 +85,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         }
         match done {
             Some((n, k)) => out.push(format!("{}: {n} genel `Cow`/`Box`/`&T` impl'i (`T: ?Sized`) Rattle'da {k} biçime ayrıldı", c.name)),
-            None if tried => {
-                out.push(format!("{}: genel `Cow`/`Box`/`&T` impl'i biçimlere ayrılamadı (derlenmedi), dokunulmadı", c.name))
-            }
+            None if tried => out.push(format!("{}: genel `Cow`/`Box`/`&T` impl'i biçimlere ayrılamadı (derlenmedi), dokunulmadı", c.name)),
             None => {}
         }
     }
@@ -97,8 +95,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
 /// Öğe yerindeki, genel `Cow`/`Box`/`&T` impl'i üreten yerel makro çağrılarını açar.
 fn open_cow_macros(text: &str, macros: &HashMap<String, crate::acici::Macro>) -> (String, usize) {
     crate::acici::open_calls(text, macros, "Rattle'ın `Cow`/`Box` biçimleri için", &|tokens, file| {
-        (tokens.contains("forCow<") || tokens.contains("forBox<") || tokens.contains("for&"))
-            && !impls(&quote::ToTokens::to_token_stream(file).to_string()).is_empty()
+        (tokens.contains("forCow<") || tokens.contains("forBox<") || tokens.contains("for&")) && !impls(&quote::ToTokens::to_token_stream(file).to_string()).is_empty()
     })
 }
 
@@ -148,9 +145,12 @@ fn cow_param(i: &syn::ItemImpl) -> Option<String> {
     let unsized_ok = |bs: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| {
         bs.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if matches!(t.modifier, syn::TraitBoundModifier::Maybe(_))))
     };
-    let in_where = i.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
-        matches!(p, syn::WherePredicate::Type(t) if quote::ToTokens::to_token_stream(&t.bounded_ty).to_string() == name && unsized_ok(&t.bounds))
-    });
+    let in_where = i
+        .generics
+        .where_clause
+        .iter()
+        .flat_map(|w| &w.predicates)
+        .any(|p| matches!(p, syn::WherePredicate::Type(t) if quote::ToTokens::to_token_stream(&t.bounded_ty).to_string() == name && unsized_ok(&t.bounds)));
     (unsized_ok(&param.bounds) || in_where).then_some(name)
 }
 
@@ -179,7 +179,14 @@ fn rewrite(text: &str, forms: &[usize], crate_text: &str) -> (String, usize) {
             }
             // Somut biçim yalnız `T`'nin sınırları o biçim için crate'te gerçekten uygulanmışsa (log'un
             // `impl<T: ?Sized + Log> Log for Box<T>`'i: `str: Log` yok → `Box<str>` biçimi yazılmaz).
-            let tok = match name { "str" => Some("str"), "dilim" => Some("["), "Path" => Some("Path"), "OsStr" => Some("OsStr"), "CStr" => Some("CStr"), _ => None };
+            let tok = match name {
+                "str" => Some("str"),
+                "dilim" => Some("["),
+                "Path" => Some("Path"),
+                "OsStr" => Some("OsStr"),
+                "CStr" => Some("CStr"),
+                _ => None,
+            };
             if let Some(tok) = tok
                 && !traits.iter().all(|tr| has_impl(crate_text, tr, tok))
             {
@@ -259,9 +266,7 @@ fn instance(imp: &syn::ItemImpl, t: &str, name: &str, form: &str, owned: &str, c
         s == format!("{t}::Owned") || s == format!("<{t}asToOwned>::Owned") || s.ends_with(&format!("<{t}asToOwned>::Owned"))
     };
     let keep = |b: &syn::TypeParamBound| match b {
-        syn::TypeParamBound::Trait(tb) => {
-            !matches!(tb.modifier, syn::TraitBoundModifier::Maybe(_)) && tb.path.segments.last().is_none_or(|s| s.ident != "ToOwned")
-        }
+        syn::TypeParamBound::Trait(tb) => !matches!(tb.modifier, syn::TraitBoundModifier::Maybe(_)) && tb.path.segments.last().is_none_or(|s| s.ident != "ToOwned"),
         _ => true,
     };
     let mut params = syn::punctuated::Punctuated::<syn::GenericParam, syn::Token![,]>::new();
@@ -348,10 +353,7 @@ fn instance(imp: &syn::ItemImpl, t: &str, name: &str, form: &str, owned: &str, c
             let s = quote::ToTokens::to_token_stream(&*e).to_string().replace(' ', "");
             let pre = format!("{}::Owned::", self.t);
             if let Some(rest) = s.strip_prefix(&pre)
-                && let Ok(p) = syn::parse_str::<syn::ExprPath>(&format!(
-                    "<{}>::{rest}",
-                    quote::ToTokens::to_token_stream(&self.owned)
-                ))
+                && let Ok(p) = syn::parse_str::<syn::ExprPath>(&format!("<{}>::{rest}", quote::ToTokens::to_token_stream(&self.owned)))
             {
                 *e = p;
                 return;
@@ -375,11 +377,7 @@ fn instance(imp: &syn::ItemImpl, t: &str, name: &str, form: &str, owned: &str, c
         // Rattle'da `Path`/`OsStr`/`CStr` tip değil, impl'leri referansta (`rewrite_unsized_impls`):
         // `(**self).m()` → `(&**self).m()` (Rust'ta da `&T` impl'iyle aynı sonuç).
         // Rattle'da `Cow<OsStr>`'ın `Deref`'i yok: iki hâli ayrı ayrı açılır.
-        let form = if cow && name == "OsStr" {
-            "(& match self { Cow :: Borrowed (it) => * it , Cow :: Owned (it) => it . as_os_str () , }) ."
-        } else {
-            "(& * * self) ."
-        };
+        let form = if cow && name == "OsStr" { "(& match self { Cow :: Borrowed (it) => * it , Cow :: Owned (it) => it . as_os_str () , }) ." } else { "(& * * self) ." };
         body = body.replace("(* * self) .", form);
     }
     Some(format!("// rattle-tr: Rattle'da `Cow`/`Box` biçim biçim ayrı tip; asıl genel impl'in `{name}` biçimi (rust2rattle).\n{body}"))

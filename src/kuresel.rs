@@ -21,11 +21,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let src = c.dir.join("src");
-        let all_texts: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !is_shell(&f.display().to_string()))
-            .filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?)))
-            .collect();
+        let all_texts: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?))).collect();
         for (f, text) in &all_texts {
             if !text.contains("static mut ") {
                 continue;
@@ -35,12 +32,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                 .items
                 .iter()
                 .filter_map(|i| match i {
-                    syn::Item::Static(s)
-                        if matches!(s.mutability, syn::StaticMutability::Mut(_))
-                            && !crate::uyum::off_in_rattle(&s.attrs) =>
-                    {
-                        Some(s)
-                    }
+                    syn::Item::Static(s) if matches!(s.mutability, syn::StaticMutability::Mut(_)) && !crate::uyum::off_in_rattle(&s.attrs) => Some(s),
                     _ => None,
                 })
                 .collect();
@@ -54,7 +46,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             for s in statics {
                 let name = s.ident.to_string();
                 // Başka dosyada geçiyorsa dokunma.
-                if all_texts.iter().any(|(g, t)| g != f && crate::ayikla::word_hits(t, &name).len() > 0) {
+                if all_texts.iter().any(|(g, t)| g != f && !crate::ayikla::word_hits(t, &name).is_empty()) {
                     continue;
                 }
                 let Ok(cur) = syn::parse_file(&new_text) else { break };
@@ -84,12 +76,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                 ));
                 continue;
             }
-            out.push(format!(
-                "{} {}: `static mut` {} Rattle'da kilitli küresel (`Mutex`)",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                done.join(", ")
-            ));
+            out.push(format!("{} {}: `static mut` {} Rattle'da kilitli küresel (`Mutex`)", c.name, f.strip_prefix(root).unwrap_or(f).display(), done.join(", ")));
         }
     }
     out
@@ -132,9 +119,7 @@ impl<'ast> Visit<'ast> for Uses {
                 return;
             }
             // Adresi alınıyorsa (`&X`, `&mut X`, `&raw X`) kilit bekçisinin ömrü yetmez.
-            syn::Expr::Reference(r)
-                if matches!(&*r.expr, syn::Expr::Path(p) if p.path.is_ident(&self.name)) =>
-            {
+            syn::Expr::Reference(r) if matches!(&*r.expr, syn::Expr::Path(p) if p.path.is_ident(&self.name)) => {
                 self.bad = true;
             }
             syn::Expr::RawAddr(r) if matches!(&*r.expr, syn::Expr::Path(p) if p.path.is_ident(&self.name)) => {
@@ -146,32 +131,17 @@ impl<'ast> Visit<'ast> for Uses {
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
         // `addr_of!(X)`, `ptr::addr_of_mut!(X)` ya da makro içinde geçiş: güvenle yeniden yazılamaz.
-        if crate::ayikla::word_hits(&m.tokens.to_string(), &self.name).len() > 0 {
+        if !crate::ayikla::word_hits(&m.tokens.to_string(), &self.name).is_empty() {
             self.bad = true;
         }
     }
 }
 
-fn rewrite(
-    text: &str,
-    _ast: &syn::File,
-    s: &syn::ItemStatic,
-    name: &str,
-    modpath: &str,
-    uses: &[(proc_macro2::LineColumn, proc_macro2::LineColumn)],
-) -> Option<String> {
+fn rewrite(text: &str, _ast: &syn::File, s: &syn::ItemStatic, name: &str, modpath: &str, uses: &[(proc_macro2::LineColumn, proc_macro2::LineColumn)]) -> Option<String> {
     let starts = crate::ayikla::line_starts_pub(text);
     let mac = format!("__r2r_{}", name.to_lowercase());
-    let mut edits: Vec<(usize, usize, String)> = uses
-        .iter()
-        .filter_map(|(a, b)| {
-            Some((
-                crate::ayikla::byte_at_pub(text, &starts, *a)?,
-                crate::ayikla::byte_at_pub(text, &starts, *b)?,
-                format!("{mac}!()"),
-            ))
-        })
-        .collect();
+    let mut edits: Vec<(usize, usize, String)> =
+        uses.iter().filter_map(|(a, b)| Some((crate::ayikla::byte_at_pub(text, &starts, *a)?, crate::ayikla::byte_at_pub(text, &starts, *b)?, format!("{mac}!()")))).collect();
     if edits.len() != uses.len() {
         return None;
     }

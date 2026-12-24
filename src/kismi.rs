@@ -133,11 +133,7 @@ fn gated_parts(root: &Path, c: &Crate) -> Vec<String> {
 
 /// Test çıktısında "kapı bağlı değil" diye düşen testlerin yolları (`git::tests::x`).
 fn unwired(out: &str) -> HashSet<String> {
-    out.split("\n---- ")
-        .skip(1)
-        .filter(|b| b.contains("kapı bağlı değil"))
-        .filter_map(|b| b.split(" stdout ----").next().map(String::from))
-        .collect()
+    out.split("\n---- ").skip(1).filter(|b| b.contains("kapı bağlı değil")).filter_map(|b| b.split(" stdout ----").next().map(String::from)).collect()
 }
 
 fn test_lines(items: &[syn::Item], module: &[String], names: &HashSet<String>, out: &mut Vec<usize>) {
@@ -160,9 +156,7 @@ fn test_lines(items: &[syn::Item], module: &[String], names: &HashSet<String>, o
 fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, String)> {
     let mut out = vec![];
     // Kabuk Rattle'da kapıya bağlıysa (`kapi`) açık kalır.
-    let gated = ast.items.iter().any(|i| {
-        matches!(i, syn::Item::Mod(m) if m.ident == "kabuk" && m.attrs.iter().any(|a| quote_tokens(a).contains("_kapi.rs")))
-    });
+    let gated = ast.items.iter().any(|i| matches!(i, syn::Item::Mod(m) if m.ident == "kabuk" && m.attrs.iter().any(|a| quote_tokens(a).contains("_kapi.rs"))));
     for i in ast.items.iter().filter(|_| !gated) {
         let shell = match i {
             syn::Item::Mod(m) => m.ident == "kabuk",
@@ -204,13 +198,7 @@ fn outside_lines(ast: &syn::File, missing: &HashSet<String>) -> Vec<(usize, Stri
 /// Rattle'da kapanır; yoksa tip bütün olarak kabuğa gider, onu kullanan her şeyi de götürürdü. Kapanan alana dokunan
 /// kod Rattle'da derlenmez, `close` onu kapatır. Tipte başka alan kalmıyorsa ya da düzeni sabitse (`repr`) dokunulmaz.
 /// Değiştiyse yeni metin.
-pub(crate) fn gate_fields(
-    ctx: &CrateCtx,
-    text: &str,
-    ast: &syn::File,
-    imports: &HashMap<String, Vec<String>>,
-    globs: &[String],
-) -> Option<String> {
+pub(crate) fn gate_fields(ctx: &CrateCtx, text: &str, ast: &syn::File, imports: &HashMap<String, Vec<String>>, globs: &[String]) -> Option<String> {
     struct V<'a> {
         ctx: &'a CrateCtx<'a>,
         imports: &'a HashMap<String, Vec<String>>,
@@ -243,11 +231,7 @@ pub(crate) fn gate_fields(
             self.pick(&s.attrs, parts);
         }
         fn visit_item_enum(&mut self, e: &'x syn::ItemEnum) {
-            let parts = e
-                .variants
-                .iter()
-                .map(|v| (&v.attrs[..], v.fields.iter().map(|f| &f.ty).collect(), v.span()))
-                .collect();
+            let parts = e.variants.iter().map(|v| (&v.attrs[..], v.fields.iter().map(|f| &f.ty).collect(), v.span())).collect();
             self.pick(&e.attrs, parts);
         }
     }
@@ -350,12 +334,7 @@ fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool, core: bool) -> Ve
         } else if core {
             args.push("--lib");
         }
-        let Ok(o) = cargo()
-            .args(&args)
-            .current_dir(root)
-            .stderr(std::process::Stdio::null())
-            .output()
-        else {
+        let Ok(o) = cargo().args(&args).current_dir(root).stderr(std::process::Stdio::null()).output() else {
             continue;
         };
         for line in String::from_utf8_lossy(&o.stdout).lines() {
@@ -384,13 +363,7 @@ fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool, core: bool) -> Ve
 }
 
 /// Hedef satırları içeren öğelerin önüne `MARK` koyar. Döner: yeni kapanan öğe sayısı.
-fn gate(
-    root: &Path,
-    targets: &[(PathBuf, usize, String)],
-    report: &mut Vec<String>,
-    touched: &mut HashSet<PathBuf>,
-    core: bool,
-) -> usize {
+fn gate(root: &Path, targets: &[(PathBuf, usize, String)], report: &mut Vec<String>, touched: &mut HashSet<PathBuf>, core: bool) -> usize {
     let mut by_file: std::collections::BTreeMap<&PathBuf, Vec<(usize, &str)>> = Default::default();
     for (f, l, w) in targets {
         by_file.entry(f).or_default().push((*l, w.as_str()));
@@ -435,16 +408,10 @@ fn gate(
                 ls.insert(start - 1, format!("{indent}{RATTLE_USE}"));
             }
             if !rest.is_empty() {
-                report.push(format!(
-                    "kısmi: {}:{start} `use`'un bir kısmı Rattle'da kapalı ({why})",
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                report.push(format!("kısmi: {}:{start} `use`'un bir kısmı Rattle'da kapalı ({why})", f.strip_prefix(root).unwrap_or(f).display()));
                 continue;
             }
-            report.push(format!(
-                "kısmi: {}:{start} `{name}` Rattle'da kapalı ({why})",
-                f.strip_prefix(root).unwrap_or(f).display()
-            ));
+            report.push(format!("kısmi: {}:{start} `{name}` Rattle'da kapalı ({why})", f.strip_prefix(root).unwrap_or(f).display()));
         }
         total += inserts.len();
         let _ = fs::write(f, ls.join("\n") + "\n");
@@ -591,10 +558,7 @@ fn enclosing(items: &[syn::Item], line: usize, core: bool) -> Option<(usize, Str
 }
 
 fn is_drop(i: &syn::ItemImpl) -> bool {
-    i.trait_
-        .as_ref()
-        .and_then(|(_, p, _)| p.segments.last())
-        .is_some_and(|s| s.ident == "Drop")
+    i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).is_some_and(|s| s.ident == "Drop")
 }
 
 /// `impl Drop for X`'in X'i aynı öğe listesinde tanımlıysa onun yeri; değilse impl'in kendisi kapanmaz (`None`).
@@ -629,17 +593,11 @@ fn describe(item: &syn::Item) -> String {
         syn::Item::Type(t) => t.ident.to_string(),
         syn::Item::Mod(m) => format!("mod {}", m.ident),
         syn::Item::Use(_) => "use …".into(),
-        syn::Item::Macro(m) => format!(
-            "{}!",
-            m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()
-        ),
+        syn::Item::Macro(m) => format!("{}!", m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()),
         syn::Item::Impl(i) => {
             let ty = quote::ToTokens::to_token_stream(&i.self_ty).to_string().replace(' ', "");
             match &i.trait_ {
-                Some((_, p, _)) => format!(
-                    "impl {} for {ty}",
-                    p.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()
-                ),
+                Some((_, p, _)) => format!("impl {} for {ty}", p.segments.last().map(|s| s.ident.to_string()).unwrap_or_default()),
                 None => format!("impl {ty}"),
             }
         }
@@ -685,7 +643,8 @@ pub(crate) fn gate_test_errors(root: &Path, pkg: &str, extra: &[&str]) -> Vec<St
             for s in v["message"]["spans"].as_array().into_iter().flatten().filter(|s| s["is_primary"] == true) {
                 let file = s["file_name"].as_str().unwrap_or("");
                 let path = if Path::new(file).is_absolute() { PathBuf::from(file) } else { root.join(file) };
-                if path.starts_with(root) && !is_shell(&path.display().to_string())
+                if path.starts_with(root)
+                    && !is_shell(&path.display().to_string())
                     && let Some(l) = s["line_start"].as_u64()
                 {
                     targets.push((path, l as usize, format!("Rust (Rattle özellikleriyle): {msg}")));
@@ -737,7 +696,8 @@ fn is_test_attrs(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(|a| {
         a.path().is_ident("test")
             || (a.path().is_ident("cfg")
-                && a.parse_args::<syn::Meta>().is_ok_and(|m| quote::ToTokens::to_token_stream(&m).to_string().split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "test")))
+                && a.parse_args::<syn::Meta>()
+                    .is_ok_and(|m| quote::ToTokens::to_token_stream(&m).to_string().split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == "test")))
     })
 }
 
@@ -773,10 +733,7 @@ mod tests {
     fn use_yalniz_eksik_adi_kaybeder() {
         let ast = syn::parse_file("mod t {\n    use super::{a, b::{self, c as d}, e};\n}\n").unwrap();
         let u = use_at(&ast.items, 2).unwrap();
-        assert_eq!(
-            remaining_uses(u, "Rust: unresolved imports `super::a`, `super::b::c`"),
-            ["use super::b;", "use super::e;"]
-        );
+        assert_eq!(remaining_uses(u, "Rust: unresolved imports `super::a`, `super::b::c`"), ["use super::b;", "use super::e;"]);
         assert!(remaining_uses(u, "kabuk").is_empty());
     }
 
@@ -794,27 +751,17 @@ mod tests {
 
     #[test]
     fn yalniz_dis_alan_kapanir() {
-        let c = Crate {
-            name: "p".into(),
-            pkg: "p".into(),
-            web: false,
-            dir: PathBuf::new(),
-            external: HashSet::from(["toml".to_string()]),
-        };
-        let ctx = CrateCtx {
-            c: &c,
-            local_macros: HashSet::new(),
-            local_types: HashSet::new(),
-            ext_fields: HashMap::new(),
-            enabled: vec![],
-            from_deps: HashSet::new(),
-        };
+        let c = Crate { name: "p".into(), pkg: "p".into(), web: false, dir: PathBuf::new(), external: HashSet::from(["toml".to_string()]) };
+        let ctx = CrateCtx { c: &c, local_macros: HashSet::new(), local_types: HashSet::new(), ext_fields: HashMap::new(), enabled: vec![], from_deps: HashSet::new() };
         let src = "struct A {\n    a: u8,\n    /// Yer.\n    at: toml::Value,\n}\nstruct B(toml::Value);\nstruct C(u8, toml::Value);\n#[repr(C)]\nstruct D { a: u8, b: toml::Value }\nenum E {\n    X,\n    Y(toml::Value),\n}\n";
         let ast = syn::parse_file(src).unwrap();
         let new = gate_fields(&ctx, src, &ast, &HashMap::new(), &[]).unwrap();
         assert_eq!(
             new,
-            format!("struct A {{\n    a: u8,\n    {MARK}\n    /// Yer.\n    at: toml::Value,\n}}\nstruct B(toml::Value);\nstruct C(u8, {} toml::Value);\n#[repr(C)]\nstruct D {{ a: u8, b: toml::Value }}\nenum E {{\n    X,\n    {MARK}\n    Y(toml::Value),\n}}\n", cfg_only())
+            format!(
+                "struct A {{\n    a: u8,\n    {MARK}\n    /// Yer.\n    at: toml::Value,\n}}\nstruct B(toml::Value);\nstruct C(u8, {} toml::Value);\n#[repr(C)]\nstruct D {{ a: u8, b: toml::Value }}\nenum E {{\n    X,\n    {MARK}\n    Y(toml::Value),\n}}\n",
+                cfg_only()
+            )
         );
         let again = syn::parse_file(&new).unwrap();
         assert!(gate_fields(&ctx, &new, &again, &HashMap::new(), &[]).is_none());

@@ -31,15 +31,9 @@ pub(crate) fn find_parts(root: &Path, available: &HashSet<String>) {
         c.external.retain(|d| !available.contains(d));
     }
     let deps = |c: &Crate| -> Vec<PathBuf> {
-        let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml"))
-            .ok()
-            .and_then(|t| t.parse().ok())
-            .unwrap_or_default();
+        let doc: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
         let paths = doc.get("dependencies").and_then(|d| d.as_table()).into_iter().flatten();
-        paths
-            .filter_map(|(_, s)| s.get("path").and_then(|p| p.as_str()))
-            .filter_map(|p| fs::canonicalize(c.dir.join(p)).ok())
-            .collect()
+        paths.filter_map(|(_, s)| s.get("path").and_then(|p| p.as_str())).filter_map(|p| fs::canonicalize(c.dir.join(p)).ok()).collect()
     };
     let same = |p: &PathBuf| crates.iter().find(|c| fs::canonicalize(&c.dir).is_ok_and(|d| d == *p));
     let mut parts: HashSet<PathBuf> = HashSet::new();
@@ -82,10 +76,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = vec![];
     for c in &crates {
         let (main, lib) = (c.dir.join("src/main.rs"), c.dir.join("src/lib.rs"));
-        let manifest: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml"))
-            .ok()
-            .and_then(|t| t.parse().ok())
-            .unwrap_or_default();
+        let manifest: toml::Table = fs::read_to_string(c.dir.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
         let Ok(text) = fs::read_to_string(&main) else {
             continue;
         };
@@ -106,27 +97,18 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             }
         };
         if !port::cargo_ok(root, &c.pkg, &["--all-targets"]) {
-            out.push(format!(
-                "`{}`: program kütüphaneye ayrılmadı: zaten derlenmiyordu",
-                c.name
-            ));
+            out.push(format!("`{}`: program kütüphaneye ayrılmadı: zaten derlenmiyordu", c.name));
             continue;
         }
         let written = fs::write(&lib, new_lib).and_then(|()| fs::write(&main, new_main));
         if written.is_err() || !port::cargo_ok(root, &c.pkg, &["--all-targets"]) {
             fs::write(&main, &text).ok();
             fs::remove_file(&lib).ok();
-            out.push(format!(
-                "`{}`: program kütüphaneye ayrılamadı: ayrılınca derlenmedi, geri alındı",
-                c.name
-            ));
+            out.push(format!("`{}`: program kütüphaneye ayrılamadı: ayrılınca derlenmedi, geri alındı", c.name));
             continue;
         }
         kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-        out.push(format!(
-            "`{}`: program kütüphaneye ayrıldı: kod `src/lib.rs`'te, `src/main.rs` yalnız onu çağırıyor",
-            c.name
-        ));
+        out.push(format!("`{}`: program kütüphaneye ayrıldı: kod `src/lib.rs`'te, `src/main.rs` yalnız onu çağırıyor", c.name));
     }
     out
 }
@@ -141,9 +123,7 @@ pub(crate) fn core_lines(dir: &Path) -> (usize, usize) {
     }
     impl Count {
         fn with(&mut self, attrs: &[syn::Attribute], f: impl FnOnce(&mut Self)) {
-            let test = attrs.iter().any(|a| {
-                a.path().is_ident("test") || (a.path().is_ident("cfg") && quote_tokens(a).contains("test"))
-            });
+            let test = attrs.iter().any(|a| a.path().is_ident("test") || (a.path().is_ident("cfg") && quote_tokens(a).contains("test")));
             if test {
                 return;
             }
@@ -354,15 +334,9 @@ mod tests {
 
     #[test]
     fn program_kutuphaneye_ayrilir() {
-        let (lib, main) = split(
-            "//! Belge ğ.\n#![windows_subsystem = \"windows\"]\nmod a;\n\n/// Giriş.\nfn main() -> Result<(), a::Hata> {\n    a::is()\n}\n",
-            "bir_iki",
-        )
-        .unwrap();
-        assert_eq!(
-            lib,
-            "//! Belge ğ.\n\nmod a;\n\n/// Giriş.\npub fn program_main() -> Result<(), a::Hata> {\n    a::is()\n}\n"
-        );
+        let (lib, main) =
+            split("//! Belge ğ.\n#![windows_subsystem = \"windows\"]\nmod a;\n\n/// Giriş.\nfn main() -> Result<(), a::Hata> {\n    a::is()\n}\n", "bir_iki").unwrap();
+        assert_eq!(lib, "//! Belge ğ.\n\nmod a;\n\n/// Giriş.\npub fn program_main() -> Result<(), a::Hata> {\n    a::is()\n}\n");
         assert!(main.starts_with("#![windows_subsystem = \"windows\"]\n\n"));
         assert!(main.contains("fn main() -> impl std::process::Termination {\n    bir_iki::program_main()\n}\n"));
         assert!(main.contains(MARK));

@@ -50,12 +50,7 @@ pub(crate) fn run(root: &Path, rattle: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
             touched = true;
-            out.push(format!(
-                "{} {}: {} `asm!` sistem çağrısı Rattle'da std sarmalayıcısıyla",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                found.len()
-            ));
+            out.push(format!("{} {}: {} `asm!` sistem çağrısı Rattle'da std sarmalayıcısıyla", c.name, f.strip_prefix(root).unwrap_or(f).display(), found.len()));
         }
         if touched {
             crate::kuresel::ensure_std_for_rattle(&c.dir.join("src/lib.rs"));
@@ -85,11 +80,8 @@ fn raw_wrappers(rattle: &Path) -> HashMap<String, Wrapper> {
         }
         let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
         let Some(params) = rest.split_once('(').and_then(|(_, r)| r.rsplit_once(')')).map(|(p, _)| p) else { continue };
-        let params: Vec<String> = if params.trim().is_empty() {
-            vec![]
-        } else {
-            params.split(',').filter_map(|p| p.split_once(':').map(|(_, ty)| ty.trim().to_string())).collect()
-        };
+        let params: Vec<String> =
+            if params.trim().is_empty() { vec![] } else { params.split(',').filter_map(|p| p.split_once(':').map(|(_, ty)| ty.trim().to_string())).collect() };
         if params.iter().any(|p| !(p == "&mut [u8]" || p == "&[u8]" || ["u32", "u64", "usize", "i32", "i64", "isize"].contains(&p.as_str()))) {
             continue; // yalnız düz sayılar ve bayt dilimleri
         }
@@ -141,12 +133,7 @@ fn twin(func: &syn::ItemFn, wrappers: &HashMap<String, Wrapper>) -> Option<Strin
     let args: Vec<String> = ARGS.iter().take(arity).map(|r| regs.get(*r).cloned()).collect::<Option<_>>()?;
     let sig = quote::ToTokens::to_token_stream(&func.sig).to_string();
     let vis = quote::ToTokens::to_token_stream(&func.vis).to_string();
-    let attrs: String = func
-        .attrs
-        .iter()
-        .filter(|a| !a.path().is_ident("doc"))
-        .map(|a| quote::ToTokens::to_token_stream(a).to_string() + "\n")
-        .collect();
+    let attrs: String = func.attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| quote::ToTokens::to_token_stream(a).to_string() + "\n").collect();
     // Yazmaç argümanlarını sarmalayıcının parametrelerine dağıt.
     let (mut call, mut guards, mut k) = (vec![], vec![], 0);
     for p in &w.params {
@@ -164,11 +151,7 @@ fn twin(func: &syn::ItemFn, wrappers: &HashMap<String, Wrapper>) -> Option<Strin
         }
     }
     let call = format!("::__r2r_std::os::linux::{name}({})", call.join(", "));
-    let body = if guards.is_empty() {
-        format!("unsafe {{ {call} as _ }}")
-    } else {
-        format!("if {} {{ 0 as _ }} else {{ unsafe {{ {call} as _ }} }}", guards.join(" || "))
-    };
+    let body = if guards.is_empty() { format!("unsafe {{ {call} as _ }}") } else { format!("if {} {{ 0 as _ }} else {{ unsafe {{ {call} as _ }} }}", guards.join(" || ")) };
     Some(format!(
         "// rattle-tr: Rattle'da `asm!` yok; aynı sistem çağrısı std'nin sarmalayıcısıyla (rust2rattle).\n\
          #[cfg(all(feature = \"rattle\", not(r2r_rustc)))]\n{attrs}{vis} {sig} {{\n    {body}\n}}"
@@ -247,39 +230,6 @@ pub(crate) fn ensure_check_cfg(manifest: &Path) {
     let _ = fs::write(manifest, nt);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn getrandom_linux_raw() {
-        let src = r#"
-unsafe fn getrandom_syscall(buf: *mut u8, buflen: usize, flags: u32) -> isize {
-    let r0;
-    cfg_if! {
-        if #[cfg(target_arch = "x86")] {
-            const __NR_getrandom: u32 = 355;
-            unsafe { core::arch::asm!("int $$0x80", in("eax") __NR_getrandom, in("ebx") buf, lateout("eax") r0); }
-        } else if #[cfg(target_arch = "x86_64")] {
-            const __NR_getrandom: u32 = 318;
-            unsafe {
-                core::arch::asm!("syscall", in("rax") __NR_getrandom, in("rdi") buf, in("rsi") buflen, in("rdx") flags,
-                    lateout("rax") r0, lateout("rcx") _, lateout("r11") _, options(nostack, preserves_flags));
-            }
-        }
-    }
-    r0
-}"#;
-        let f: syn::File = syn::parse_str(src).unwrap();
-        let syn::Item::Fn(func) = &f.items[0] else { panic!() };
-        let mut w = HashMap::new();
-        w.insert("getrandom".to_string(), Wrapper { params: vec!["&mut [u8]".into(), "u32".into()], nonempty: true });
-        let t = twin(func, &w).expect("ikiz");
-        assert!(t.contains("::__r2r_std::os::linux::getrandom(::core::slice::from_raw_parts_mut((buf) as *mut u8, (buflen) as usize), (flags) as u32)"), "{t}");
-        assert!(t.contains("if (buflen) as usize == 0"), "{t}");
-    }
-}
-
 /// Yalnız yorumdan oluşan `asm!` (`asm!("/*{0}*/", inout(reg) x)`): derleyiciye "x'i bilmiyorsun" diyen
 /// iyileştirme engeli, komut yok; anlamı boş. Rattle'da `asm!` olmadığından o satır Rattle derlemesinde kapanır
 /// (zmij). Rust'taki denetimler (`r2r_rustc`) satırı görmeye devam eder.
@@ -315,18 +265,12 @@ pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
                 i += 1;
             }
             // Bütün `asm!`'ler kapandıysa içe aktarması da (`use core::arch::asm;`).
-            let open_asm = lines
-                .iter()
-                .enumerate()
-                .filter(|(_, l)| l.contains("asm!("))
-                .any(|(k, _)| k == 0 || !lines[k - 1].contains("r2r_rustc"));
+            let open_asm = lines.iter().enumerate().filter(|(_, l)| l.contains("asm!(")).any(|(k, _)| k == 0 || !lines[k - 1].contains("r2r_rustc"));
             if n > 0 && !open_asm {
                 let mut k = 0;
                 while k < lines.len() {
                     let t = lines[k].trim();
-                    if (t == "use core::arch::asm;" || t == "use std::arch::asm;")
-                        && (k == 0 || !lines[k - 1].contains("r2r_rustc"))
-                    {
+                    if (t == "use core::arch::asm;" || t == "use std::arch::asm;") && (k == 0 || !lines[k - 1].contains("r2r_rustc")) {
                         let indent: String = lines[k].chars().take_while(|c| c.is_whitespace()).collect();
                         lines.insert(k, format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
                         k += 1;
@@ -337,11 +281,7 @@ pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
             if n > 0 {
                 fs::write(f, lines.join("\n") + "\n").ok();
                 touched = true;
-                out.push(format!(
-                    "{} {}: {n} komutsuz `asm!` engeli Rattle derlemesinde kapalı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} komutsuz `asm!` engeli Rattle derlemesinde kapalı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
         if touched {
@@ -350,4 +290,37 @@ pub(crate) fn drop_barrier_asm(root: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn getrandom_linux_raw() {
+        let src = r#"
+unsafe fn getrandom_syscall(buf: *mut u8, buflen: usize, flags: u32) -> isize {
+    let r0;
+    cfg_if! {
+        if #[cfg(target_arch = "x86")] {
+            const __NR_getrandom: u32 = 355;
+            unsafe { core::arch::asm!("int $$0x80", in("eax") __NR_getrandom, in("ebx") buf, lateout("eax") r0); }
+        } else if #[cfg(target_arch = "x86_64")] {
+            const __NR_getrandom: u32 = 318;
+            unsafe {
+                core::arch::asm!("syscall", in("rax") __NR_getrandom, in("rdi") buf, in("rsi") buflen, in("rdx") flags,
+                    lateout("rax") r0, lateout("rcx") _, lateout("r11") _, options(nostack, preserves_flags));
+            }
+        }
+    }
+    r0
+}"#;
+        let f: syn::File = syn::parse_str(src).unwrap();
+        let syn::Item::Fn(func) = &f.items[0] else { panic!() };
+        let mut w = HashMap::new();
+        w.insert("getrandom".to_string(), Wrapper { params: vec!["&mut [u8]".into(), "u32".into()], nonempty: true });
+        let t = twin(func, &w).expect("ikiz");
+        assert!(t.contains("::__r2r_std::os::linux::getrandom(::core::slice::from_raw_parts_mut((buf) as *mut u8, (buflen) as usize), (flags) as u32)"), "{t}");
+        assert!(t.contains("if (buflen) as usize == 0"), "{t}");
+    }
 }

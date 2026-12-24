@@ -84,7 +84,7 @@ fn test_only_files(texts: &[(PathBuf, String)]) -> HashSet<PathBuf> {
 }
 
 fn byte_tests(text: &str, whole: bool) -> Vec<Edit> {
-    fn collect<'a>(items: &'a [syn::Item], test: bool, out: &mut Vec<(String, String, std::ops::Range<usize>)>) {
+    fn collect(items: &[syn::Item], test: bool, out: &mut Vec<(String, String, std::ops::Range<usize>)>) {
         for i in items {
             let name = match i {
                 syn::Item::Fn(f) => f.sig.ident.to_string(),

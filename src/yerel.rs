@@ -35,6 +35,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(foreign_ranges, "başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
+    rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");
     rule(byte_cows, "bayt metninden `Cow` dilim olarak yazıldı");
     rule(racy_reads, "iyimser (`read_volatile`) okuma yolu Rattle'da kapalı, kilitli yol kullanılır");
     rule(caught_panics, "yakalanan panikleri toplayan dal Rattle'da ulaşılmaz (panik programı durdurur)");
@@ -83,7 +84,12 @@ fn dyn_writers(text: &str) -> Vec<Edit> {
     let writers: Vec<String> = items
         .iter()
         .filter_map(|i| if let syn::Item::Trait(t) = i { Some(t) } else { None })
-        .filter(|t| t.supertraits.iter().any(|b| ["Write", "Read", "Iterator"].iter().any(|n| toks(b).ends_with(n))) || t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_some()))))
+        .filter(|t| {
+            t.supertraits.iter().any(|b| ["Write", "Read", "Iterator"].iter().any(|n| toks(b).ends_with(n)))
+                || t.items
+                    .iter()
+                    .any(|x| matches!(x, syn::TraitItem::Fn(f) if matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_some())))
+        })
         .map(|t| t.ident.to_string())
         .collect();
     items
@@ -101,15 +107,13 @@ fn parse(text: &str) -> Option<syn::File> {
 /// Boşluklu sözcük metninde bir adı değiştirir.
 fn swap_word(s: &str, name: &str, new: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-    s.match_indices(name)
-        .filter(|(i, _)| !s[..*i].ends_with(word) && !s[i + name.len()..].starts_with(word))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .fold(s.to_string(), |mut t, (i, _)| {
+    s.match_indices(name).filter(|(i, _)| !s[..*i].ends_with(word) && !s[i + name.len()..].starts_with(word)).collect::<Vec<_>>().into_iter().rev().fold(
+        s.to_string(),
+        |mut t, (i, _)| {
             t.replace_range(i..i + name.len(), new);
             t
-        })
+        },
+    )
 }
 
 fn dir_of(before: &Texts) -> Option<PathBuf> {
@@ -167,7 +171,8 @@ fn default_hashers(text: &str) -> Vec<Edit> {
     impl V<'_> {
         fn body(&mut self, sig: &syn::Signature, b: &syn::Block) {
             if plain_map(&sig.output) {
-                let mut c = Calls(self.0, |c: &syn::ExprCall, _: &str| toks(c).ends_with("RandomState :: new ()").then(|| (c.span().byte_range(), "Default::default()".into())), vec![]);
+                let mut c =
+                    Calls(self.0, |c: &syn::ExprCall, _: &str| toks(c).ends_with("RandomState :: new ()").then(|| (c.span().byte_range(), "Default::default()".into())), vec![]);
                 c.visit_block(b);
                 self.1.extend(c.2);
             }
@@ -288,7 +293,12 @@ fn chosen_by_target(text: &str) -> Vec<Edit> {
             let n = p.ident.to_string();
             elem != n && swap_word(&args, &n, "") != args
         });
-        if !free || im.items.iter().any(|x| matches!(x, syn::ImplItem::Fn(f) if !matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_none()))) {
+        if !free
+            || im
+                .items
+                .iter()
+                .any(|x| matches!(x, syn::ImplItem::Fn(f) if !matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_none())))
+        {
             continue;
         }
         let mut twin = im.clone();
@@ -402,7 +412,13 @@ fn foreign_spans(text: &str) -> Vec<Edit> {
 /// `cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))` (aho-corasick ve regex-automata'nın testleri): "burada
 /// vektörlü arama olmalı" demek. Rattle biçiminde o arama kapalı; testler vektörsüz makinedeki yolu izler.
 fn simd_probes(text: &str) -> Vec<Edit> {
-    let from = if text.contains("mod tests {") { text.find("mod tests {").unwrap_or(0) } else if text.contains("#[test]") { 0 } else { return vec![] };
+    let from = if text.contains("mod tests {") {
+        text.find("mod tests {").unwrap_or(0)
+    } else if text.contains("#[test]") {
+        0
+    } else {
+        return vec![];
+    };
     text.match_indices("cfg!(")
         .filter(|(i, _)| *i >= from)
         .filter_map(|(i, _)| {
@@ -427,7 +443,9 @@ fn simd_probes(text: &str) -> Vec<Edit> {
 /// sabitlerden kurulan diziyi kendiliğinden kalıcı yapar, Rattle yapmaz. `const { .. }` ikisinde de kalıcıdır (ayraç:
 /// 2021 makrolarının `$e:expr`'i `const` ile başlayamaz).
 fn promoted_consts(text: &str) -> Vec<Edit> {
-    let constant = |w: &str| w.trim().len() > 1 && w.trim().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && w.trim().starts_with(|c: char| c.is_ascii_uppercase());
+    let constant = |w: &str| {
+        w.trim().len() > 1 && w.trim().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && w.trim().starts_with(|c: char| c.is_ascii_uppercase())
+    };
     text.match_indices("&[")
         .filter_map(|(i, _)| {
             let end = i + text[i..].find(']')? + 1;
@@ -557,7 +575,7 @@ pub mod __r2r_basvuru {
             let mut bounds: Vec<String> = p.bounds.iter().map(toks).collect();
             for w in g.where_clause.iter().flat_map(|w| &w.predicates) {
                 if let syn::WherePredicate::Type(t) = w
-                    && toks(&t.bounded_ty) == p.ident.to_string()
+                    && p.ident == toks(&t.bounded_ty)
                 {
                     bounds.extend(t.bounds.iter().map(toks));
                 }
@@ -568,7 +586,13 @@ pub mod __r2r_basvuru {
                 return None;
             }
             let n = p.ident.to_string();
-            if has("AsRef<[u8]>") { Some((n, "Bytes", "[u8]")) } else if has("AsRef<str>") { Some((n, "Text", "str")) } else { None }
+            if has("AsRef<[u8]>") {
+                Some((n, "Bytes", "[u8]"))
+            } else if has("AsRef<str>") {
+                Some((n, "Text", "str"))
+            } else {
+                None
+            }
         })
     }
     fn twin(f: &syn::ItemFn, vis: &str) -> Option<String> {
@@ -612,7 +636,11 @@ pub mod __r2r_basvuru {
         }
         let attrs: String = f.attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| toks(a) + "\n    ").collect();
         let stmts: String = f.block.stmts.iter().map(|s| toks(s) + "\n        ").collect();
-        Some(format!("#[allow(missing_docs)]\n    {attrs}{vis} {} {{\n        let {arg}: &{} {out} = {arg}.r2r_ref();\n        {stmts}}}", toks(&sig), if l == "'__r2r" { "" } else { &l }))
+        Some(format!(
+            "#[allow(missing_docs)]\n    {attrs}{vis} {} {{\n        let {arg}: &{} {out} = {arg}.r2r_ref();\n        {stmts}}}",
+            toks(&sig),
+            if l == "'__r2r" { "" } else { &l }
+        ))
     }
     let found = |text: &str| -> Vec<Edit> {
         if !text.contains("AsRef<") {
@@ -783,7 +811,7 @@ pub(crate) mod __r2r_denetim {
     #[cfg(not(feature = "rattle"))]
     mod with {
         #[inline(always)]
-        pub(crate) unsafe fn char_of(code: u32) -> char {
+        pub(crate) const unsafe fn char_of(code: u32) -> char {
             unsafe { ::core::char::from_u32_unchecked(code) }
         }
         #[inline(always)]
@@ -795,6 +823,10 @@ pub(crate) mod __r2r_denetim {
             unsafe { items.get_unchecked_mut(at) }
         }
         #[inline(always)]
+        pub(crate) unsafe fn some<T>(it: Option<T>) -> T {
+            unsafe { it.unwrap_unchecked() }
+        }
+@NZ_RUST        #[inline(always)]
         pub(crate) unsafe fn never() -> ! {
             unsafe { ::core::hint::unreachable_unchecked() }
         }
@@ -802,8 +834,8 @@ pub(crate) mod __r2r_denetim {
     #[cfg(feature = "rattle")]
     mod with {
         #[inline(always)]
-        pub(crate) fn char_of(code: u32) -> char {
-            match ::core::char::from_u32(code) {
+        pub(crate) const fn char_of(code: u32) -> char {
+            match char::from_u32(code) {
                 Some(it) => it,
                 None => unreachable!(),
             }
@@ -817,12 +849,19 @@ pub(crate) mod __r2r_denetim {
             &mut items[at]
         }
         #[inline(always)]
+        pub(crate) fn some<T>(it: Option<T>) -> T {
+            match it {
+                Some(it) => it,
+                None => unreachable!(),
+            }
+        }
+@NZ_RATTLE        #[inline(always)]
         pub(crate) fn never() -> ! {
             unreachable!()
         }
     }
     #[allow(unused_imports)]
-    pub(crate) use with::{char_of, get, get_mut, never};
+    pub(crate) use with::{char_of, get, get_mut, never, some@NZ_NAMES};
 }
 "#;
     let found = |text: &str| -> Vec<Edit> {
@@ -855,6 +894,10 @@ pub(crate) mod __r2r_denetim {
                     "get_unchecked_mut" => Some(("get_mut", "&mut ")),
                     _ => None,
                 };
+                if m.method == "unwrap_unchecked" && m.args.is_empty() {
+                    self.1.push((m.span().byte_range(), format!("crate::__r2r_denetim::some({})", &self.0[m.receiver.span().byte_range()])));
+                    return;
+                }
                 if let (Some((to, by)), 1) = (to, m.args.len()) {
                     let (r, a) = (m.receiver.span().byte_range(), m.args[0].span().byte_range());
                     self.1.push((m.span().byte_range(), format!("crate::__r2r_denetim::{to}({by}{}, {})", &self.0[r], &self.0[a])));
@@ -876,6 +919,7 @@ pub(crate) mod __r2r_denetim {
         let Some(ast) = parse(text) else { return vec![] };
         let mut v = V(text, vec![]);
         v.visit_file(&ast);
+        v.1.extend(unchecked_paths(text));
         v.1
     };
     if before.iter().all(|(_, t)| found(t).is_empty()) || before.iter().any(|(_, t)| t.contains("mod __r2r_denetim")) {
@@ -883,12 +927,82 @@ pub(crate) mod __r2r_denetim {
     }
     need_feature(before);
     let mut withal = before.clone();
-    withal[li].1.push_str(MODULE);
+    withal[li].1.push_str(&with_nonzero(MODULE, before));
     let r = each_edit(&withal, attempt, found, "denetimsiz çağrı Rattle'da denetimli karşılığıyla");
     if !matches!(r, Some(Ok(_))) {
         crate::dilim::write_all(before);
     }
     r
+}
+
+/// `NonZeroU16::new_unchecked(x)` için yalnız crate'in kullandığı genişlikler.
+fn with_nonzero(module: &str, before: &Texts) -> String {
+    let (mut rust, mut rattle, mut names) = (String::new(), String::new(), String::new());
+    for (ty, int) in NONZERO {
+        if !before.iter().any(|(_, t)| unchecked_paths(t).iter().any(|(_, n)| n.ends_with(&format!("nonzero_{int}")))) {
+            continue;
+        }
+        rust.push_str(&format!("        #[inline(always)]\n        pub(crate) const unsafe fn nonzero_{int}(it: {int}) -> ::core::num::{ty} {{\n            unsafe {{ ::core::num::{ty}::new_unchecked(it) }}\n        }}\n"));
+        rattle.push_str(&format!("        #[inline(always)]\n        pub(crate) const fn nonzero_{int}(it: {int}) -> ::core::num::{ty} {{\n            match ::core::num::{ty}::new(it) {{\n                Some(it) => it,\n                None => unreachable!(),\n            }}\n        }}\n"));
+        names.push_str(&format!(", nonzero_{int}"));
+    }
+    module.replace("@NZ_RUST", &rust).replace("@NZ_RATTLE", &rattle).replace("@NZ_NAMES", &names)
+}
+
+const NONZERO: [(&str, &str); 6] = [("NonZeroU8", "u8"), ("NonZeroU16", "u16"), ("NonZeroU32", "u32"), ("NonZeroU64", "u64"), ("NonZeroU128", "u128"), ("NonZeroUsize", "usize")];
+
+/// Makro gövdelerinde de aranan yollar: `NonZeroU16::new_unchecked(` (her yerde), `char::from_u32_unchecked(` (yalnız
+/// makroda; dışarıdakini çağrı gezgini bulur).
+fn unchecked_paths(text: &str) -> Vec<Edit> {
+    use proc_macro2::{TokenStream, TokenTree as T};
+    fn walk(ts: TokenStream, in_macro: bool, out: &mut Vec<Edit>) {
+        let v: Vec<T> = ts.into_iter().collect();
+        let name = |k: usize| if let Some(T::Ident(i)) = v.get(k) { i.to_string() } else { String::new() };
+        let colons = |k: usize| matches!((v.get(k), v.get(k + 1)), (Some(T::Punct(a)), Some(T::Punct(b))) if a.as_char() == ':' && b.as_char() == ':');
+        let mut k = 0;
+        while k < v.len() {
+            if name(k) == "mod" && name(k + 1).starts_with("__r2r") {
+                k += 3;
+                continue;
+            }
+            if let T::Group(g) = &v[k] {
+                let inside = in_macro || k >= 3 && name(k - 3) == "macro_rules";
+                walk(g.stream(), inside, out);
+            }
+            if let T::Ident(_) = &v[k]
+                && (k < 2 || !colons(k - 2) || k < 3 || !matches!(v[k - 3], T::Ident(_)))
+            {
+                // Yolun sonu.
+                let mut e = k;
+                while colons(e + 1) && matches!(v.get(e + 3), Some(T::Ident(_))) {
+                    e += 3;
+                }
+                if e > k && matches!(v.get(e + 1), Some(T::Group(_))) {
+                    let (last, ty) = (name(e), name(e - 3));
+                    let to = match last.as_str() {
+                        "new_unchecked" => NONZERO.iter().find(|n| n.0 == ty).map(|n| format!("nonzero_{}", n.1)),
+                        "from_u32_unchecked" if in_macro && ty == "char" => Some("char_of".into()),
+                        _ => None,
+                    };
+                    if let Some(to) = to {
+                        let from = if k >= 2 && colons(k - 2) { k - 2 } else { k };
+                        let r = v[from].span().byte_range().start..v[e].span().byte_range().end;
+                        out.push((r, format!("{}crate::__r2r_denetim::{to}", if in_macro { "$" } else { "" })));
+                    }
+                }
+                k = e;
+            }
+            k += 1;
+        }
+    }
+    if !text.contains("_unchecked(") {
+        return vec![];
+    }
+    let mut out = vec![];
+    if let Ok(ts) = text.parse::<TokenStream>() {
+        walk(ts, false, &mut out);
+    }
+    out
 }
 
 /// `impl Iterator for .. { fn count(self) -> usize { self.size_hint().0 } }` (tinyvec, regex, utf8_iter): trait'in hazır
@@ -916,7 +1030,9 @@ fn quick_overrides(text: &str) -> Vec<Edit> {
                         out.push((at..at, format!("#[cfg(not(feature = \"{}\"))]\n    ", crate::soyut::PROOF_FEATURE)));
                     }
                 }
-                T::Group(g) if g.delimiter() == Delimiter::Brace && matches!(k.checked_sub(1).and_then(|k| v.get(k)), Some(T::Punct(p)) if p.as_char() == '!') => body(g.stream(), of, out),
+                T::Group(g) if g.delimiter() == Delimiter::Brace && matches!(k.checked_sub(1).and_then(|k| v.get(k)), Some(T::Punct(p)) if p.as_char() == '!') => {
+                    body(g.stream(), of, out)
+                }
                 _ => {}
             }
         }
@@ -982,17 +1098,10 @@ fn transmute_asserts(text: &str) -> Vec<Edit> {
     }
 }
 
-/// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
-/// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
-fn enums_from_bits(text: &str) -> Vec<Edit> {
-    if !text.contains("transmute::<u8, ") {
-        return vec![];
-    }
-    let Some(ast) = parse(text) else { return vec![] };
-    let mut items = vec![];
-    items_deep(&ast.items, &mut items);
+/// Alansız enum'ların sayı → ad eşlemesi.
+fn unit_enums(items: &[&syn::Item]) -> std::collections::HashMap<String, Vec<(u32, String)>> {
     let mut enums: std::collections::HashMap<String, Vec<(u32, String)>> = Default::default();
-    for i in &items {
+    for i in items {
         let syn::Item::Enum(e) = i else { continue };
         let mut next = 0;
         let mut all = vec![];
@@ -1015,6 +1124,83 @@ fn enums_from_bits(text: &str) -> Vec<Edit> {
             enums.insert(e.ident.to_string(), all);
         }
     }
+    enums
+}
+
+/// `macro_rules! byte_methods { ($byte:ident) => { unsafe fn new_unchecked($byte: u8) -> Self { transmute($byte) } } }`
+/// ve `impl Ascii { byte_methods!(ascii); }` (utf_types): enum'lar makronun çağrıldığı yerden bilinir.
+fn enums_from_bits_in_macros(text: &str) -> Vec<Edit> {
+    if !text.contains("transmute($") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let enums = unit_enums(&items);
+    let mut out = vec![];
+    let mut given: Vec<String> = vec![];
+    for m in &items {
+        let syn::Item::Macro(m) = m else { continue };
+        let Some(name) = &m.ident else { continue };
+        let r = m.span().byte_range();
+        let src = &text[r.clone()];
+        let mut here = vec![];
+        for (at, _) in src.match_indices("transmute($") {
+            let Some(end) = src[at..].find(')').map(|e| at + e + 1) else { continue };
+            let arg = &src[at + "transmute(".len()..end - 1];
+            let Some(f) = src[..at].rfind("fn ") else { continue };
+            let head = src[f..].split('{').next().unwrap_or("").replace(' ', "");
+            if !head.contains(&format!("({arg}:u8)->Self")) {
+                continue;
+            }
+            let from = src[..at].rfind(|c: char| !c.is_alphanumeric() && c != ':' && c != '_').map_or(0, |i| i + 1);
+            here.push((
+                r.start + from..r.start + end,
+                format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ Self::__r2r_from_bits({arg}) }} }}", &src[from..end]),
+            ));
+        }
+        if here.is_empty() {
+            continue;
+        }
+        let users: Vec<&syn::ItemImpl> = items
+            .iter()
+            .filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None })
+            .filter(|i| i.items.iter().any(|x| matches!(x, syn::ImplItem::Macro(x) if x.mac.path.is_ident(name))))
+            .collect();
+        // Makro başka makrodan ya da enum olmayan bir tipte de çağrılıyorsa eşleme eksik kalırdı.
+        let calls = text.matches(&format!("{name}!")).count();
+        if users.is_empty() || calls != users.len() || !users.iter().all(|u| enums.contains_key(&toks(&u.self_ty))) {
+            continue;
+        }
+        out.extend(here);
+        for u in users {
+            let ty = toks(&u.self_ty);
+            if given.contains(&ty) {
+                continue;
+            }
+            let arms: String = enums[&ty].iter().map(|(n, v)| format!("            {n} => Self::{v},\n")).collect();
+            let end = u.span().byte_range().end;
+            out.push((end..end, format!("\n\n// rust2rattle: Rattle'da `transmute` yerine sayıları tek tek eşleyen `match`.\n#[cfg(feature = \"rattle\")]\nimpl {ty} {{\n    const fn __r2r_from_bits(bits: u8) -> Self {{\n        match bits {{\n{arms}            _ => unreachable!(),\n        }}\n    }}\n}}")));
+            given.push(ty);
+        }
+    }
+    // Makro ile eşlemeler tek değişiklik olmalı.
+    if out.is_empty() {
+        return out;
+    }
+    vec![(0..text.len(), crate::soyut::apply(text, out))]
+}
+
+/// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
+/// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
+fn enums_from_bits(text: &str) -> Vec<Edit> {
+    if !text.contains("transmute::<u8, ") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let enums = unit_enums(&items);
     let mut v = Calls(
         text,
         |c: &syn::ExprCall, src: &str| {
@@ -1022,7 +1208,10 @@ fn enums_from_bits(text: &str) -> Vec<Edit> {
             let name = f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1;
             let arms: String = enums.get(name)?.iter().map(|(n, v)| format!("{n} => {name}::{v}, ")).collect();
             let r = c.span().byte_range();
-            Some((r.clone(), format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ match {} {{ {arms}_ => unreachable!() }} }} }}", &src[r], toks(&c.args[0]))))
+            Some((
+                r.clone(),
+                format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ match {} {{ {arms}_ => unreachable!() }} }} }}", &src[r], toks(&c.args[0])),
+            ))
         },
         vec![],
     );
@@ -1240,7 +1429,10 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                         twin.generics.params.push(syn::parse_quote!('r2r));
                         let mut ok = true;
                         for x in &mut twin.items {
-                            let syn::TraitItem::Fn(f) = x else { ok = false; continue };
+                            let syn::TraitItem::Fn(f) = x else {
+                                ok = false;
+                                continue;
+                            };
                             f.attrs.retain(|a| !a.path().is_ident("doc"));
                             returns |= toks(&f.sig.output).contains('&') || toks(&f.sig.output).contains('\'');
                             ok &= f.default.is_none() && owned_self(&mut f.sig);
@@ -1248,7 +1440,19 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                         if ok {
                             traits += 1;
                             let r = start_of(&tr.attrs, tr.span())..tr.span().byte_range().end;
-                            edits.push((k, (r.clone(), format!("{}\n{}\n\n// rattle-tr: Rattle'da yalnız başvurusu olan tipin trait'i; sonuçlar o başvurunun ömrünü taşır\n{}\n#[allow(missing_docs)]\n{}", crate::kalici::RUST, &t[r], crate::kalici::RATTLE, toks(&twin)))));
+                            edits.push((
+                                k,
+                                (
+                                    r.clone(),
+                                    format!(
+                                        "{}\n{}\n\n// rattle-tr: Rattle'da yalnız başvurusu olan tipin trait'i; sonuçlar o başvurunun ömrünü taşır\n{}\n#[allow(missing_docs)]\n{}",
+                                        crate::kalici::RUST,
+                                        &t[r],
+                                        crate::kalici::RATTLE,
+                                        toks(&twin)
+                                    ),
+                                ),
+                            ));
                         }
                     }
                     syn::Item::Impl(im) if rattle_only(&im.attrs) && im.trait_.as_ref().is_some_and(|x| x.1.is_ident(name.as_str())) => {
@@ -1266,7 +1470,9 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                 }
             }
         }
-        let bound = before.iter().any(|(_, t)| t.contains(&format!(": {name}")) || t.contains(&format!("+ {name}")) || t.contains(&format!("impl {name} ")) && !t.contains(&format!("impl {name} for")));
+        let bound = before
+            .iter()
+            .any(|(_, t)| t.contains(&format!(": {name}")) || t.contains(&format!("+ {name}")) || t.contains(&format!("impl {name} ")) && !t.contains(&format!("impl {name} for")));
         if traits != 1 || twins != 1 || !returns || bound {
             continue;
         }
@@ -1374,7 +1580,10 @@ pub mod __r2r_dizin {
             if !matches!(out, syn::Type::Slice(_)) && toks(out) != "str" {
                 continue;
             }
-            let (syn::PathArguments::AngleBracketed(a), Some(f)) = (&last.arguments, im.items.iter().find_map(|x| if let syn::ImplItem::Fn(f) = x { Some(f) } else { None })) else { continue };
+            let (syn::PathArguments::AngleBracketed(a), Some(f)) = (&last.arguments, im.items.iter().find_map(|x| if let syn::ImplItem::Fn(f) = x { Some(f) } else { None }))
+            else {
+                continue;
+            };
             let (Some(by), Some(syn::FnArg::Typed(arg))) = (a.args.first(), f.sig.inputs.iter().nth(1)) else { continue };
             let mut g = im.generics.clone();
             g.params.insert(0, syn::parse_quote!('__r2r));
@@ -1384,7 +1593,11 @@ pub mod __r2r_dizin {
             let body = toks(&f.block).replace("Self :: Output", &toks(out));
             let twin = format!(
                 "\n\nimpl{gi} crate::__r2r_dizin::At<'__r2r, {}> for {of} {gw} {{\n    type Out = &'__r2r {};\n    #[inline]\n    fn r2r_at(&'__r2r self, {}: {}) -> &'__r2r {} {body}\n}}",
-                toks(by), toks(out), toks(&arg.pat), toks(by), toks(out)
+                toks(by),
+                toks(out),
+                toks(&arg.pat),
+                toks(by),
+                toks(out)
             );
             edits.push((start..start, "#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `Output` boyutlu olmalı\n".into()));
             edits.push((im.span().byte_range().end..im.span().byte_range().end, twin));
@@ -1436,7 +1649,12 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
             let Some(last) = im.trait_.as_ref().and_then(|t| t.1.segments.last()).filter(|s| s.ident == "Index") else { continue };
             let by = toks(&last.arguments).replace(' ', "");
             let by = by.trim_start_matches("::").trim_matches(['<', '>']).to_string();
-            let vec_index = im.generics.where_clause.as_ref().is_some_and(|w| w.predicates.iter().any(|p| { let p = toks(p).replace(' ', ""); p.starts_with("Vec<") && p.ends_with(&format!(":Index<{by}>")) }));
+            let vec_index = im.generics.where_clause.as_ref().is_some_and(|w| {
+                w.predicates.iter().any(|p| {
+                    let p = toks(p).replace(' ', "");
+                    p.starts_with("Vec<") && p.ends_with(&format!(":Index<{by}>"))
+                })
+            });
             if !vec_index || off_in_rattle(&im.attrs) {
                 continue;
             }
@@ -1445,7 +1663,9 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
                 let syn::ImplItem::Fn(f) = x else { return None };
                 let b = toks(&f.block).replace(' ', "");
                 b.strip_prefix("{self.")?.split_once(".index(").map(|(f, _)| f.to_string())
-            }) else { continue };
+            }) else {
+                continue;
+            };
             let mut one = im.clone();
             one.generics.params = one.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == by)).collect();
             let narrow = swap_word(&toks(&one), &by, "usize");
@@ -1478,13 +1698,16 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
         Some((e.file.clone(), (base.end, base.end), format!(".{field}")))
     });
     let n = spots.borrow().len();
-    let after: Texts = before.iter().map(|(f, _)| {
-        let mut now = std::fs::read_to_string(f).unwrap_or_default();
-        for (narrow, orig) in &impls {
-            now = now.replace(narrow, orig);
-        }
-        (f.clone(), now)
-    }).collect();
+    let after: Texts = before
+        .iter()
+        .map(|(f, _)| {
+            let mut now = std::fs::read_to_string(f).unwrap_or_default();
+            for (narrow, orig) in &impls {
+                now = now.replace(narrow, orig);
+            }
+            (f.clone(), now)
+        })
+        .collect();
     crate::dilim::write_all(before);
     if n == 0 {
         return None;
@@ -1522,15 +1745,41 @@ mod tests {
     fn ninth_round() {
         let done = |f: fn(&str) -> Vec<Edit>, t: &str| apply(t, f(t));
         assert_eq!(done(byte_cows, "g(Cow::Borrowed(b\"a b\"), Cow::Borrowed(b));"), "g(Cow::Borrowed(&b\"a b\"[..]), Cow::Borrowed(b));");
-        let t = done(racy_reads, "fn f() { if let Some(stamp) = l.o() { let v = ptr::read_volatile(p); if l.v(stamp) { return v; } } l.w(); if let Some(stamp) = l.o() { return 1; } }");
+        let t = done(
+            racy_reads,
+            "fn f() { if let Some(stamp) = l.o() { let v = ptr::read_volatile(p); if l.v(stamp) { return v; } } l.w(); if let Some(stamp) = l.o() { return 1; } }",
+        );
         assert_eq!(t.matches("not(feature = \"rattle\")").count(), 1, "{t}");
         let t = done(projected_outlives, "enum D<'p, A: Array> { I(V<'p, A::Item>) } enum E<'p, A: Array + 'p> { I(V<'p, A::Item>) }");
         assert!(t.contains("D<'p, A: Array + 'p>") && !t.contains("'p + 'p"), "{t}");
-        let t = done(quick_overrides, "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }");
+        let t = done(
+            quick_overrides,
+            "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }",
+        );
         assert_eq!(t.matches("r2r_kanit").count(), 3, "{t}");
+        let t = done(
+            enums_from_bits_in_macros,
+            "enum A { X = 0, Y = 9 } macro_rules! m { ($b:ident) => { const unsafe fn n($b: u8) -> Self { unsafe { core::mem::transmute($b) } } }; } impl A { m!(b); }",
+        );
+        assert!(t.contains("{ Self::__r2r_from_bits($b) }") && t.contains("9 => Self::Y"), "{t}");
+        assert_eq!(
+            done(enums_from_bits_in_macros, "struct A; macro_rules! m { ($b:ident) => { fn n($b: u8) -> Self { transmute($b) } }; } impl A { m!(b); }").matches("cfg").count(),
+            0
+        );
+        let t = done(
+            unchecked_paths,
+            "macro_rules! m { () => { char::from_u32_unchecked(1); NonZeroU16::new_unchecked(x) }; } fn f() { ::core::num::NonZeroU8::new_unchecked(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }",
+        );
+        assert_eq!(
+            t,
+            "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }"
+        );
         let t = done(enums_from_bits, "enum S { A = 0, B = 1 } const fn f(d: u8) -> S { unsafe { mem::transmute::<u8, S>(d & 1) } }");
         assert!(t.contains("match d & 1 { 0 => S::A, 1 => S::B, _ => unreachable!() }"), "{t}");
-        let t = done(transmute_asserts, "use core::{mem, fmt};\nmacro_rules! s { ($( $bool: expr, )+) => { fn _static_assert() { $( let _ = mem::transmute::<[u8; $bool as usize], u8>; )+\n } } }");
+        let t = done(
+            transmute_asserts,
+            "use core::{mem, fmt};\nmacro_rules! s { ($( $bool: expr, )+) => { fn _static_assert() { $( let _ = mem::transmute::<[u8; $bool as usize], u8>; )+\n } } }",
+        );
         assert!(t.contains("use core::{fmt}") && t.contains("const _: () = assert!($bool);") && !t.contains("transmute"), "{t}");
         let t = done(self_derefs, "impl Deref for X { fn f(&self) { self.deref()[1]; self.a.deref(); } }");
         assert!(t.contains("(&**self)[1]") && t.contains("self.a.deref()"), "{t}");

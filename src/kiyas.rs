@@ -64,7 +64,7 @@ fn over_refs(c: &Cmp) -> bool {
     c.item.generics.type_params().any(|p| {
         let bare = c.rhs.trim_start_matches('&').trim_start();
         let bare = if bare.starts_with('\'') { bare.split_once(' ').map_or("", |x| x.1) } else { bare };
-        c.rhs.starts_with('&') && bare == p.ident.to_string() && toks(&c.item.generics).contains("? Sized")
+        c.rhs.starts_with('&') && p.ident == bare && toks(&c.item.generics).contains("? Sized")
     })
 }
 
@@ -83,7 +83,9 @@ fn compare(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Optio
         let Some(a) = a else { continue };
         let mut items = vec![];
         items_deep(&a.items, &mut items);
-        all.extend(items.into_iter().filter_map(|i| if let syn::Item::Impl(i) = i { read(i) } else { None }).filter(|c| !crate::uyum::off_in_rattle(&c.item.attrs)).map(|c| (k, c)));
+        all.extend(
+            items.into_iter().filter_map(|i| if let syn::Item::Impl(i) = i { read(i) } else { None }).filter(|c| !crate::uyum::off_in_rattle(&c.item.attrs)).map(|c| (k, c)),
+        );
     }
     let mut edits: Vec<Vec<Edit>> = before.iter().map(|_| vec![]).collect();
     let mut helpers: HashSet<(String, String)> = HashSet::new();

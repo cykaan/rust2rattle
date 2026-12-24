@@ -13,9 +13,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-const SCALARS: &[&str] = &[
-    "bool", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64",
-];
+const SCALARS: &[&str] = &["bool", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Ty {
@@ -75,11 +73,7 @@ fn scalar(t: &syn::Type) -> Option<String> {
 
 fn arr(t: &syn::Type) -> Option<(String, usize)> {
     let syn::Type::Array(a) = t else { return None };
-    let syn::Expr::Lit(syn::ExprLit {
-        lit: syn::Lit::Int(n),
-        ..
-    }) = &a.len
-    else {
+    let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. }) = &a.len else {
         return None;
     };
     Some((scalar(&a.elem)?, n.base10_parse().ok()?))
@@ -99,18 +93,7 @@ fn generic_of<'a>(t: &'a syn::Type, name: &str) -> Option<Vec<&'a syn::Type>> {
     let syn::PathArguments::AngleBracketed(a) = &seg.arguments else {
         return None;
     };
-    Some(
-        a.args
-            .iter()
-            .filter_map(|g| {
-                if let syn::GenericArgument::Type(t) = g {
-                    Some(t)
-                } else {
-                    None
-                }
-            })
-            .collect(),
-    )
+    Some(a.args.iter().filter_map(|g| if let syn::GenericArgument::Type(t) = g { Some(t) } else { None }).collect())
 }
 
 fn ident_of(t: &syn::Type, this: &str) -> Option<String> {
@@ -200,11 +183,7 @@ impl Out {
         }
         let id = ident_of(t, this)?;
         let s = Self::shape(shapes, &id)?;
-        Some(if s.copy {
-            Ty::Handle(id)
-        } else {
-            Ty::Opaque(id, None)
-        })
+        Some(if s.copy { Ty::Handle(id) } else { Ty::Opaque(id, None) })
     }
 }
 
@@ -240,14 +219,7 @@ fn docs(attrs: &[syn::Attribute]) -> Vec<String> {
         .iter()
         .filter(|a| a.path().is_ident("doc"))
         .filter_map(|a| match &a.meta {
-            syn::Meta::NameValue(syn::MetaNameValue {
-                value:
-                    syn::Expr::Lit(syn::ExprLit {
-                        lit: syn::Lit::Str(s),
-                        ..
-                    }),
-                ..
-            }) => Some(format!("///{}", s.value())),
+            syn::Meta::NameValue(syn::MetaNameValue { value: syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }), .. }) => Some(format!("///{}", s.value())),
             _ => None,
         })
         .collect()
@@ -259,11 +231,7 @@ fn shown(v: &syn::Visibility) -> bool {
 
 /// `pub `, `pub(crate) ` ya da boş.
 fn vis_src(v: &syn::Visibility) -> String {
-    if shown(v) {
-        format!("{} ", src(v))
-    } else {
-        String::new()
-    }
+    if shown(v) { format!("{} ", src(v)) } else { String::new() }
 }
 
 /// Kaynaktaki hâliyle (rustfmt sonra düzeltir).
@@ -275,11 +243,7 @@ impl Out {
     /// Tek bir fonksiyonun üç tarafı; desteklenmeyen bir tipte `Err(sebep)`.
     fn item(&mut self, it: &Item, shapes: &[Shape]) -> Result<(), String> {
         let sig = it.sig;
-        if !sig.generics.params.is_empty()
-            || sig.asyncness.is_some()
-            || sig.unsafety.is_some()
-            || sig.variadic.is_some()
-        {
+        if !sig.generics.params.is_empty() || sig.asyncness.is_some() || sig.unsafety.is_some() || sig.variadic.is_some() {
             return Err("genel (generic), async ya da unsafe".into());
         }
         let this = it.this.unwrap_or("");
@@ -297,23 +261,12 @@ impl Out {
         for input in &sig.inputs {
             match input {
                 syn::FnArg::Receiver(r) => {
-                    let ty = if r.reference.is_none() {
-                        Ty::Opaque(this.into(), None)
-                    } else {
-                        Ty::Opaque(this.into(), Some(r.mutability.is_some()))
-                    };
+                    let ty = if r.reference.is_none() { Ty::Opaque(this.into(), None) } else { Ty::Opaque(this.into(), Some(r.mutability.is_some())) };
                     let ty = match Self::shape(shapes, this) {
                         Some(s) if s.copy => Ty::Handle(this.into()),
                         _ => ty,
                     };
-                    self.param(
-                        "self",
-                        "s",
-                        &ty,
-                        &mut params,
-                        &mut real_args,
-                        &mut wrap_args,
-                    )?;
+                    self.param("self", "s", &ty, &mut params, &mut real_args, &mut wrap_args)?;
                     recv = real_args.pop();
                     // Opak tip köprüde kendi kutusunda: gerçek değer `.0`; yöntem çağrısı referansı kendi alır.
                     if matches!(ty, Ty::Opaque(..)) {
@@ -326,8 +279,7 @@ impl Out {
                     };
                     let n = name.ident.to_string();
                     let Some(ty) = self.ty(&p.ty, this, shapes) else {
-                        let (full, real, wrap, back) =
-                            self.packed(&n, &p.ty).ok_or_else(|| format!("`{n}` parametresinin tipi"))?;
+                        let (full, real, wrap, back) = self.packed(&n, &p.ty).ok_or_else(|| format!("`{n}` parametresinin tipi"))?;
                         params.push((n.clone(), "&[u8]".into()));
                         real_args.push(real);
                         wrap_args.push(wrap);
@@ -385,35 +337,17 @@ impl Out {
             Ty::Unit => (String::new(), call, kcall("")),
             Ty::Scalar(s) => (s.clone(), call, kcall("")),
             Ty::Str => ("&str".into(), call, kcall("")),
-            Ty::Opaque(n, None) => (
-                n.clone(),
-                format!("{n}({call})"),
-                format!("{n}({})", kcall("")),
-            ),
+            Ty::Opaque(n, None) => (n.clone(), format!("{n}({call})"), format!("{n}({})", kcall(""))),
             Ty::Handle(n) => {
                 self.used.insert("tablo");
-                (
-                    String::from("u64"),
-                    format!("{}_no({call})", snake(n)),
-                    format!("{n}({})", kcall("")),
-                )
+                (String::from("u64"), format!("{}_no({call})", snake(n)), format!("{n}({})", kcall("")))
             }
             Ty::Arr(s, n) => {
                 params.push(("out".into(), format!("&mut [{s}]")));
-                (
-                    String::new(),
-                    format!("out.copy_from_slice(&{call})"),
-                    format!("let mut o = [{}; {n}];\n{};\no", zero(s), kcall("&mut o")),
-                )
+                (String::new(), format!("out.copy_from_slice(&{call})"), format!("let mut o = [{}; {n}];\n{};\no", zero(s), kcall("&mut o")))
             }
             Ty::Tuple(parts) => {
-                let mut body = format!(
-                    "let ({}) = {call};",
-                    (0..parts.len())
-                        .map(|i| format!("v{i}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
+                let mut body = format!("let ({}) = {call};", (0..parts.len()).map(|i| format!("v{i}")).collect::<Vec<_>>().join(", "));
                 let mut wbody = String::new();
                 let mut outs = vec![];
                 let mut back = vec![];
@@ -424,53 +358,28 @@ impl Out {
                         _ => unreachable!(),
                     };
                     params.push((format!("out{i}"), format!("&mut [{s}]")));
-                    body += &if one {
-                        format!("\nout{i}[0] = v{i};")
-                    } else {
-                        format!("\nout{i}.copy_from_slice(&v{i});")
-                    };
+                    body += &if one { format!("\nout{i}[0] = v{i};") } else { format!("\nout{i}.copy_from_slice(&v{i});") };
                     let _ = writeln!(wbody, "let mut o{i} = [{}; {n}];", zero(s));
                     outs.push(format!("&mut o{i}"));
-                    back.push(if one {
-                        format!("o{i}[0]")
-                    } else {
-                        format!("o{i}")
-                    });
+                    back.push(if one { format!("o{i}[0]") } else { format!("o{i}") });
                 }
                 let mut a = wrap_args.clone();
                 a.extend(outs);
-                let _ = write!(
-                    wbody,
-                    "kopru::{bridge}({});\n({})",
-                    a.join(", "),
-                    back.join(", ")
-                );
+                let _ = write!(wbody, "kopru::{bridge}({});\n({})", a.join(", "), back.join(", "));
                 (String::new(), body, wbody)
             }
             Ty::OptScalar(s) => {
                 params.push(("out".into(), format!("&mut [{s}]")));
                 (
                     String::from("bool"),
-                    format!(
-                        "match {call} {{\n    Some(v) => {{\n        out[0] = v;\n        true\n    }}\n    None => false,\n}}"
-                    ),
-                    format!(
-                        "let mut o = [{}; 1];\nif {} {{ Some(o[0]) }} else {{ None }}",
-                        zero(s),
-                        kcall("&mut o")
-                    ),
+                    format!("match {call} {{\n    Some(v) => {{\n        out[0] = v;\n        true\n    }}\n    None => false,\n}}"),
+                    format!("let mut o = [{}; 1];\nif {} {{ Some(o[0]) }} else {{ None }}", zero(s), kcall("&mut o")),
                 )
             }
             Ty::ResultUnit => {
                 self.used.insert("hata");
                 let k = kcall("");
-                (
-                    "Hata".into(),
-                    format!("Hata({call}.err())"),
-                    format!(
-                        "let h = {k};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(()) }}"
-                    ),
-                )
+                ("Hata".into(), format!("Hata({call}.err())"), format!("let h = {k};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(()) }}"))
             }
             Ty::ResultScalar(t) => {
                 self.used.insert("hata");
@@ -478,11 +387,7 @@ impl Out {
                 (
                     "Hata".into(),
                     format!("Hata({call}.map(|v| out[0] = v).err())"),
-                    format!(
-                        "let mut o = [{}; 1];\nlet h = {};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(o[0]) }}",
-                        zero(t),
-                        kcall("&mut o")
-                    ),
+                    format!("let mut o = [{}; 1];\nlet h = {};\nif kopru::hata_var(&h) {{ Err(kopru::hata_metni(&h).to_string()) }} else {{ Ok(o[0]) }}", zero(t), kcall("&mut o")),
                 )
             }
             Ty::ResultOpaque(n) => {
@@ -492,45 +397,21 @@ impl Out {
                 (
                     format!("{n}Sonuc"),
                     format!("{n}Sonuc({call}.map({n}))"),
-                    format!(
-                        "let r = {k};\nif kopru::{s}_sonuc_tamam(&r) {{ Ok({n}(kopru::{s}_sonuc_al(r))) }} else {{ Err(kopru::{s}_sonuc_hata(&r).to_string()) }}"
-                    ),
+                    format!("let r = {k};\nif kopru::{s}_sonuc_tamam(&r) {{ Ok({n}(kopru::{s}_sonuc_al(r))) }} else {{ Err(kopru::{s}_sonuc_hata(&r).to_string()) }}"),
                 )
             }
             Ty::String => {
                 self.used.insert("metin");
-                (
-                    String::from("Metin"),
-                    format!("Metin({call})"),
-                    format!("kopru::metin_al(&{}).to_string()", kcall("")),
-                )
+                (String::from("Metin"), format!("Metin({call})"), format!("kopru::metin_al(&{}).to_string()", kcall("")))
             }
             _ => return Err("dönüş tipi".into()),
         };
-        let ps = params
-            .iter()
-            .map(|(n, t)| format!("{n}: {t}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let arrow = if bret.is_empty() {
-            String::new()
-        } else {
-            format!(" -> {bret}")
-        };
-        let _ = writeln!(
-            self.rust,
-            "{}\npub fn {bridge}({ps}){arrow} {{\n{body}\n}}",
-            it.docs.join("\n")
-        );
+        let ps = params.iter().map(|(n, t)| format!("{n}: {t}")).collect::<Vec<_>>().join(", ");
+        let arrow = if bret.is_empty() { String::new() } else { format!(" -> {bret}") };
+        let _ = writeln!(self.rust, "{}\npub fn {bridge}({ps}){arrow} {{\n{body}\n}}", it.docs.join("\n"));
         let _ = writeln!(self.rt, "    pub safe fn {bridge}({ps}){arrow};");
         // Rattle tarafı: kabuktaki imzanın aynısı
-        let _ = writeln!(
-            self.wrap,
-            "{}\n{}{} {{\n{wbody}\n}}",
-            it.docs.join("\n"),
-            it.vis,
-            src(sig)
-        );
+        let _ = writeln!(self.wrap, "{}\n{}{} {{\n{wbody}\n}}", it.docs.join("\n"), it.vis, src(sig));
         self.bridged += 1;
         Ok(())
     }
@@ -561,61 +442,27 @@ impl Out {
         Some(out)
     }
 
-    fn param(
-        &mut self,
-        name: &str,
-        bname: &str,
-        ty: &Ty,
-        params: &mut Vec<(String, String)>,
-        real: &mut Vec<String>,
-        wrap: &mut Vec<String>,
-    ) -> Result<(), String> {
+    fn param(&mut self, name: &str, bname: &str, ty: &Ty, params: &mut Vec<(String, String)>, real: &mut Vec<String>, wrap: &mut Vec<String>) -> Result<(), String> {
         let n = bname;
         let (bt, r, w) = match ty {
             Ty::Scalar(s) => (s.clone(), n.to_string(), name.to_string()),
-            Ty::Arr(s, k) => (
-                format!("&[{s}]"),
-                format!("{n}.try_into().expect(\"{n}: {k} sayı\")"),
-                format!("&{name}"),
-            ),
+            Ty::Arr(s, k) => (format!("&[{s}]"), format!("{n}.try_into().expect(\"{n}: {k} sayı\")"), format!("&{name}")),
             Ty::Slice(s) => (format!("&[{s}]"), n.to_string(), name.to_string()),
             Ty::SliceMut(s) => (format!("&mut [{s}]"), n.to_string(), name.to_string()),
-            Ty::Vec(s) => (
-                format!("&[{s}]"),
-                format!("{n}.to_vec()"),
-                format!("&{name}"),
-            ),
+            Ty::Vec(s) => (format!("&[{s}]"), format!("{n}.to_vec()"), format!("&{name}")),
             Ty::Arrs(s, k, owned) => {
                 self.used.insert("duz");
                 let r = format!("parca::<{s}, {k}>({n})");
-                if *owned {
-                    (format!("&[{s}]"), r, format!("&duz(&{name})"))
-                } else {
-                    (format!("&[{s}]"), format!("&{r}"), format!("&duz({name})"))
-                }
+                if *owned { (format!("&[{s}]"), r, format!("&duz(&{name})")) } else { (format!("&[{s}]"), format!("&{r}"), format!("&duz({name})")) }
             }
             Ty::Str => ("&str".into(), n.to_string(), name.to_string()),
-            Ty::String => (
-                "&str".into(),
-                format!("{n}.to_string()"),
-                format!("&{name}"),
-            ),
+            Ty::String => ("&str".into(), format!("{n}.to_string()"), format!("&{name}")),
             Ty::Opaque(t, None) => (t.clone(), format!("{n}.0"), format!("{name}.0")),
-            Ty::Opaque(t, Some(false)) => {
-                (format!("&{t}"), format!("&{n}.0"), format!("&{name}.0"))
-            }
-            Ty::Opaque(t, Some(true)) => (
-                format!("&mut {t}"),
-                format!("&mut {n}.0"),
-                format!("&mut {name}.0"),
-            ),
+            Ty::Opaque(t, Some(false)) => (format!("&{t}"), format!("&{n}.0"), format!("&{name}.0")),
+            Ty::Opaque(t, Some(true)) => (format!("&mut {t}"), format!("&mut {n}.0"), format!("&mut {name}.0")),
             Ty::Handle(t) => {
                 self.used.insert("tablo");
-                (
-                    "u64".into(),
-                    format!("{}({n})", snake(t)),
-                    format!("{name}.0"),
-                )
+                ("u64".into(), format!("{}({n})", snake(t)), format!("{name}.0"))
             }
             _ => return Err(format!("`{name}` parametresinin tipi")),
         };
@@ -674,10 +521,7 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
                     // derlemesinde eksik kalırdı. Sessizce atlamak yerine elle yazılacak say.
                     for ii in &im.items {
                         if let syn::ImplItem::Fn(f) = ii {
-                            out.hand.push(format!(
-                                "{this}::{}: tür kabukta değil, metodu köprüden geçmez",
-                                f.sig.ident
-                            ));
+                            out.hand.push(format!("{this}::{}: tür kabukta değil, metodu köprüden geçmez", f.sig.ident));
                         }
                     }
                     continue;
@@ -687,21 +531,11 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
                     if !shown(&f.vis) {
                         continue;
                     }
-                    let it = Item {
-                        vis: vis_src(&f.vis),
-                        this: Some(&this),
-                        sig: &f.sig,
-                        docs: docs(&f.attrs),
-                    };
+                    let it = Item { vis: vis_src(&f.vis), this: Some(&this), sig: &f.sig, docs: docs(&f.attrs) };
                     let before = out.wrap.len();
                     if let Err(why) = out.item(&it, &shapes) {
                         out.hand.push(format!("{this}::{}: {why}", f.sig.ident));
-                        let _ = writeln!(
-                            out.wrap,
-                            "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
-                            vis_src(&f.vis),
-                            src(&f.sig)
-                        );
+                        let _ = writeln!(out.wrap, "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}", vis_src(&f.vis), src(&f.sig));
                     }
                     let w = out.wrap.split_off(before);
                     items_wrap.push((Some(this.clone()), w));
@@ -710,28 +544,15 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
             syn::Item::Impl(im) => {
                 // Kabuktaki trait uygulaması (türü nerede tanımlı olursa olsun) köprüden geçmez.
                 if let Some(this) = ident_of(&im.self_ty, "") {
-                    out.hand.push(format!(
-                        "{this}: `{}` uygulaması",
-                        src(&im.trait_.as_ref().unwrap().1)
-                    ));
+                    out.hand.push(format!("{this}: `{}` uygulaması", src(&im.trait_.as_ref().unwrap().1)));
                 }
             }
             syn::Item::Fn(f) if shown(&f.vis) && seen_fns.insert(f.sig.ident.to_string()) => {
-                let it = Item {
-                    vis: vis_src(&f.vis),
-                    this: None,
-                    sig: &f.sig,
-                    docs: docs(&f.attrs),
-                };
+                let it = Item { vis: vis_src(&f.vis), this: None, sig: &f.sig, docs: docs(&f.attrs) };
                 let before = out.wrap.len();
                 if let Err(why) = out.item(&it, &shapes) {
                     out.hand.push(format!("{}: {why}", f.sig.ident));
-                    let _ = writeln!(
-                        out.wrap,
-                        "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}",
-                        vis_src(&f.vis),
-                        src(&f.sig)
-                    );
+                    let _ = writeln!(out.wrap, "{}{} {{\nunimplemented!(\"rust2rattle kopru: elle yazılacak ({why})\")\n}}", vis_src(&f.vis), src(&f.sig));
                 }
                 let w = out.wrap.split_off(before);
                 items_wrap.push((None, w));
@@ -742,10 +563,7 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
             // Köprü yalnız sayı, dilim, metin ve opak tip taşır; trait geçmez. Kabuktaki trait'i kalan kod
             // kullanıyorsa (crypto-common'ın `OutputSizeUser`'ı) trait'in dayandığı kütüphane Rattle'a taşınmalı.
             syn::Item::Trait(t) if shown(&t.vis) => {
-                out.hand.push(format!(
-                    "{}: trait köprüden geçmez (dayandığı kütüphane Rattle'a taşınmalı)",
-                    t.ident
-                ));
+                out.hand.push(format!("{}: trait köprüden geçmez (dayandığı kütüphane Rattle'a taşınmalı)", t.ident));
             }
             syn::Item::Mod(m) if m.ident == "kopru" => {}
             _ => {}
@@ -753,39 +571,18 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
     }
     for s in &shapes {
         if s.pub_fields {
-            out.hand.push(format!(
-                "{}: açık alanları var, Rattle tarafında opak olur",
-                s.name
-            ));
+            out.hand.push(format!("{}: açık alanları var, Rattle tarafında opak olur", s.name));
         }
-        let dropped: Vec<_> = s
-            .derives
-            .iter()
-            .filter(|d| {
-                !matches!(d.as_str(), "Clone" | "Copy")
-                    && !(s.copy && matches!(d.as_str(), "Debug" | "PartialEq" | "Eq" | "Hash"))
-            })
-            .collect();
+        let dropped: Vec<_> =
+            s.derives.iter().filter(|d| !matches!(d.as_str(), "Clone" | "Copy") && !(s.copy && matches!(d.as_str(), "Debug" | "PartialEq" | "Eq" | "Hash"))).collect();
         if !dropped.is_empty() {
-            out.hand.push(format!(
-                "{}: türetmeler köprüde yok: {}",
-                s.name,
-                dropped
-                    .iter()
-                    .map(|d| d.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
+            out.hand.push(format!("{}: türetmeler köprüde yok: {}", s.name, dropped.iter().map(|d| d.as_str()).collect::<Vec<_>>().join(", ")));
         }
         if !s.copy && s.derives.iter().any(|d| d == "Clone") {
             out.hand.push(format!("{}: Clone köprüde yok", s.name));
         }
     }
-    let opaque: Vec<&str> = shapes
-        .iter()
-        .filter(|s| !s.copy)
-        .map(|s| s.name.as_str())
-        .collect();
+    let opaque: Vec<&str> = shapes.iter().filter(|s| !s.copy).map(|s| s.name.as_str()).collect();
 
     // Rust tarafı
     let mut rust = format!(
@@ -800,8 +597,8 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
         }
     }
     // Aynı çevirme kodunu iki taraf da kullanır.
-    let codec = (out.used.contains("dizi") || out.used.contains("bayt"))
-        .then(|| format!("#[allow(unused_imports)]\nuse crate::r2r_dizi_{id}::{{Dizi, ac, paketle, paketle_dilim}};\n"));
+    let codec =
+        (out.used.contains("dizi") || out.used.contains("bayt")).then(|| format!("#[allow(unused_imports)]\nuse crate::r2r_dizi_{id}::{{Dizi, ac, paketle, paketle_dilim}};\n"));
     rust += codec.as_deref().unwrap_or("");
     if out.used.contains("bayt") {
         rust += "\n/// Baytlara çevrilmiş bir dönüş; Rattle tarafı okuyup değeri yeniden kurar.\npub struct Baytlar(Vec<u8>);\npub fn baytlar(b: &Baytlar) -> &[u8] {\n&b.0\n}\n";
@@ -827,11 +624,7 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
     for s in shapes.iter().filter(|s| s.copy) {
         let (n, l) = (&s.name, snake(&s.name));
         let up = l.to_uppercase();
-        let find = if s.derives.iter().any(|d| d == "PartialEq") {
-            "if let Some(i) = t.iter().position(|x| *x == v) {\nreturn i as u64;\n}\n"
-        } else {
-            ""
-        };
+        let find = if s.derives.iter().any(|d| d == "PartialEq") { "if let Some(i) = t.iter().position(|x| *x == v) {\nreturn i as u64;\n}\n" } else { "" };
         let _ = write!(
             rust,
             "\n// shortcut: `{n}` değerleri bir tabloda tutulur, numarası köprüden geçer; tablo hiç küçülmez,\n\
@@ -909,33 +702,14 @@ fn generate_with(text: &str, rust_crate: &str, stem: &str, id: &str, data: Optio
         wrap += "\nfn duz<T: Copy, const N: usize>(v: &[[T; N]]) -> Vec<T> {\nv.iter().flatten().copied().collect()\n}\n";
     }
     for s in &shapes {
-        let _ = write!(
-            wrap,
-            "\n{}",
-            s.docs.iter().map(|d| format!("{d}\n")).collect::<String>()
-        );
+        let _ = write!(wrap, "\n{}", s.docs.iter().map(|d| format!("{d}\n")).collect::<String>());
         if s.copy {
-            let keep: Vec<&str> = s
-                .derives
-                .iter()
-                .map(String::as_str)
-                .filter(|d| matches!(*d, "Clone" | "Copy" | "Debug" | "PartialEq" | "Eq" | "Hash"))
-                .collect();
-            let _ = writeln!(
-                wrap,
-                "#[derive({})]\n{}struct {}(u64);",
-                keep.join(", "),
-                s.vis,
-                s.name
-            );
+            let keep: Vec<&str> = s.derives.iter().map(String::as_str).filter(|d| matches!(*d, "Clone" | "Copy" | "Debug" | "PartialEq" | "Eq" | "Hash")).collect();
+            let _ = writeln!(wrap, "#[derive({})]\n{}struct {}(u64);", keep.join(", "), s.vis, s.name);
         } else {
             let _ = writeln!(wrap, "{}struct {1}(kopru::{1});", s.vis, s.name);
         }
-        let methods: String = items_wrap
-            .iter()
-            .filter(|(t, _)| t.as_deref() == Some(&s.name))
-            .map(|(_, w)| w.as_str())
-            .collect();
+        let methods: String = items_wrap.iter().filter(|(t, _)| t.as_deref() == Some(&s.name)).map(|(_, w)| w.as_str()).collect();
         if !methods.is_empty() {
             let _ = write!(wrap, "\nimpl {} {{\n{methods}}}\n", s.name);
         }
@@ -961,12 +735,7 @@ pub struct Bridged {
 /// Kabuk dosyasının crate içindeki kimliği: `src/`'ye göre yolu, `/` yerine `_` (`motor/fizik_kabuk.rs`
 /// → `motor_fizik_kabuk`). Rattle'da modül adı `kopru_<kimlik>` olur.
 pub(crate) fn shell_id(src: &Path, shell: &Path) -> String {
-    shell
-        .strip_prefix(src)
-        .unwrap_or(shell)
-        .with_extension("")
-        .to_string_lossy()
-        .replace(['/', '\\', '-'], "_")
+    shell.strip_prefix(src).unwrap_or(shell).with_extension("").to_string_lossy().replace(['/', '\\', '-'], "_")
 }
 
 /// `lib.rs`'ten kabuğa giden modül zinciri: (bildiren dosya, modülün adı) sırasıyla; sonuncusu
@@ -994,10 +763,7 @@ pub(crate) fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> O
         }
         let path_attr = m.attrs.iter().find_map(|a| match &a.meta {
             syn::Meta::NameValue(nv) if nv.path.is_ident("path") => match &nv.value {
-                syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Str(s),
-                    ..
-                }) => Some(s.value()),
+                syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => Some(s.value()),
                 _ => None,
             },
             _ => None,
@@ -1005,17 +771,9 @@ pub(crate) fn chain(file: &Path, mod_rs: bool, target: &Path, depth: usize) -> O
         let (child, child_mod_rs) = match path_attr {
             Some(p) => (dir.join(p), true),
             None => {
-                let base = if mod_rs {
-                    dir.to_path_buf()
-                } else {
-                    dir.join(file.file_stem()?)
-                };
+                let base = if mod_rs { dir.to_path_buf() } else { dir.join(file.file_stem()?) };
                 let a = base.join(format!("{name}.rs"));
-                if a.exists() {
-                    (a, false)
-                } else {
-                    (base.join(&name).join("mod.rs"), true)
-                }
+                if a.exists() { (a, false) } else { (base.join(&name).join("mod.rs"), true) }
             }
         };
         let Ok(child) = std::fs::canonicalize(&child) else {
@@ -1052,34 +810,19 @@ pub(crate) fn relative(from: &Path, to: &Path) -> String {
 pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     let shell = std::fs::canonicalize(shell).map_err(|e| format!("{}: {e}", shell.display()))?;
     let text = std::fs::read_to_string(&shell).map_err(|e| e.to_string())?;
-    let crate_dir = shell
-        .ancestors()
-        .skip(1)
-        .find(|d| d.join("Cargo.toml").exists())
-        .ok_or("Cargo.toml bulunamadı")?
-        .to_path_buf();
+    let crate_dir = shell.ancestors().skip(1).find(|d| d.join("Cargo.toml").exists()).ok_or("Cargo.toml bulunamadı")?.to_path_buf();
     let src_dir = crate_dir.join("src");
     let lib = src_dir.join("lib.rs");
     let id = shell_id(&src_dir, &shell);
     let module = format!("kopru_{id}");
     let dir = shell.parent().unwrap();
-    let stem = shell
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("kabuk")
-        .to_string();
+    let stem = shell.file_stem().and_then(|s| s.to_str()).unwrap_or("kabuk").to_string();
     let rust = dir.join(format!("{stem}_kopru.rs"));
     let rt = src_dir.join(format!("{module}.rt"));
     let wrap = dir.join(format!("rattle_{stem}.rs"));
-    let lib_text = std::fs::read_to_string(&lib)
-        .map_err(|_| "kütüphane değil (src/lib.rs yok)".to_string())?;
+    let lib_text = std::fs::read_to_string(&lib).map_err(|_| "kütüphane değil (src/lib.rs yok)".to_string())?;
     if lib_text.contains(&format!("mod {module};")) {
-        return Ok(Bridged {
-            id,
-            bridged: 0,
-            hand: vec![],
-            already: true,
-        });
+        return Ok(Bridged { id, bridged: 0, hand: vec![], already: true });
     }
     let links = chain(&lib, true, &shell, 0).ok_or("kabuk lib.rs'ten modül olarak bulunamadı")?;
     let pkg = crate_name(&shell).ok_or("paket adı okunamadı")?;
@@ -1093,17 +836,11 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     for (p, t) in [(&rust, &out.rust), (&rt, &out.rt), (&wrap, &out.wrap)] {
         std::fs::write(p, crate::license_head(&text) + t).map_err(|e| format!("{}: {e}", p.display()))?;
     }
-    let _ = std::process::Command::new("rustfmt")
-        .args(["--edition", "2024"])
-        .arg(&rust)
-        .arg(&wrap)
-        .status();
+    let _ = std::process::Command::new("rustfmt").args(["--edition", "2024"]).arg(&rust).arg(&wrap).status();
 
     // 1. Kabuğa Rust tarafı modülü.
     if !text.contains("mod kopru;") {
-        let line = format!(
-            "\n// Rattle'ın çağırdığı Rust tarafı (rust2rattle kopru).\n#[cfg(feature = \"kopru\")]\n#[path = \"{stem}_kopru.rs\"]\npub mod kopru;\n"
-        );
+        let line = format!("\n// Rattle'ın çağırdığı Rust tarafı (rust2rattle kopru).\n#[cfg(feature = \"kopru\")]\n#[path = \"{stem}_kopru.rs\"]\npub mod kopru;\n");
         std::fs::write(&shell, text + &line).map_err(|e| e.to_string())?;
     }
 
@@ -1120,12 +857,7 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
         })
         .unwrap();
     use syn::spanned::Spanned;
-    let first = item
-        .attrs
-        .first()
-        .map_or(item.span(), |a| a.span())
-        .start()
-        .line;
+    let first = item.attrs.first().map_or(item.span(), |a| a.span()).start().line;
     let last = item.span().end().line;
     let ddir = decl.parent().unwrap();
     let (s_rel, w_rel) = (relative(ddir, &shell), relative(ddir, &wrap));
@@ -1170,13 +902,10 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
         }
     }
     let t = std::fs::read_to_string(&lib).map_err(|e| e.to_string())?;
-    let add = format!(
-        "\n// Rattle'da köprünün bildirimi: `{module}.rt` (rust2rattle kopru).\n#[cfg(all(feature = \"rattle\", not(feature = \"kopru\")))]\nmod {module};\n"
-    ) + &codec.map_or(String::new(), |_| {
-        format!(
-            "// Yapıların köprüdeki bayt hâli, iki tarafta aynı kod.\n#[cfg(any(feature = \"rattle\", feature = \"kopru\"))]\nmod r2r_dizi_{id};\n"
-        )
-    });
+    let add = format!("\n// Rattle'da köprünün bildirimi: `{module}.rt` (rust2rattle kopru).\n#[cfg(all(feature = \"rattle\", not(feature = \"kopru\")))]\nmod {module};\n")
+        + &codec.map_or(String::new(), |_| {
+            format!("// Yapıların köprüdeki bayt hâli, iki tarafta aynı kod.\n#[cfg(any(feature = \"rattle\", feature = \"kopru\"))]\nmod r2r_dizi_{id};\n")
+        });
     std::fs::write(&lib, t + &add).map_err(|e| e.to_string())?;
 
     // 4. Cargo özellikleri.
@@ -1184,23 +913,15 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
     let m = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
     let doc: toml::Table = m.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
     let have = doc.get("features").and_then(|f| f.as_table());
-    let missing: Vec<&str> = [
-        ("kopru", "kopru = []"),
-        ("kopru-dene", "kopru-dene = [\"kopru\"]"),
-        ("rattle", "rattle = []"),
-    ]
-    .into_iter()
-    .filter(|(k, _)| !have.is_some_and(|h| h.contains_key(*k)))
-    .map(|(_, l)| l)
-    .collect();
+    let missing: Vec<&str> = [("kopru", "kopru = []"), ("kopru-dene", "kopru-dene = [\"kopru\"]"), ("rattle", "rattle = []")]
+        .into_iter()
+        .filter(|(k, _)| !have.is_some_and(|h| h.contains_key(*k)))
+        .map(|(_, l)| l)
+        .collect();
     if !missing.is_empty() {
         let lines = missing.join("\n");
         let m = match m.find("\n[features]\n") {
-            Some(i) => format!(
-                "{}\n[features]\n{lines}\n{}",
-                &m[..i],
-                &m[i + "\n[features]\n".len()..]
-            ),
+            Some(i) => format!("{}\n[features]\n{lines}\n{}", &m[..i], &m[i + "\n[features]\n".len()..]),
             None if m.starts_with("[features]\n") => {
                 format!("[features]\n{lines}\n{}", &m["[features]\n".len()..])
             }
@@ -1208,30 +929,17 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
         };
         std::fs::write(&manifest, m).map_err(|e| e.to_string())?;
     }
-    Ok(Bridged {
-        id,
-        bridged: out.bridged,
-        hand: out.hand,
-        already: false,
-    })
+    Ok(Bridged { id, bridged: out.bridged, hand: out.hand, already: false })
 }
 
 /// Komut: tek kabuğun köprüsü.
 pub fn run(shell: &Path) -> Result<(), String> {
     let b = bridge(shell)?;
     if b.already {
-        println!(
-            "köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın",
-            b.id
-        );
+        println!("köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın", b.id);
         return Ok(());
     }
-    println!(
-        "köprü kopru_{}: {} fonksiyon, elle yazılacak: {}",
-        b.id,
-        b.bridged,
-        b.hand.len()
-    );
+    println!("köprü kopru_{}: {} fonksiyon, elle yazılacak: {}", b.id, b.bridged, b.hand.len());
     for h in &b.hand {
         println!("  elle: {h}");
     }
@@ -1252,6 +960,29 @@ fn crate_name(shell: &Path) -> Option<String> {
     None
 }
 
+/// Köprülü crate'te dosyada kalan `use rapier3d::prelude::*;` Rattle'da o kütüphaneyi bulamaz (yalnız köprü `.rt`'si
+/// görür). Kayıtta olmayan kütüphanenin kabuklama dipnotundaki satırı Rattle'da ve `kopru-dene`'de kapanır: kalan kod
+/// onun trait'ini gerçekten kullanıyorsa `kopru-dene` derlemesi bunu gösterir.
+pub(crate) fn gate_left_imports(dir: &Path, missing: &HashSet<String>) {
+    let mut files = Vec::new();
+    crate::rust_files(&dir.join("src"), &HashSet::new(), &mut files);
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Some(at) = text.find(crate::incelt::FOOTER) else { continue };
+        let mut new = text[..at].to_string();
+        for line in text[at..].split_inclusive('\n') {
+            let root = line.strip_prefix("use ").and_then(|l| l.trim_start_matches("::").split("::").next());
+            if root.is_some_and(|r| missing.contains(r)) {
+                new.push_str("#[cfg(not(any(feature = \"rattle\", feature = \"kopru-dene\")))]\n");
+            }
+            new.push_str(line);
+        }
+        if new != text {
+            std::fs::write(&f, new).ok();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1261,11 +992,7 @@ mod tests {
         let src = "pub(super) fn random_seed() -> Option<u64> { Some(1) }";
         let o = generate(src, "m_rust", "g_kabuk", "g_kabuk").unwrap();
         assert!(o.hand.is_empty(), "{:?}", o.hand);
-        assert!(
-            o.rt.contains("fn random_seed(out: &mut [u64]) -> bool;"),
-            "{}",
-            o.rt
-        );
+        assert!(o.rt.contains("fn random_seed(out: &mut [u64]) -> bool;"), "{}", o.rt);
     }
 
     #[test]
@@ -1304,28 +1031,5 @@ mod tests {
         assert!(o.wrap.contains("Ok(o[0])"));
         assert!(o.wrap.contains("pub struct Body(u64);"));
         assert!(o.rust.contains("position(|x| *x == v)"));
-    }
-}
-
-/// Köprülü crate'te dosyada kalan `use rapier3d::prelude::*;` Rattle'da o kütüphaneyi bulamaz (yalnız köprü `.rt`'si
-/// görür). Kayıtta olmayan kütüphanenin kabuklama dipnotundaki satırı Rattle'da ve `kopru-dene`'de kapanır: kalan kod
-/// onun trait'ini gerçekten kullanıyorsa `kopru-dene` derlemesi bunu gösterir.
-pub(crate) fn gate_left_imports(dir: &Path, missing: &HashSet<String>) {
-    let mut files = Vec::new();
-    crate::rust_files(&dir.join("src"), &HashSet::new(), &mut files);
-    for f in files {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
-        let Some(at) = text.find(crate::incelt::FOOTER) else { continue };
-        let mut new = text[..at].to_string();
-        for line in text[at..].split_inclusive('\n') {
-            let root = line.strip_prefix("use ").and_then(|l| l.trim_start_matches("::").split("::").next());
-            if root.is_some_and(|r| missing.contains(r)) {
-                new.push_str("#[cfg(not(any(feature = \"rattle\", feature = \"kopru-dene\")))]\n");
-            }
-            new.push_str(line);
-        }
-        if new != text {
-            std::fs::write(&f, new).ok();
-        }
     }
 }

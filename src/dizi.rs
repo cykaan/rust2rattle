@@ -9,9 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-const LEAVES: &[&str] = &[
-    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool", "char", "String",
-];
+const LEAVES: &[&str] = &["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool", "char", "String"];
 
 /// Tipin arandığı yer: yol öneki (`crate`, `rr_format`) ve o crate'in dosyaları (modül yoluyla).
 struct Place {
@@ -68,11 +66,7 @@ impl Types {
                 let last = p.path.segments.last()?;
                 let name = last.ident.to_string();
                 if let syn::PathArguments::AngleBracketed(a) = &last.arguments {
-                    let v: Option<Vec<String>> = a
-                        .args
-                        .iter()
-                        .map(|g| if let syn::GenericArgument::Type(t) = g { go(t) } else { None })
-                        .collect();
+                    let v: Option<Vec<String>> = a.args.iter().map(|g| if let syn::GenericArgument::Type(t) = g { go(t) } else { None }).collect();
                     let v = v?;
                     return match (name.as_str(), v.len()) {
                         ("Vec" | "Option", 1) | ("Result", 2) => Some(format!("{name}<{}>", v.join(", "))),
@@ -102,7 +96,7 @@ impl Types {
                         if !s.generics.params.is_empty() {
                             return None;
                         }
-                        let path = [&[place.prefix.clone()], &module[..], &[name.to_string()]].concat().join("::");
+                        let path = [std::slice::from_ref(&place.prefix), &module[..], &[name.to_string()]].concat().join("::");
                         if self.structs.borrow().contains_key(&path) {
                             return Some(path);
                         }
@@ -186,10 +180,8 @@ fn place(prefix: &str, dir: &Path, root_only: bool) -> Place {
     crate::rust_files_all(&src, &Default::default(), &mut files);
     files.retain(|f| !crate::is_shell(&f.display().to_string()));
     files.sort_by_key(|f| (!f.ends_with("src/lib.rs"), f.clone()));
-    let mut files: Vec<(Vec<String>, syn::File)> = files
-        .iter()
-        .filter_map(|f| Some((crate::turet::module_path(&src, f), syn::parse_file(&std::fs::read_to_string(f).ok()?).ok()?)))
-        .collect();
+    let mut files: Vec<(Vec<String>, syn::File)> =
+        files.iter().filter_map(|f| Some((crate::turet::module_path(&src, f), syn::parse_file(&std::fs::read_to_string(f).ok()?).ok()?))).collect();
     if root_only {
         // Başka crate'te yalnız kökten `pub mod` ile görünen modüller.
         let open: Vec<Vec<String>> = files.iter().filter(|(m, _)| (0..m.len()).all(|n| declares(&files, &m[..n], &m[n]))).map(|(m, _)| m.clone()).collect();

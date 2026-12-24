@@ -79,9 +79,7 @@ pub(crate) fn lift_constructors(root: &Path) -> Vec<String> {
             let Some((new_text, new_shell, names)) = lift(&text, &shell) else {
                 continue;
             };
-            let ok = fs::write(&parent, new_text).is_ok()
-                && fs::write(f, new_shell).is_ok()
-                && port::cargo_ok(root, &c.pkg, &["--all-targets"]);
+            let ok = fs::write(&parent, new_text).is_ok() && fs::write(f, new_shell).is_ok() && port::cargo_ok(root, &c.pkg, &["--all-targets"]);
             if ok {
                 report.push(format!("`{}`: {} kabukta küçük bir fonksiyona alındı", c.name, names.join(", ")));
             } else {
@@ -98,9 +96,8 @@ fn lift(text: &str, shell: &str) -> Option<(String, String, Vec<String>)> {
     let sast = syn::parse_file(shell).ok()?;
     let foreign = |attrs: &[syn::Attribute]| {
         attrs.iter().filter(|a| a.path().is_ident("derive")).any(|a| {
-            a.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated).is_ok_and(|l| {
-                l.iter().any(|p| p.get_ident().is_none_or(|i| !STD_DERIVES.contains(&i.to_string().as_str())))
-            })
+            a.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
+                .is_ok_and(|l| l.iter().any(|p| p.get_ident().is_none_or(|i| !STD_DERIVES.contains(&i.to_string().as_str()))))
         })
     };
     let types: HashSet<String> = sast
@@ -153,13 +150,7 @@ fn lift(text: &str, shell: &str) -> Option<(String, String, Vec<String>)> {
 }
 
 /// Kapı dosyasının öğeleri (metin) ve içindeki fonksiyon + tip sayısı.
-fn gates(
-    ctx: &CrateCtx,
-    ast: &syn::File,
-    imports: &HashMap<String, Vec<String>>,
-    globs: &[String],
-    names: &mut HashSet<String>,
-) -> (String, usize) {
+fn gates(ctx: &CrateCtx, ast: &syn::File, imports: &HashMap<String, Vec<String>>, globs: &[String], names: &mut HashSet<String>) -> (String, usize) {
     let clean = |f: &dyn Fn(&mut BodyVisitor)| {
         let mut b = BodyVisitor::new(ctx, imports, globs, None);
         f(&mut b);
@@ -220,9 +211,7 @@ fn gates(
                 push(s.to_token_stream());
                 n += 1;
             }
-            syn::Item::Enum(e)
-                if clean(&|b| e.variants.iter().flat_map(|v| &v.fields).for_each(|f| b.visit_type(&f.ty))) =>
-            {
+            syn::Item::Enum(e) if clean(&|b| e.variants.iter().flat_map(|v| &v.fields).for_each(|f| b.visit_type(&f.ty))) => {
                 let mut e = e.clone();
                 plain(&mut e.attrs);
                 for v in &mut e.variants {
@@ -257,9 +246,7 @@ fn opaque(sig: &syn::Signature, ctx: &CrateCtx, imports: &HashMap<String, Vec<St
             };
             let plain = t.qself.is_none() && t.path.segments.iter().all(|s| s.arguments.is_none());
             if plain && full.len() > 1 && self.0.c.external.contains(&full[0]) {
-                let camel = |s: &String| {
-                    s.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect::<String>()
-                };
+                let camel = |s: &String| s.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect::<String>();
                 let last = full.last().map(camel).unwrap_or_default();
                 let name = camel(&full[0]) + &last;
                 let id = format_ident!("{name}");
@@ -326,8 +313,7 @@ fn plain(attrs: &mut Vec<syn::Attribute>) {
             let Ok(list) = a.parse_args_with(Punctuated::<syn::Path, syn::Token![,]>::parse_terminated) else {
                 return false;
             };
-            let keep: Vec<&syn::Path> =
-                list.iter().filter(|p| p.get_ident().is_some_and(|i| STD_DERIVES.contains(&i.to_string().as_str()))).collect();
+            let keep: Vec<&syn::Path> = list.iter().filter(|p| p.get_ident().is_some_and(|i| STD_DERIVES.contains(&i.to_string().as_str()))).collect();
             if keep.is_empty() {
                 return false;
             }
@@ -362,12 +348,7 @@ fn unwired_arm(ret: &syn::ReturnType, id: &str) -> proc_macro2::TokenStream {
 }
 
 /// Fonksiyonun göstericisi ve onu çağıran gövdesi.
-fn gate(
-    attrs: &[syn::Attribute],
-    vis: &syn::Visibility,
-    sig: &syn::Signature,
-    ty: Option<&syn::Type>,
-) -> Option<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
+fn gate(attrs: &[syn::Attribute], vis: &syn::Visibility, sig: &syn::Signature, ty: Option<&syn::Type>) -> Option<(proc_macro2::TokenStream, proc_macro2::TokenStream)> {
     struct Opaque(bool);
     impl<'a> Visit<'a> for Opaque {
         fn visit_type_impl_trait(&mut self, _: &'a syn::TypeImplTrait) {
@@ -469,21 +450,8 @@ mod tests {
 
     #[test]
     fn kapi_imzayi_korur() {
-        let c = Crate {
-            name: "p".into(),
-            pkg: "p".into(),
-            web: false,
-            dir: PathBuf::new(),
-            external: HashSet::from(["ureq".to_string(), "clap".to_string()]),
-        };
-        let ctx = CrateCtx {
-            c: &c,
-            local_macros: HashSet::new(),
-            local_types: HashSet::new(),
-            ext_fields: HashMap::new(),
-            enabled: vec![],
-            from_deps: HashSet::new(),
-        };
+        let c = Crate { name: "p".into(), pkg: "p".into(), web: false, dir: PathBuf::new(), external: HashSet::from(["ureq".to_string(), "clap".to_string()]) };
+        let ctx = CrateCtx { c: &c, local_macros: HashSet::new(), local_types: HashSet::new(), ext_fields: HashMap::new(), enabled: vec![], from_deps: HashSet::new() };
         let ast = syn::parse_file(
             "use super::*;\nuse clap::Parser;\nimpl Repo { pub fn git(&self, (a, b): (&str, u8)) -> Option<Self> { ureq::x() } }\nfn agent() -> ureq::Agent { x() }\nfn g<F: Fn()>(f: F) { ureq::y(f) }\n#[derive(clap::Args, Clone)]\n#[command(name = \"p\")]\nstruct Cli {\n    /// Ad.\n    #[arg(long)]\n    ad: String,\n}\n",
         )

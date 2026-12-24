@@ -72,20 +72,10 @@ impl<'ast> Visit<'ast> for Finder<'_> {
             let recv = self.t.extent(m.receiver.to_token_stream());
             if call.0 < call.1 && recv.0 < recv.1 {
                 use syn::Expr::*;
-                let paren = !matches!(
-                    &*m.receiver,
-                    Path(_) | Field(_) | MethodCall(_) | Call(_) | Index(_) | Paren(_)
-                );
+                let paren = !matches!(&*m.receiver, Path(_) | Field(_) | MethodCall(_) | Call(_) | Index(_) | Paren(_));
                 let method = self.t.extent(m.method.to_token_stream()).0;
                 let named = matches!(&*m.receiver, Path(_) | Field(_));
-                self.forks.push(Fork {
-                    call,
-                    recv,
-                    method,
-                    try_: name == "try_fork",
-                    paren,
-                    named,
-                });
+                self.forks.push(Fork { call, recv, method, try_: name == "try_fork", paren, named });
             }
         }
         visit::visit_expr_method_call(self, m);
@@ -116,12 +106,7 @@ fn forks(text: &str) -> (Vec<Fork>, HashSet<String>) {
         return (vec![], HashSet::new());
     };
     let t = Text::new(text);
-    let mut f = Finder {
-        t: &t,
-        out: vec![],
-        forks: vec![],
-        generics: HashSet::new(),
-    };
+    let mut f = Finder { t: &t, out: vec![], forks: vec![], generics: HashSet::new() };
     f.visit_file(&ast);
     (f.forks, f.generics)
 }
@@ -147,11 +132,7 @@ fn is_default_fork(file_text: &str, at: usize) -> bool {
         return false;
     };
     let t = Text::new(file_text);
-    let mut v = T {
-        t: &t,
-        at,
-        hit: false,
-    };
+    let mut v = T { t: &t, at, hit: false };
     v.visit_file(&ast);
     v.hit
 }
@@ -166,27 +147,13 @@ fn fork_edit(text: &str, f: &Fork, recv_ty: &str, call_ty: &str) -> Option<Edit>
     if !writable(ty) {
         return None;
     }
-    let ok = if f.try_ {
-        call_ty
-            .strip_prefix("Result<")
-            .is_some_and(|r| r.starts_with(ty) && r[ty.len()..].starts_with(','))
-    } else {
-        call_ty == ty
-    };
+    let ok = if f.try_ { call_ty.strip_prefix("Result<").is_some_and(|r| r.starts_with(ty) && r[ty.len()..].starts_with(',')) } else { call_ty == ty };
     if !ok {
         return None;
     }
     let r = &text[f.recv.0..f.recv.1];
-    let r = if f.paren {
-        format!("({r})")
-    } else {
-        r.to_string()
-    };
-    let arg = if by_ref {
-        format!("&mut *{r}")
-    } else {
-        format!("&mut {r}")
-    };
+    let r = if f.paren { format!("({r})") } else { r.to_string() };
+    let arg = if by_ref { format!("&mut *{r}") } else { format!("&mut {r}") };
     let func = if f.try_ { "try_from_rng" } else { "from_rng" };
     Some((f.call.0, f.call.1, format!("<{ty}>::{func}({arg})")))
 }
@@ -196,34 +163,21 @@ fn casts(text: &str) -> Vec<Cast> {
         return vec![];
     };
     let t = Text::new(text);
-    let mut f = Finder {
-        t: &t,
-        out: vec![],
-        forks: vec![],
-        generics: HashSet::new(),
-    };
+    let mut f = Finder { t: &t, out: vec![], forks: vec![], generics: HashSet::new() };
     f.visit_file(&ast);
     f.out
 }
 
 /// `*const u8` → `u8`. Çözülmemiş (`_`, `{unknown}`) ya da yazılamayan (`impl`, kapanış) tip: yok.
 fn pointee(ty: &str) -> Option<&str> {
-    let p = ty
-        .strip_prefix("*const ")
-        .or_else(|| ty.strip_prefix("*mut "))?
-        .trim();
+    let p = ty.strip_prefix("*const ").or_else(|| ty.strip_prefix("*mut "))?.trim();
     writable(p).then_some(p)
 }
 
 /// Kaynağa yazılabilir tip: çözülmemiş (`_`, `{unknown}`) ya da yazılamayan (`impl`, kapanış) değil.
 fn writable(p: &str) -> bool {
-    let bad = p.is_empty()
-        || p.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .any(|w| w == "_")
-        || p.contains('{')
-        || p.contains("impl ")
-        || p.contains('\n')
-        || p.contains("'_");
+    let bad =
+        p.is_empty() || p.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|w| w == "_") || p.contains('{') || p.contains("impl ") || p.contains('\n') || p.contains("'_");
     !bad
 }
 
@@ -240,11 +194,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
         }
         let mut files = Vec::new();
         rust_files(&c.dir, &crate_dirs, &mut files);
-        files.retain(|f| {
-            !is_shell(&f.to_string_lossy())
-                && fs::read_to_string(f)
-                    .is_ok_and(|t| !casts(&t).is_empty() || !forks(&t).0.is_empty())
-        });
+        files.retain(|f| !is_shell(&f.to_string_lossy()) && fs::read_to_string(f).is_ok_and(|t| !casts(&t).is_empty() || !forks(&t).0.is_empty()));
         if !files.is_empty() {
             work.push((c, files));
         }
@@ -266,11 +216,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             let text = fs::read_to_string(&f).unwrap();
             let mut edits = Vec::new();
             for cast in casts(&text) {
-                match ra
-                    .expr_type(&f, &text, cast.expr.0, cast.expr.1)
-                    .as_deref()
-                    .and_then(pointee)
-                {
+                match ra.expr_type(&f, &text, cast.expr.0, cast.expr.1).as_deref().and_then(pointee) {
                     Some(p) => edits.push((cast.hole.0, cast.hole.1, p.to_string())),
                     None => unknown += 1,
                 }
@@ -278,10 +224,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             let (fks, generics) = forks(&text);
             for fk in fks {
                 // İçinde başka düzeltme olan (ya da başkasının içinde kalan) çağrıya dokunma.
-                if edits
-                    .iter()
-                    .any(|(s, e, _)| *s < fk.call.1 && fk.call.0 < *e)
-                {
+                if edits.iter().any(|(s, e, _)| *s < fk.call.1 && fk.call.0 < *e) {
                     continue;
                 }
                 let recv_ty = ra.expr_type(&f, &text, fk.recv.0, fk.recv.1);
@@ -293,79 +236,43 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
                 // `SeedableRng::fork` için alıcınınkiyle aynıdır; başka bir fork olmadığını tanım kontrolü sağlar.
                 let (recv_ty, call_ty) = match (recv_ty, call_ty) {
                     (Some(r), Some(c)) => (Some(r), Some(c)),
-                    _ if fk.named => match ra
-                        .hover_at(&f, &text, fk.recv.1 - 1)
-                        .as_deref()
-                        .and_then(name_type)
-                    {
+                    _ if fk.named => match ra.hover_at(&f, &text, fk.recv.1 - 1).as_deref().and_then(name_type) {
                         Some(t) => {
                             let base = t.strip_prefix("&mut ").unwrap_or(&t).trim().to_string();
-                            let c = if fk.try_ {
-                                format!("Result<{base}, _>")
-                            } else {
-                                base
-                            };
+                            let c = if fk.try_ { format!("Result<{base}, _>") } else { base };
                             (Some(t), Some(c))
                         }
                         None => (None, None),
                     },
                     _ => (None, None),
                 };
-                let Some(e) = recv_ty
-                    .zip(call_ty)
-                    .and_then(|(r, c)| fork_edit(&text, &fk, &r, &c))
-                else {
+                let Some(e) = recv_ty.zip(call_ty).and_then(|(r, c)| fork_edit(&text, &fk, &r, &c)) else {
                     // Tip yok (çoğunlukla makro içi): elle yapılacak değişikliği hazır yaz.
                     let r = &text[fk.recv.0..fk.recv.1];
-                    let r = if fk.paren {
-                        format!("({r})")
-                    } else {
-                        r.to_string()
-                    };
+                    let r = if fk.paren { format!("({r})") } else { r.to_string() };
                     let func = if fk.try_ { "try_from_rng" } else { "from_rng" };
                     fork_unknown += 1;
-                    fork_kept.push(format!(
-                        "{at} (tip bulunamadı; tip fork'u yeniden yazmadıysa: `{}` → `<TİP>::{func}(&mut {r})`)",
-                        &text[fk.call.0..fk.call.1]
-                    ));
+                    fork_kept.push(format!("{at} (tip bulunamadı; tip fork'u yeniden yazmadıysa: `{}` → `<TİP>::{func}(&mut {r})`)", &text[fk.call.0..fk.call.1]));
                     continue;
                 };
                 // `<T>::` içindeki tip: genel parametreyse hangi gövdenin çalışacağı derlemede belli olur.
                 let ty = e.2[1..e.2.find(">::").unwrap_or(1)].to_string();
                 if ty == "Self" || generics.contains(&ty) {
-                    fork_kept.push(format!(
-                        "{at} (genel tip `{ty}`: bir tip fork'u yeniden yazmış olabilir)"
-                    ));
+                    fork_kept.push(format!("{at} (genel tip `{ty}`: bir tip fork'u yeniden yazmış olabilir)"));
                     continue;
                 }
                 // fork'un tanımı SeedableRng'nin varsayılan gövdesi değilse tip onu yeniden yazmıştır.
                 match ra.definition(&f, &text, fk.method) {
-                    Some((df, dat)) if fs::read_to_string(&df).is_ok_and(|t| is_default_fork(&t, dat)) => {
-                        edits.push(e)
-                    }
-                    Some((df, _)) => fork_kept.push(format!(
-                        "{at} (`{ty}` fork'u kendi gövdesiyle yazmış: {})",
-                        df.display()
-                    )),
-                    None => fork_kept.push(format!(
-                        "{at} (fork'un tanımı bulunamadı; {ty} fork'u yeniden yazmadıysa: `{}` → `{}`)",
-                        &text[fk.call.0..fk.call.1],
-                        e.2
-                    )),
+                    Some((df, dat)) if fs::read_to_string(&df).is_ok_and(|t| is_default_fork(&t, dat)) => edits.push(e),
+                    Some((df, _)) => fork_kept.push(format!("{at} (`{ty}` fork'u kendi gövdesiyle yazmış: {})", df.display())),
+                    None => fork_kept.push(format!("{at} (fork'un tanımı bulunamadı; {ty} fork'u yeniden yazmadıysa: `{}` → `{}`)", &text[fk.call.0..fk.call.1], e.2)),
                 }
             }
             if !edits.is_empty() {
                 done.push((f, text, edits));
             }
         }
-        let fork_tried: Vec<(PathBuf, Edit)> = done
-            .iter()
-            .flat_map(|(f, _, es)| {
-                es.iter()
-                    .filter(|e| e.2.contains("from_rng("))
-                    .map(|e| (f.clone(), e.clone()))
-            })
-            .collect();
+        let fork_tried: Vec<(PathBuf, Edit)> = done.iter().flat_map(|(f, _, es)| es.iter().filter(|e| e.2.contains("from_rng(")).map(|e| (f.clone(), e.clone()))).collect();
         // Yaz, derle; hatanın düştüğü satırdaki dönüşüm geri alınır, en çok üç tur.
         for _ in 0..3 {
             for (f, text, edits) in &done {
@@ -378,11 +285,7 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             let mut dropped = 0;
             for (f, text, edits) in &mut done {
                 let new = apply(text, edits);
-                let lines: HashSet<usize> = errors
-                    .iter()
-                    .filter(|(ef, _)| ef == f)
-                    .map(|(_, l)| *l)
-                    .collect();
+                let lines: HashSet<usize> = errors.iter().filter(|(ef, _)| ef == f).map(|(_, l)| *l).collect();
                 let before = edits.len();
                 // Satır numarası yazılmış metne göre: her düzeltmenin yeni metindeki satırı.
                 let mut shift: isize = 0;
@@ -412,39 +315,24 @@ pub(crate) fn run(root: &Path, target: Option<&str>) -> Vec<String> {
             if !done.iter().any(|(df, _, es)| df == f && es.contains(e)) {
                 let text = fs::read_to_string(f).unwrap_or_default();
                 let line = text[..e.0.min(text.len())].matches('\n').count() + 1;
-                fork_kept.push(format!(
-                    "{}:{line} (`{}` derlenmedi, geri alındı)",
-                    f.strip_prefix(root).unwrap_or(f).display(),
-                    e.2
-                ));
+                fork_kept.push(format!("{}:{line} (`{}` derlenmedi, geri alındı)", f.strip_prefix(root).unwrap_or(f).display(), e.2));
             }
         }
         for k in &fork_kept {
-            report.push(format!(
-                "`{}`: fork çevrilmedi, elle bakılmalı: {k}",
-                c.name
-            ));
+            report.push(format!("`{}`: fork çevrilmedi, elle bakılmalı: {k}", c.name));
         }
         if forked + fork_unknown > 0 {
             report.push(format!(
                 "`{}`: {forked} fork/try_fork çağrısı from_rng'ye çevrildi{}",
                 c.name,
-                if fork_unknown > 0 {
-                    format!(", {fork_unknown} tanesinin tipi bulunamadı")
-                } else {
-                    String::new()
-                }
+                if fork_unknown > 0 { format!(", {fork_unknown} tanesinin tipi bulunamadı") } else { String::new() }
             ));
         }
         if written + unknown > 0 {
             report.push(format!(
                 "`{}`: {written} işaretçi dönüşümünün tipi yazıldı{}",
                 c.name,
-                if unknown > 0 {
-                    format!(", {unknown} tanesinin tipi bulunamadı")
-                } else {
-                    String::new()
-                }
+                if unknown > 0 { format!(", {unknown} tanesinin tipi bulunamadı") } else { String::new() }
             ));
         }
     }
@@ -506,14 +394,8 @@ mod tests {
 
     #[test]
     fn ad_tipi() {
-        assert_eq!(
-            name_type("let mut a: Xoshiro256PlusPlus").as_deref(),
-            Some("Xoshiro256PlusPlus")
-        );
-        assert_eq!(
-            name_type("forkdene::Ag\n\nrng: Xoshiro256PlusPlus").as_deref(),
-            Some("Xoshiro256PlusPlus")
-        );
+        assert_eq!(name_type("let mut a: Xoshiro256PlusPlus").as_deref(), Some("Xoshiro256PlusPlus"));
+        assert_eq!(name_type("forkdene::Ag\n\nrng: Xoshiro256PlusPlus").as_deref(), Some("Xoshiro256PlusPlus"));
         assert_eq!(name_type("r: &mut R").as_deref(), Some("&mut R"));
         assert_eq!(name_type("fn f(a: u8) -> X"), None);
     }

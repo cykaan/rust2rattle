@@ -9,9 +9,11 @@ teoremi denetlenir (yerel-mantik.py'nin çıktısıyla); testlerin ve programın
 Bir projenin (uygulama) paketi de verilebilir: `yerel-rattle.py proje/crates/x`.
 """
 import argparse, atexit, hashlib, os, re, shutil, subprocess, sys, tempfile, time
+# Varsayılan yerler betiğe göre: `<x>/src/rust2rattle/scripts`, `<x>/src/rattle-tr`, `<x>/derleyici`.
+BURA = os.path.dirname(os.path.realpath(__file__)); yan = lambda *p: os.path.normpath(os.path.join(BURA, *p))
 ap = argparse.ArgumentParser()
-ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', '/home/claude/derleyici'))
-ap.add_argument('--rattle', default=os.environ.get('RATTLE_KAYNAK', '/home/claude/src/rattle-tr/rattle'))
+ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', yan('..', '..', '..', 'derleyici')))
+ap.add_argument('--rattle', default=os.environ.get('RATTLE_KAYNAK', yan('..', '..', 'rattle-tr', 'rattle')))
 ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözleşme, teorem, tip denetimi (önce yerel-mantik.py)')
 ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')

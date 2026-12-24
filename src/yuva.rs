@@ -25,11 +25,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         }
         let mut files = Vec::new();
         rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let texts: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !is_shell(&f.display().to_string()))
-            .filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?)))
-            .collect();
+        let texts: Vec<(PathBuf, String)> = files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| Some((f.clone(), fs::read_to_string(f).ok()?))).collect();
         let code = |t: &str| t.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         let md_files: Vec<&(PathBuf, String)> = texts.iter().filter(|(_, t)| code(t).contains("ManuallyDrop")).collect();
         if md_files.is_empty() || !md_files.iter().any(|(_, t)| code(t).contains("ptr::read(&*")) {
@@ -70,11 +66,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             out.push(format!("{}: `ManuallyDrop` yuvası uygulanamadı (derlenmedi), dokunulmadı", c.name));
             continue;
         }
-        out.push(format!(
-            "{}: `ManuallyDrop` Rattle'da güvenli yuva ({} dosya, {n_reads} `ptr::read(&*..)` yuvadan çıkarma)",
-            c.name,
-            originals.len()
-        ));
+        out.push(format!("{}: `ManuallyDrop` Rattle'da güvenli yuva ({} dosya, {n_reads} `ptr::read(&*..)` yuvadan çıkarma)", c.name, originals.len()));
     }
     out
 }
@@ -110,17 +102,12 @@ fn rewrite(text: &str) -> Option<(String, usize)> {
     let mut v = Reads(vec![]);
     syn::visit::Visit::visit_file(&mut v, &ast);
     let starts = crate::ayikla::line_starts_pub(&joined);
-    let mut edits: Vec<(usize, usize, String)> = v
-        .0
-        .iter()
-        .filter_map(|(s, e, inner)| {
-            Some((
-                crate::ayikla::byte_at_pub(&joined, &starts, *s)?,
-                crate::ayikla::byte_at_pub(&joined, &starts, *e)?,
-                format!("__r2r_md_read!({inner})"),
-            ))
-        })
-        .collect();
+    let mut edits: Vec<(usize, usize, String)> =
+        v.0.iter()
+            .filter_map(|(s, e, inner)| {
+                Some((crate::ayikla::byte_at_pub(&joined, &starts, *s)?, crate::ayikla::byte_at_pub(&joined, &starts, *e)?, format!("__r2r_md_read!({inner})")))
+            })
+            .collect();
     let n = edits.len();
     edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
     let mut t = joined;
