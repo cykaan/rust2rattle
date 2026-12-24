@@ -238,8 +238,14 @@ pub(crate) fn ensure_check_cfg(manifest: &Path) {
     if t.contains("r2r_rustc") {
         return;
     }
-    let add = "\n# rust2rattle: Rust'taki denetimlerde açılan işaret (Rattle'da kapalı); bkz. rust2rattle `sistem`.\n";
-    let nt = if t.contains("[lints.rust]") || t.contains("check-cfg") {
+    let add = "\n# rust2rattle: `r2r_rustc`, Rust'taki denetimlerde açılan işaret (Rattle'da kapalı); bkz. rust2rattle `sistem`.\n";
+    // `[lints] workspace = true` yanında `[lints.rust]` yazılamaz (manifest bozulur); işaret orada yalnız uyarı verir.
+    let shared = t
+        .parse::<toml::Table>()
+        .ok()
+        .and_then(|d| d.get("lints")?.get("workspace")?.as_bool())
+        .unwrap_or(false);
+    let nt = if shared || t.contains("[lints.rust]") || t.contains("check-cfg") {
         format!("{t}{add}")
     } else {
         format!("{t}{add}[lints.rust]\nunexpected_cfgs = {{ level = \"warn\", check-cfg = ['cfg(r2r_rustc)'] }}\n")
@@ -250,6 +256,19 @@ pub(crate) fn ensure_check_cfg(manifest: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ortak_uyari_ayari_bozulmaz() {
+        let f = std::env::temp_dir().join("r2r-lints.toml");
+        for (ayar, eklenir) in [("[lints]\nworkspace = true\n", false), ("", true)] {
+            fs::write(&f, format!("[package]\nname = \"x\"\n\n{ayar}")).unwrap();
+            ensure_check_cfg(&f);
+            let t = fs::read_to_string(&f).unwrap();
+            assert_eq!(t.contains("[lints.rust]"), eklenir);
+            assert!(t.contains("r2r_rustc"));
+        }
+        fs::remove_file(f).ok();
+    }
 
     #[test]
     fn getrandom_linux_raw() {

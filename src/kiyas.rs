@@ -229,7 +229,7 @@ fn in_assert(dir: &Path, m: &serde_json::Value, helpers: &HashSet<(String, Strin
         _ => return None,
     };
     let call = e.get("span")?;
-    let file = dir.join(call.get("file_name")?.as_str()?);
+    let file = crate::sargi::named(dir, call.get("file_name")?.as_str()?)?;
     let src = std::fs::read_to_string(&file).ok()?;
     let (a, b) = (call.get("byte_start")?.as_u64()? as usize, call.get("byte_end")?.as_u64()? as usize);
     let text = src.get(a..b)?;

@@ -42,6 +42,57 @@ pub(crate) fn run(root: &Path, registry: &Path) -> Vec<String> {
             ));
         }
     }
+    out.extend(lock(root, registry, |root| crates.iter().all(|c| crate::port::cargo_ok(root, &c.pkg, &["--tests"]))));
+    out
+}
+
+/// `Cargo.lock` uyumlu ama başka bir sürümde kalmışsa (serde 1.0.229, kayıtta 1.0.230) kayıttakine çekilir. serde'de
+/// yama için de gerekir: türetilen kod sürümün adını taşır (`__private229`).
+fn lock(root: &Path, registry: &Path, builds: impl Fn(&Path) -> bool) -> Option<String> {
+    let file = root.join("Cargo.lock");
+    let old = fs::read_to_string(&file).ok()?;
+    let stale = stale(&old, |n| registry_version(registry, n));
+    let mut done = Vec::new();
+    for (name, from, to) in stale {
+        // Bir önceki adım (serde) bunu (serde_core) zaten çekmiş olabilir; o zaman komut düşer, sorun değil.
+        let ok = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["update", "-q", "-p", &format!("{name}@{from}"), "--precise", &to])
+            .current_dir(root)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            done.push(format!("{name} {from} → {to}"));
+        }
+    }
+    if done.is_empty() {
+        return None;
+    }
+    if builds(root) {
+        return Some(format!("Cargo.lock kayıttaki sürümlere eşitlendi: {}", done.join(", ")));
+    }
+    fs::write(&file, old).ok();
+    Some(format!("DİKKAT: kod kayıttaki sürümlerle derlenmiyor, Cargo.lock eski hâlinde: {}", done.join(", ")))
+}
+
+/// Kilitte kayıttakinden başka, uyumlu sürümde duran paketler: (ad, kilitteki, kayıttaki).
+fn stale(lock: &str, version: impl Fn(&str) -> Option<String>) -> Vec<(String, String, String)> {
+    let t: toml::Table = lock.parse().unwrap_or_default();
+    let mut out: Vec<(String, String, String)> = t
+        .get("package")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let text = |k: &str| p.get(k).and_then(|v| v.as_str());
+            let (name, have) = (text("name")?, text("version")?.split('+').next()?);
+            text("source").filter(|s| s.starts_with("registry+"))?;
+            let want = version(name)?;
+            (want != have && compatible(have, &want)).then(|| (name.to_string(), have.to_string(), want))
+        })
+        .collect();
+    // serde, serde_core'u tam sürümüyle ister: önce o.
+    out.sort_by_key(|(n, _, _)| (n != "serde", n.clone()));
     out
 }
 
@@ -115,6 +166,18 @@ fn raise(text: &str, name: &str, version: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kilitteki_eski_surum_bulunur() {
+        let r = "source = \"registry+https://github.com/rust-lang/crates.io-index\"";
+        let lock = format!(
+            "[[package]]\nname = \"serde_core\"\nversion = \"1.0.229\"\n{r}\n[[package]]\nname = \"serde\"\nversion = \"1.0.229\"\n{r}\n\
+             [[package]]\nname = \"rand\"\nversion = \"0.8.5\"\n{r}\n[[package]]\nname = \"itoa\"\nversion = \"1.0.1\"\n"
+        );
+        let v = |n: &str| Some(if n == "rand" { "0.9.0" } else { "1.0.230" }.to_string());
+        let names: Vec<String> = stale(&lock, v).into_iter().map(|s| s.0).collect();
+        assert_eq!(names, ["serde", "serde_core"]);
+    }
 
     #[test]
     fn surum_istegi_esitlenir() {

@@ -14,7 +14,15 @@ type Attempt<'a> = &'a dyn Fn(&Texts) -> bool;
 type Outcome = Option<Result<String, &'static str>>;
 
 pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
-    let mut out = vec![];
+    // Programlarda (büyük, alanın tipi başka dosyada) kabı rustc söyler; kütüphanelerde yazım tek tek denenir.
+    let app = |b: &Texts| dir_of(b).is_some_and(|d| crate::program::is_program(&d));
+    let mut out = each_crate(root, |b, li, a| if app(b) { ranges_by_type(b, li, a) } else { None });
+    for (find, what) in [
+        (foreign_ranges_by_ref as fn(&str) -> Vec<Edit>, "başka crate'in kabı (başvuruyla) aralıkla dizinlenirken dilimi üzerinden (`(**v)[..]`)"),
+        (foreign_ranges, "başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)"),
+    ] {
+        out.extend(each_crate(root, |b, _, a| if app(b) { None } else { each_edit(b, a, find, what) }));
+    }
     let mut rule = |find: fn(&str) -> Vec<Edit>, what: &'static str| {
         out.extend(each_crate(root, |b, _, a| each_edit(b, a, find, what)));
     };
@@ -31,8 +39,11 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(self_derefs, "`self.deref()` yerine `&**self`");
     rule(field_derefs, "`self.alan.deref()` yerine `&**self.alan`");
     rule(projected_outlives, "ilişkili tipi ödünç tutan yapının parametresine ömür sınırı yazıldı");
-    rule(foreign_ranges_by_ref, "başka crate'in kabı (başvuruyla) aralıkla dizinlenirken dilimi üzerinden (`(**v)[..]`)");
-    rule(foreign_ranges, "başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)");
+    rule(as_ref_paths, "`map(AsRef::as_ref)` Rattle'da hangi tipe çevrildiği bulunan kapanışla");
+    rule(values_with_text, "`|t| t == \"x\"` JSON değerinde `*t` ile (`Value == str` Rattle'da yok, `Value == &str` var)");
+    rule(same_text, "`ptr::eq` metinlerde adres ve uzunlukla");
+    rule(same_slice, "`ptr::eq` dilimlerde adres ve uzunlukla");
+    rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
     rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");
@@ -768,6 +779,228 @@ fn through_slice(text: &str, stars: &'static str) -> Vec<Edit> {
     }
     let Some(ast) = parse(text) else { return vec![] };
     let mut v = V(text, vec![], stars);
+    v.visit_file(&ast);
+    v.1
+}
+
+/// `f.verts[1..]`, alanın tipi başka dosyada `SmallVec` (sculta): metinden belli olmaz, rustc'ye sorulur. Aralıkla dizinlenen
+/// her yer önce yalnız `SmallVec` alan bir yoklamadan geçirilir; hata veren yer eski hâline döner, kalanlar `as_slice()` ile.
+fn ranges_by_type(before: &Texts, li: usize, attempt: Attempt) -> Outcome {
+    const CALL: &str = "crate::__r2r_kap(&(";
+    const PROBE: &str = "\nfn __r2r_kap<A: ::smallvec::Array>(v: &::smallvec::SmallVec<A>) -> &[A::Item] {\n    v.as_slice()\n}\n";
+    let dir = dir_of(before)?;
+    let deps: toml::Table = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
+    deps.get("dependencies")?.get("smallvec")?;
+    let mut texts = before.clone();
+    for (_, t) in &mut texts {
+        *t = apply(t, ranges(t, |x| format!("{CALL}{x}))")));
+    }
+    if texts.iter().zip(before).all(|(a, b)| a.1 == b.1) {
+        return None;
+    }
+    texts[li].1.push_str(PROBE);
+    let toml = dir.join("Cargo.toml");
+    crate::kapat::ensure_rattle_feature(&toml);
+    crate::dilim::write_all(&texts);
+    crate::sargi::follow(&dir, &|m| {
+        let at = crate::sargi::read_error(&dir, m)?;
+        let (a, b) = probe_around(&at.src, CALL, at.range)?;
+        Some((at.file, (a, b), at.src[a + CALL.len()..b - 2].to_string()))
+    });
+    // Rattle'da kapalı satırlar hiç hata vermez, yoklama orada boşuna kalır: adı bozulunca hata veren yer derleniyordur.
+    const GONE: &str = "crate::__r2r_yok(&(";
+    for (f, t) in &mut texts {
+        *t = std::fs::read_to_string(f).unwrap_or_default().replace(CALL, GONE);
+    }
+    crate::dilim::write_all(&texts);
+    let live: Vec<(PathBuf, usize)> =
+        [&["--lib"][..], &["--lib", "--profile", "test"][..]].iter().flat_map(|a| crate::sargi::errors(&dir, a)).collect();
+    let mut n = 0;
+    for (f, t) in &mut texts {
+        while let Some(a) = t.rfind(GONE) {
+            let Some((a, b)) = probe_around(t, GONE, (a, a + 1)) else { break };
+            let inner = t[a + GONE.len()..b - 2].to_string();
+            let is = live.iter().any(|(g, at)| g == f && (a..a + GONE.len()).contains(at));
+            n += is as usize;
+            t.replace_range(a..b, &if is { format!("{inner}.as_slice()") } else { inner });
+        }
+    }
+    let l = &mut texts[li].1;
+    *l = l.replace(PROBE, "");
+    if n == 0 {
+        crate::dilim::write_all(before);
+        return None;
+    }
+    if !attempt(&texts) {
+        return Some(Err("`SmallVec`'in aralıkla dizinlenmesi çevrilemedi"));
+    }
+    Some(Ok(format!("{n} `SmallVec` aralıkla dizinlenirken `as_slice()` ile")))
+}
+
+/// Hatanın yerini içine alan ya da onun dizinlediği yoklama: `crate::__r2r_kap(&(x))` aralığı.
+fn probe_around(src: &str, call: &str, at: (usize, usize)) -> Option<(usize, usize)> {
+    // Hata bütün ifadeyi (`&yoklama(..)[a..b]`) gösterebilir: önce içindeki ilk yoklama, yoksa çevresindeki.
+    let inside = src.get(at.0..at.1).and_then(|s| s.find(call)).map(|i| at.0 + i);
+    // Hata yalnız argümanı (`&(x)`) da gösterebilir; o, çağrının baş kısmının içinde başlar.
+    let a = inside.or_else(|| src.match_indices(call).map(|(i, _)| i).take_while(|i| *i <= at.0).last())?;
+    let mut depth = 0;
+    for (i, c) in src[a..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    let b = a + i + 1;
+                    // Yoklamadan sonraki `[..]` de ona ait.
+                    let line = src[b..].find('\n').map_or(src.len(), |n| b + n);
+                    return (inside.is_some() || at.0 < line).then_some((a, b));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Aralıkla dizinlenen değişken ve alanlar; dizinlenen kısmın yeni yazımı `new`'dan.
+fn ranges(text: &str, new: impl Fn(&str) -> String) -> Vec<Edit> {
+    struct V(Vec<std::ops::Range<usize>>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_expr_index(&mut self, e: &'ast syn::ExprIndex) {
+            if matches!(&*e.index, syn::Expr::Range(_)) && matches!(&*e.expr, syn::Expr::Path(_) | syn::Expr::Field(_)) {
+                self.0.push(e.expr.span().byte_range());
+            }
+            visit::visit_expr_index(self, e);
+        }
+        // `&mut v[..]`: `as_slice` değişmez; yoklama zaten düşer, hiç denenmez.
+        fn visit_expr_reference(&mut self, e: &'ast syn::ExprReference) {
+            if e.mutability.is_none() {
+                visit::visit_expr_reference(self, e);
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![]);
+    v.visit_file(&ast);
+    let mut out: Vec<Edit> = vec![];
+    for r in v.0 {
+        // İç içe dizinleme (`a[..b[1..][0]]`) sırayla yazılamaz: dıştaki alınır.
+        if !out.iter().any(|(o, _)| r.start < o.end && o.start < r.end) {
+            let n = new(&text[r.clone()]);
+            out.push((r, n));
+        }
+    }
+    out
+}
+
+/// `args.iter().map(AsRef::as_ref)`, `S: AsRef<str>` (sculta): trait'in argümanı yolda yazılı değil, Rattle bulamaz.
+fn as_ref_paths(text: &str) -> Vec<Edit> {
+    call_args(text, |e| toks(e) == "AsRef :: as_ref", |_| "|r2r| r2r.as_ref()".into())
+}
+
+fn call_args(text: &str, is: impl Fn(&syn::Expr) -> bool, new: impl Fn(&str) -> String) -> Vec<Edit> {
+    struct V<F>(F, Vec<std::ops::Range<usize>>);
+    impl<'ast, F: Fn(&syn::Expr) -> bool> Visit<'ast> for V<F> {
+        fn visit_expr(&mut self, e: &'ast syn::Expr) {
+            if (self.0)(e) {
+                self.1.push(e.span().byte_range());
+            }
+            visit::visit_expr(self, e);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(is, vec![]);
+    v.visit_file(&ast);
+    v.1.into_iter().map(|r| (r.clone(), new(&text[r]))).collect()
+}
+
+/// `topics.iter().any(|t| t == "normals")`, `t: &Value` (sculta-mcp). Başka tipte ya derlenmez ya da anlamı aynıdır.
+fn values_with_text(text: &str) -> Vec<Edit> {
+    if !text.contains("serde_json") && !text.contains("Value") {
+        return vec![];
+    }
+    struct V(Vec<Edit>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+            if let ([syn::Pat::Ident(p)], syn::Expr::Binary(b)) = (&c.inputs.iter().cloned().collect::<Vec<_>>()[..], &*c.body)
+                && matches!(b.op, syn::BinOp::Eq(_) | syn::BinOp::Ne(_))
+                && matches!(&*b.left, syn::Expr::Path(l) if l.path.is_ident(&p.ident))
+                && matches!(&*b.right, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(_), .. }))
+            {
+                let r = b.left.span().byte_range();
+                self.0.push((r, format!("*{}", p.ident)));
+            }
+            visit::visit_expr_closure(self, c);
+        }
+        // `assert!(v.iter().any(|t| t == "x"), ..)`
+        fn visit_macro(&mut self, m: &'ast syn::Macro) {
+            if m.path.is_ident("assert")
+                && let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated)
+            {
+                let mut inner = V(vec![]);
+                args.iter().for_each(|a| inner.visit_expr(a));
+                self.0.extend(inner.0);
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(vec![]);
+    v.visit_file(&ast);
+    v.0
+}
+
+/// `ptr::eq(a, b)`, ikisi de `&str`: Rattle'da işaretçi yalnız boyutlu tipe. Ara bağ, tipin tam `&str` olmasını ister
+/// (`&String` metne çevrilirse başka adres karşılaştırılırdı).
+fn same_text(text: &str) -> Vec<Edit> {
+    same_unsized(text, "&str")
+}
+fn same_slice(text: &str) -> Vec<Edit> {
+    same_unsized(text, "&[_]")
+}
+fn same_unsized(text: &str, ty: &str) -> Vec<Edit> {
+    struct V<'a>(&'a str, Vec<Edit>, &'a str);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            if toks(&c.func).ends_with("ptr :: eq") && c.args.len() == 2 {
+                let of = |k: usize| &self.0[c.args[k].span().byte_range()];
+                let new = format!(
+                    "{{ let r2r = ({}, {}); let (a, b): ({}, {}) = r2r; a.as_ptr() == b.as_ptr() && a.len() == b.len() }}",
+                    of(0),
+                    of(1),
+                    self.2,
+                    self.2
+                );
+                self.1.push((c.span().byte_range(), new));
+            }
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, vec![], ty);
+    v.visit_file(&ast);
+    v.1
+}
+
+/// `h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))`: Rattle'da panik zaten programı durdurur, yük taşınmaz.
+fn resumed_panics(text: &str) -> Vec<Edit> {
+    struct V<'a>(&'a str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+            let r = c.span().byte_range();
+            let done = self.0[..r.start].trim_end().ends_with("#[cfg(not(feature = \"rattle\"))]");
+            if !done && toks(&c.func).ends_with("panic :: resume_unwind") && c.args.len() == 1 {
+                let new = format!(
+                    "{{\n#[cfg(not(feature = \"rattle\"))]\n{};\n#[cfg(feature = \"rattle\")]\n{{\nlet _ = {};\npanic!(\"iş parçacığı panikledi\");\n}}\n}}",
+                    &self.0[r.clone()],
+                    &self.0[c.args[0].span().byte_range()]
+                );
+                self.1.push((r, new));
+            }
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, vec![]);
     v.visit_file(&ast);
     v.1
 }
@@ -1705,5 +1938,26 @@ mod tests {
         let at = s.find("caps[").unwrap();
         let (w, b, i) = index_at(s, (at, at + 9)).unwrap();
         assert_eq!((&s[w], &s[b], &s[i]), ("caps[\"x\"]", "caps", "\"x\""));
+    }
+
+    #[test]
+    fn uygulama_kaliplari() {
+        let done = |t: &str, f: fn(&str) -> Vec<Edit>| apply(t, f(t));
+        assert_eq!(done("fn f() { a.map(AsRef::as_ref); }", as_ref_paths), "fn f() { a.map(|r2r| r2r.as_ref()); }");
+        let t = "fn f(v: &serde_json::Value) { a.iter().any(|t| t == \"x\"); b.any(|t| u == \"x\"); }";
+        assert_eq!(done(t, values_with_text), t.replacen("t == ", "*t == ", 1));
+        let t = "fn f(v: &serde_json::Value) { assert!(a.iter().any(|t| t == \"x\"), \"y\"); }";
+        assert_eq!(done(t, values_with_text), t.replacen("t == ", "*t == ", 1));
+        assert!(done("fn f() { std::ptr::eq(*k, s) }", same_text).contains("let r2r = (*k, s); let (a, b): (&str, &str) = r2r;"));
+        assert!(done("fn f() { x.unwrap_or_else(|p| std::panic::resume_unwind(p)) }", resumed_panics).contains("panic!("));
+        let t = "fn f() { g(&f.verts[1..], &mut v[2..], x[3]); }";
+        let p = apply(t, ranges(t, |x| format!("crate::__r2r_kap(&({x}))")));
+        assert_eq!(p, "fn f() { g(&crate::__r2r_kap(&(f.verts))[1..], &mut v[2..], x[3]); }");
+        let at = p.find("f.verts").unwrap();
+        let (a, b) = probe_around(&p, "crate::__r2r_kap(&(", (at, at + 7)).unwrap();
+        assert_eq!(&p[a..b], "crate::__r2r_kap(&(f.verts))");
+        let two = "crate::__r2r_kap(&(a))[1..]; crate::__r2r_kap(&(b))[1..]";
+        let arg = two.rfind("&(b").unwrap();
+        assert_eq!(probe_around(two, "crate::__r2r_kap(&(", (arg, arg + 4)).map(|r| r.0), two.rfind("crate"));
     }
 }

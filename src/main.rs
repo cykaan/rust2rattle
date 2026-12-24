@@ -237,6 +237,39 @@ fn main() {
         }
         return;
     }
+    // Geliştirme: tek kuralı dönüştürülmüş bir projede çalıştırır (`rust2rattle kural kiyas .`).
+    if args.first().is_some_and(|a| a == "kural") {
+        let root = PathBuf::from(args.get(2).cloned().unwrap_or_else(|| ".".into()));
+        let mut have = Vec::new();
+        find_crates(&root, &mut have);
+        program::find_parts(&root, &have.into_iter().flat_map(|c| c.external).collect());
+        let lines = match args.get(1).map_or("", |s| s.as_str()) {
+            "kiyas" => kiyas::run(&root),
+            "beklenen" => beklenen::run(&root),
+            "imza" => imza::run(&root),
+            "yazici" => yazici::run(&root),
+            "metin" => metin::run(&root),
+            "guvenli" => guvenli::run(&root),
+            "esit" => esit::run(&root),
+            "sargi" => sargi::run(&root),
+            "dilimptr" => dilimptr::run(&root),
+            "kuresel" => kuresel::run(&root),
+            "yuva" => yuva::run(&root),
+            "sabit" => sabit::run(&root),
+            "uygulama" => uygulama::run(&root),
+            "kalici" => kalici::run(&root),
+            "soyut" => soyut::run(&root),
+            "gercek" => gercek::run(&root),
+            "yerel" => yerel::run(&root),
+            "metinsi" => metinsi::run(&root),
+            "kutu" => kutu::run(&root),
+            "kapali" => kapali::run(&root),
+            "inek" => inek::run(&root),
+            other => vec![format!("bilinmeyen kural: {other}")],
+        };
+        lines.iter().for_each(|l| println!("- {l}"));
+        return;
+    }
     if args.first().is_some_and(|a| a == "bagla") {
         let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
         let mut have = Vec::new();

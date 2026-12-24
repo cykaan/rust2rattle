@@ -294,7 +294,13 @@ tarafında görünmez.
 - **Tellforge factory:** depodaki 18 oyunun 18'ini Rust sürümüyle bayt bayt aynı kuruyor (oynatıcı dosyaları yer tutucuydu);
   16 hatalı girdi ve web sunucusu (eş zamanlı 40 istek dahil) aynı. Fizik köprüsü (rapier) de bağlanıyor: physics 6, factory
   21 Rattle testi geçti. ~1,2-1,8 kat yavaş.
-- **Bütün zincir Rattle'da:** factory, fl0wers ve kımıltı üçü de Rattle programıyken (Sculta-TR Rust) 18 oyun yine aynı.
+- **Sculta-TR (24 Aralık):** core, lang, cli, mcp (51 bin satır): fonksiyon satırlarının %98-100'ü Rattle'da, Rust'ta yalnız
+  Blender'ı çalıştıran işlev. Rattle testleri 50 / 7 / - / 20, Rust testleri 473/473; cli'nin kendi 20 komut satırı testi Rattle
+  programına karşı da geçti. Testlerden çıkarılan 562 betiğin 295'i model üretiyor: 281'i bayt bayt aynı, 14'ü son basamakta
+  (birinde üç noktanın sırası) farklı. Ölçü: aynı Rust kodunun glibc ve musl derlemeleri 83 betikte ayrılıyor. MCP'de 2.269
+  yanıtın 2.266'sı aynı. Hız Rust sürümüyle aynı (o boyuta göre, `opt-level = "s"`, derleniyor). Kayıtta `smallvec`'in
+  `serde` özelliği açık olmalı (henüz yalnız yerelde). cad, print, server, wasm denenmedi.
+- **Bütün zincir Rattle'da:** factory, fl0wers, kımıltı ve Sculta-TR dördü de Rattle programıyken 18 oyun yine aynı.
   Kımıltı'nın Sculta-TR'yi çalıştıran komutu da bir kapıymış; artık bağlı.
 
 Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),

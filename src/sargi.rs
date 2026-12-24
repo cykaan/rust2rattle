@@ -814,7 +814,12 @@ pub(crate) fn close_tests(dir: &Path) -> usize {
 }
 
 /// `--features rattle` ile çıkan hataların yerleri.
-fn errors(dir: &Path, extra: &[&str]) -> Vec<(PathBuf, usize)> {
+/// cargo dosyayı workspace köküne göre adlandırır; crate onun altındaysa üst dizinlerde aranır.
+pub(crate) fn named(dir: &Path, name: &str) -> Option<PathBuf> {
+    dir.ancestors().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+pub(crate) fn errors(dir: &Path, extra: &[&str]) -> Vec<(PathBuf, usize)> {
     let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
     let Ok(out) = std::process::Command::new(cargo)
         .args(["check", "-q", "--message-format=json", "--features", "rattle"])
@@ -838,7 +843,7 @@ fn errors(dir: &Path, extra: &[&str]) -> Vec<(PathBuf, usize)> {
             while let Some(call) = s.get("expansion").and_then(|e| e.get("span")).cloned() {
                 s = call;
             }
-            let f = dir.join(s.get("file_name")?.as_str()?);
+            let f = named(dir, s.get("file_name")?.as_str()?)?;
             Some((f, s.get("byte_start")?.as_u64()? as usize))
         })
         .collect()
@@ -865,7 +870,7 @@ pub(crate) fn read_error(dir: &Path, m: &serde_json::Value) -> Option<At> {
         return None;
     }
     let name = span.get("file_name")?.as_str()?;
-    let file = [dir.join(name), std::env::current_dir().ok()?.join(name)].into_iter().find(|p| p.exists())?;
+    let file = named(dir, name)?;
     let src = std::fs::read_to_string(&file).ok()?;
     let (a, b) = (span.get("byte_start")?.as_u64()? as usize, span.get("byte_end")?.as_u64()? as usize);
     let label = span.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();

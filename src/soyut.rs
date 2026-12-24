@@ -1009,7 +1009,7 @@ fn static_bound(dir: &Path, m: &serde_json::Value) -> Option<crate::sargi::Fix> 
     })?;
     let at = (s.get("byte_start")?.as_u64()? as usize, s.get("byte_end")?.as_u64()? as usize);
     let new = s.get("suggested_replacement")?.as_str()?.replace("'static", "'static + ::core::any::Any");
-    Some((dir.join(s.get("file_name")?.as_str()?), at, new))
+    Some((crate::sargi::named(dir, s.get("file_name")?.as_str()?)?, at, new))
 }
 
 fn lasting_tables(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
