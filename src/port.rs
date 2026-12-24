@@ -68,6 +68,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     let mut gated = crate::uygulama::copy_shared(&root);
     gated.extend(crate::program::run(&root));
     crate::program::find_parts(&root, available);
+    gated.extend(crate::tarayici::run(&root));
     gated.extend(crate::surum::run(&root, &rattle.join("kutuphaneler")));
     gated.extend(crate::komut::run(&root));
     gated.extend(crate::surec::run(&root));
@@ -445,7 +446,7 @@ fn info(c: &Crate, root: &Path, workspace: &toml::Table, blockers: Option<usize>
         d.is_dir() && !d.join("BUILD.bazel").exists()
     }) {
         Some(format!("`{}` Rattle'a çevrildi ama henüz Rattle'da derlenmedi (rattle-tr kutuphaneler/{0}, BUILD.bazel yok)", e.package))
-    } else if c.web {
+    } else if c.web && !crate::program::is_program(&c.dir) {
         Some("tarayıcıya yazılmış (web-sys / wasm-bindgen): Rust'ta kalır".into())
     } else {
         match blockers {

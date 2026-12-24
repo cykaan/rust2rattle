@@ -45,6 +45,8 @@ pub(crate) fn find_parts(root: &Path, available: &HashSet<String>) {
             }
         }
     }
+    // Tarayıcı crate'inin çekirdeği de programınki gibi girer: dış dünyaya dokunan öğe kapanır, köprü kurulmaz.
+    parts.extend(crates.iter().filter(|c| c.web && crate::tarayici::enters(&c.dir)).map(|c| c.dir.clone()));
     let _ = PARTS.set(parts);
 }
 

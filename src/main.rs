@@ -66,6 +66,7 @@ mod soyut;
 mod surec;
 mod surum;
 mod tablo;
+mod tarayici;
 mod tipyaz;
 mod turet;
 mod uygulama;
