@@ -59,6 +59,7 @@ mod kutu;
 mod makro;
 mod metin;
 mod metinsi;
+mod parca;
 mod port;
 mod program;
 mod sabit;

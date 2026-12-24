@@ -775,7 +775,7 @@ fn has_open_test(text: &str) -> bool {
 
 /// Yalnız kanıtlı hedefi değiştiren kurallar (`rust2rattle kural kanit .`).
 pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
-    let rules: [fn(&Path) -> Vec<String>; 9] = [
+    let rules: [fn(&Path) -> Vec<String>; 10] = [
         crate::vektor::run,
         crate::bayt::run,
         crate::hucre::run,
@@ -784,6 +784,7 @@ pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
         crate::ayrik::run,
         crate::denetimli::weak_thread_impls,
         crate::hata::run,
+        crate::parca::run,
         crate::kalip::run,
     ];
     rules.iter().flat_map(|r| r(root)).collect()

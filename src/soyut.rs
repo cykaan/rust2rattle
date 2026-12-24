@@ -123,7 +123,7 @@ fn looping_methods(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) 
     close_in_proof(before, li, attempt, "genel parametresi trait'in kendisine dönüyor", &loops)
 }
 
-fn loops(tr: &syn::ItemTrait, f: &syn::TraitItemFn) -> bool {
+pub(crate) fn loops(tr: &syn::ItemTrait, f: &syn::TraitItemFn) -> bool {
     let own: HashSet<String> = f.sig.generics.type_params().map(|p| p.ident.to_string()).collect();
     let back = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == tr.ident));
     f.sig.generics.type_params().any(|p| p.bounds.iter().any(back))
