@@ -29,6 +29,7 @@ mod bicim;
 mod birkez;
 mod bol;
 mod bosyer;
+mod cyuz;
 mod denetimli;
 mod dilim;
 mod dilimptr;
@@ -257,6 +258,7 @@ fn main() {
             "gercek" => gercek::run(&root),
             "yerel" => yerel::run(&root),
             "bol" => bol::run(&root),
+            "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),
             "kutu" => kutu::run(&root),
             "kapali" => kapali::run(&root),

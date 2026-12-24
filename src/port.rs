@@ -231,6 +231,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::bosyer::run(&root));
     gated.extend(crate::birkez::run(&root));
     gated.extend(crate::ayrik::run(&root));
+    gated.extend(crate::cyuz::run(&root));
     gated.extend(crate::denetimli::weak_thread_impls(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()

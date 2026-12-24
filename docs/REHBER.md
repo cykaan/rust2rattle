@@ -253,7 +253,7 @@ hatası (`*ptr.add(i)`) aynı düzende reddedildi.
 
 | uygulama | sonuç |
 | --- | --- |
-| brug, Sculta-TR lang / cli / mcp, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
+| brug, Sculta-TR lang / cli / mcp / cad / print / server / wasm, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
 | kımıltı (27 bin satır), sculta-core (43 bin satır) | bütün modüller tek tek (`--parca`) eksiksiz; tek parça teorem 6 GB'a sığmıyor (sculta-core'da denenmedi) |
 | fl0wers-core | 44 modülün hepsi (`--parca`); `build_map` kendiliğinden bölünerek |
 
@@ -264,6 +264,13 @@ dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük dey
 13 haritanın çıktısı bayt bayt aynı. Sınırı yalnız boy belirlemez: kısa bir işlev takılırsa `R2R_BOL=4000 rust2rattle kural bol .`
 eşiği düşürür. Derlenmeyen parça bölünmez; `const`, `async` işlevlere ve makro içindeki çıkışlara dokunulmaz, uzun kalan
 işlevin adı yazılır.
+
+**C'ye açılan yüz (`src/cyuz.rs`, yalnız kanıtlı hedefte).** sculta-wasm ham adreslerle konuşur; dört yeri kanıta takılıyordu.
+`p: *const u8, n: usize` çifti `&[u8]` olur (C tarafında aynı iki değer); belleği verip geri alan işlev çifti verdiklerini
+listede tutar, yanlış ya da ikinci kez gelen adres hiçbir şey yapmaz; kendini içeren ya da `dyn` tutan `thread_local!` değeri
+kalıcı olur (iş parçacığı biterken bırakılmaz, bellek kalır). Sınırı: C'den gelen adresin geçerli olduğu kanıtlanmaz, çağıranın
+sözüdür. `null` ile sıfırdan büyük uzunluğu özgün kod hata olarak döndürür, kanıtlı hedef yakalayamaz; onu sınayan test orada
+kapalıdır. Öbür hedeflerde kod değişmez. Kanıtlanan biçim 71 betikte özgünle aynı sonuçları verdi.
 
 Kanıt için eklenen iki kural: kapanış içindeki `ptr::eq`, başka crate'in dizi sabiti. sculta-core'un SIMD yazımları Rattle'da
 kapalı (düz yazım derlenir), kanıt onları kapsamaz. Gerçek teorem için eksik kalanlar: clap_builder'da `OsStr` ve `Str`'nin
