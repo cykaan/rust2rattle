@@ -6,7 +6,7 @@
 HIZLI=butun: -O3, bütün crate'ler tek parça (kımıltı ~40 sn). HIZLI=1: crate başına -O3. Boşsa en basit üretici: çabuk
 derlenir, çok yavaş çalışır. Ortam değişkenleri yerel-rattle.py ile aynı (RATTLE_DERLEYICI, RATTLE_KAYNAK, KAYIT); onun
 işlevlerini kullanır. Rust'ta kalan iş (ağ, komut) `r2r_kopru.rt` varsa programın Rust hâlinden bağlanır (`bagla`; cargo
-ister); yoksa oraya gelen program "kapı bağlı değil" diye durur. Köprülü crate bağlanmaz.
+ister); yoksa oraya gelen program "kapı bağlı değil" diye durur. Köprülü crate'in Rust tarafı da bağlanır.
 """
 import sys, os, subprocess, time
 crate, cikti = sys.argv[1], os.path.abspath(sys.argv[2])
@@ -59,35 +59,8 @@ else:
     k, c = kos('object', ['--baseline', *mw], o + '.rto', d, 'src/main.rs', secenek(b))
     if k: print('ana dosya düştü:'); yaz(c); sys.exit(1)
     nesneler = [*std_nesneleri(), *[nesne(x) for x in b if not x.startswith(STD)], o + '.rto']
-def calistir(k, **a):
-    p = subprocess.run(k, capture_output=True, text=True, errors='replace', **a)
-    if p.returncode: print(' '.join(k[:3]), 'düştü:\n', (p.stdout + p.stderr)[-3000:]); sys.exit(1)
-def imge():
-    """Programın Rust hâli, Rattle'ın dış çağrılarının Rust karşılığı ve libc: Rattle'ın eklendiği çalıştırılabilir dosya."""
-    import tomllib, shutil
-    k = os.path.join(ONB, 'imge_' + kw['name']); os.makedirs(k + '/src', exist_ok=True)
-    calistir([R, 'imports', '--crate-name', ad, '--output', f'{k}/imports.o', *nesneler])
-    calistir([R, 'shims', *mw, '--output', f'{k}/src/koprusu.rs', *secenek(b), 'src/main.rs'], cwd=d)
-    kok = d
-    while kok != '/' and not (os.path.exists(kok + '/Cargo.toml') and 'workspace' in tomllib.load(open(kok + '/Cargo.toml', 'rb'))): kok = os.path.dirname(kok)
-    if kok == '/': kok = d
-    m = tomllib.load(open(d + '/Cargo.toml', 'rb')); km = tomllib.load(open(kok + '/Cargo.toml', 'rb'))
-    yama = ''.join(f'[patch.{json.dumps(x)}]\n' + ''.join(f"{a} = {{ {', '.join(f'{q} = {json.dumps(os.path.join(kok, w) if q == 'path' else w)}' for q, w in v.items())} }}\n" for a, v in y.items()) for x, y in km.get('patch', {}).items())
-    open(k + '/Cargo.toml', 'w').write(f"""[package]
-name = "imge"
-version = "0.0.0"
-edition = "2024"
-[dependencies]
-{kw['name']}_rust = {{ package = "{m['package']['name']}", path = "{d}", features = ["r2r-bag"] }}
-[workspace]
-{yama}""")
-    open(k + '/build.rs', 'w').write(f'fn main() {{ println!("cargo:rustc-link-search=native={k}"); println!("cargo:rerun-if-changed={k}/imports.o"); }}\n')
-    open(k + '/src/main.rs', 'w').write('#![no_main]\n#[link(name = "imports.o", kind = "static", modifiers = "+verbatim")]\nunsafe extern "C" {}\n#[path = "koprusu.rs"]\nmod koprusu;\n')
-    if os.path.exists(kok + '/Cargo.lock'): shutil.copy(kok + '/Cargo.lock', k + '/Cargo.lock')
-    calistir(['cargo', 'build', '--release'], cwd=k)
-    return k + '/target/release/imge'
-import json
-dis = ['--image', imge(), '--foreign-stack', '2097152'] if BAG else []
-if BAG: print(f'Rust tarafı hazır ({time.time()-t:.0f} sn)', flush=True)
+dislar = kopruler(b) + ([({**kw, 'root': 'src/main.rs'}, d, b, mw)] if BAG else [])
+dis = imge(ad, nesneler, dislar) if dislar else []
+if dis: print(f'Rust tarafı hazır ({time.time()-t:.0f} sn)', flush=True)
 p = subprocess.run([R, 'link', '--unproved', '--crate-name', ad, *dis, '--output', cikti, *nesneler], capture_output=True, text=True, errors='replace')
 print('bağlandı' if not p.returncode else p.stdout + p.stderr, f'({time.time()-t:.0f} sn)'); sys.exit(p.returncode)

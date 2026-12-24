@@ -23,6 +23,8 @@ pub struct Types {
     places: Vec<Place>,
     /// Kurulan yapılar: tam yol → alanlar.
     structs: RefCell<BTreeMap<String, Vec<(String, String)>>>,
+    /// Enumlar yalnız `bagla`'da taşınır (`None`: köprü, onları almaz).
+    enums: Option<RefCell<BTreeMap<String, syn::ItemEnum>>>,
 }
 
 impl Types {
@@ -31,7 +33,15 @@ impl Types {
         for (name, dir) in path_deps(crate_dir) {
             places.push(place(&name, &dir, true));
         }
-        Types { places, structs: RefCell::default() }
+        Types { places, structs: RefCell::default(), enums: None }
+    }
+
+    pub fn with_enums(crate_dir: &Path) -> Types {
+        Types { enums: Some(RefCell::default()), ..Types::of(crate_dir) }
+    }
+
+    pub fn built_enums(&self) -> Vec<(String, syn::ItemEnum)> {
+        self.enums.iter().flat_map(|e| e.borrow().iter().map(|(p, e)| (p.clone(), e.clone())).collect::<Vec<_>>()).collect()
     }
 
     /// Kabukta yazılı tipin iki tarafta da geçerli tam yazımı; taşınamıyorsa `None`.
@@ -103,6 +113,20 @@ impl Types {
                             out.push((f.ident.as_ref()?.to_string(), self.resolve(&f.ty, at, depth + 1)?));
                         }
                         self.structs.borrow_mut().insert(path.clone(), out);
+                        return Some(path);
+                    }
+                    syn::Item::Enum(e) if e.ident == name => {
+                        let enums = self.enums.as_ref()?;
+                        if !e.generics.params.is_empty() || e.attrs.iter().any(|a| a.path().is_ident("non_exhaustive")) {
+                            return None;
+                        }
+                        let path = [&[place.prefix.clone()], &module[..], &[name.to_string()]].concat().join("::");
+                        if !enums.borrow().contains_key(&path) {
+                            for f in e.variants.iter().flat_map(|v| &v.fields) {
+                                self.resolve(&f.ty, at, depth + 1)?;
+                            }
+                            enums.borrow_mut().insert(path.clone(), e.clone());
+                        }
                         return Some(path);
                     }
                     _ => {}

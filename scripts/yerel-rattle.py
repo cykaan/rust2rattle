@@ -134,6 +134,41 @@ def nesne(o):
         if k: print(f"BAĞIMLILIK {kw['name']} (kod) düştü:"); yaz(c); sys.exit(2)
     return r
 
+def calistir(k, **a):
+    p = subprocess.run(k, capture_output=True, text=True, errors='replace', **a)
+    if p.returncode: print(' '.join(k[:3]), 'düştü:\n', (p.stdout + p.stderr)[-3000:]); sys.exit(2)
+def kopruler(b):
+    """Bağımlılıklardan dış kod (Rust) çağıranlar: (hedef, dizin, bağımlılıkları, derleme seçenekleri)."""
+    return [(kw, dd, bb, kosul(kw, dd)) for kw, dd, bb in (nesne_kaynagi[x] for x in b if x in nesne_kaynagi) if kw.get('rust_deps')]
+def imge(ad, nesneler, dislar):
+    """Dış kodu olan programın imgesi: her crate'in dış çağrılarının Rust karşılığı (`shims`), gerçek Rust kodu ve libc.
+    Cargo ile derlenir; Rattle programı buna eklenir (`link --image`)."""
+    import json, tomllib
+    oku = lambda y: tomllib.load(open(y, 'rb')) if os.path.exists(y) else {}
+    k = os.path.join(ONB, 'imge_' + ad); shutil.rmtree(k + '/src', True); os.makedirs(k + '/src')
+    calistir([R, 'imports', '--crate-name', ad, '--output', f'{k}/imports.o', *nesneler])
+    bag, mod, yama = '', '', ''
+    for n, (kw, d, b, w) in enumerate(dislar):
+        calistir([R, 'shims', *w, '--output', f'{k}/src/kopru{n}.rs', *secenek(b), kw['root']], cwd=d)
+        mod += f'mod kopru{n};\n'
+        kok = d
+        while kok != '/' and 'workspace' not in oku(kok + '/Cargo.toml'): kok = os.path.dirname(kok)
+        if kok == '/': kok = d
+        oz = oku(d + '/Cargo.toml').get('features', {})
+        f = [x for x in (['r2r-bag'] if os.path.exists(d + '/src/r2r_bag.rs') else ['kopru']) if x in oz]
+        bag += f"{kw['name'].split('.')[0]}_rust = {{ package = {json.dumps(oku(d + '/Cargo.toml')['package']['name'])}, path = {json.dumps(d)}, features = {json.dumps(f)} }}\n"
+        if not yama:
+            for x, y in oku(kok + '/Cargo.toml').get('patch', {}).items():
+                yama += f'[patch.{json.dumps(x)}]\n'
+                for a, v in y.items(): yama += f"{a} = {{ {', '.join(f'{q} = {json.dumps(os.path.join(kok, z) if q == 'path' else z)}' for q, z in v.items())} }}\n"
+            if os.path.exists(kok + '/Cargo.lock'): shutil.copy(kok + '/Cargo.lock', k + '/Cargo.lock')
+    open(k + '/Cargo.toml', 'w').write(f'[package]\nname = "imge"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\n{bag}[workspace]\n{yama}')
+    open(k + '/build.rs', 'w').write(f'fn main() {{ println!("cargo:rustc-link-search=native={k}"); println!("cargo:rerun-if-changed={k}/imports.o"); }}\n')
+    open(k + '/src/main.rs', 'w').write('#![no_main]\n#[link(name = "imports.o", kind = "static", modifiers = "+verbatim")]\nunsafe extern "C" {}\n' + mod)
+    calistir(['cargo', 'build', '--release'], cwd=k)
+    # Dış kod (TLS, süreç açma, fizik) çağıranın yığınında çalışır; 100 KB yetmez.
+    return ['--image', k + '/target/release/imge', '--foreign-stack', '2097152']
+
 def testler(kw, d, b):
     w = kosul(kw, d, True); o = os.path.join(GECICI, 'test')
     for adim, uz, ek in [('interface', '.rti', ['--codegen-output', o + '.rtc']), ('test-list', '.list', []), ('object', '.rto', ['--baseline'])]:
@@ -146,7 +181,9 @@ def testler(kw, d, b):
         e = f'{o}_{h}'; exe.append(e)
         k, c = kos('object', ['--baseline', '--crate-name', f'{h}_h'], e + '.rto', A.rattle, f'bazel/harness/{h}.rt', secenek([*alt_std, *[x for x in b if x not in alt_std], o]))
         if not k:
-            p = subprocess.run([R, 'link', '--unproved', '--crate-name', f'{h}_h', '--output', e, *nesneler, e + '.rto'], capture_output=True, text=True, errors='replace'); k, c = p.returncode, p.stdout + p.stderr
+            dislar = kopruler(b) + ([(kw, d, b, w)] if kw.get('rust_deps') else [])
+            dis = imge(f"{h}_{kw['name'].split('.')[0]}", [*nesneler, e + '.rto'], dislar) if dislar else []
+            p = subprocess.run([R, 'link', '--unproved', '--crate-name', f'{h}_h', *dis, '--output', e, *nesneler, e + '.rto'], capture_output=True, text=True, errors='replace'); k, c = p.returncode, p.stdout + p.stderr
         if k: print(f'test sürücüsü ({h}) düştü:'); yaz(c); return 1
     p = subprocess.run(['bash', os.path.join(A.rattle, 'bazel/run_tests.sh'), *exe, o + '.list', A.sure], cwd=d, capture_output=True, text=True, errors='replace')
     ls = (p.stderr + p.stdout).split('\n')

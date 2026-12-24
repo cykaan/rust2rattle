@@ -249,14 +249,14 @@ Kanıt 10.000 parçadan uzun sabiti kabul etmez; `metin` 8.000 bayttan uzun göm
 
 **Gerçek Rattle'da (23 Aralık 2026, kanıtsız):** dört uygulamanın on iki parçası da derleniyor ve testleri derleniyor.
 Onunun Rattle testleri çalıştı ve geçti (aşağıdaki sayılar). Tellforge'un `physics` ile `factory` parçaları köprüyle
-Rust'a (rapier) bağlandığı için testleri sunucusuz çalıştırılamıyor; bu hâlleri Rattle'da henüz çalıştırılmadı. Sunucuda
+Rust'a (rapier) bağlanır; `yerel-rattle.py --test` Rust tarafını da bağlayıp onların testlerini de çalıştırır. Sunucuda
 (ölçüm 9) brug, kımıltı, fl0wers-core ve Tellforge'un beş parçası geçti; kalanlar yerel derleyiciyle (`yerel-rattle.py`).
 
 | Uygulama | Çekirdeğin payı | Rust testleri | Gerçek Rattle'da geçen testler |
 |---|---|---|---|
 | kımıltı | %99 (29.668 / 29.745 satır) | 174 / 174; karşılaştırılan 50 örneğin çıktısı aslıyla birebir aynı | 10 |
 | Tellforge anim / format / nav / open / players/common | %100, son parça %99 | 253 testin 251'i; biri kopyalanan `toml_edit`'te telif satırı arıyor, öteki 8 ms süre sınırı (aslı da aynı makinede 8,3 ms ile kalıyor) | 7 / 8 / 22 / 2 / 171 |
-| Tellforge factory / physics | %95 / köprü | yukarıdaki sayının içinde; physics köprüden geçerek 6 / 6 | derleniyor, çalıştırılmadı |
+| Tellforge factory / physics | %95 / köprü | yukarıdaki sayının içinde; physics köprüden geçerek 6 / 6 | 21 / 6 (24 Aralık) |
 | brug | %94 | 25 / 25 | 16 |
 | fl0wers-core / cli / mcp | %99 / %88 / %92 | 277 / 277 | 144 / 15 / 19 |
 
@@ -268,7 +268,7 @@ artık onun da satırı sayıldığı için %92'den indi.
 bağlar ve BUILD'e `rattle_binary` (`<ad>_program`) yazar; bazel'siz derlemek için `scripts/yerel-ikili.py`. Bazel hedefi
 henüz denenmedi. Aşağıdaki kütüphaneler kayda girmiş gibi, yerel bir kayıt kopyasıyla ölçüldü:
 
-- **kımıltı:** kapı kalmadı, program bütünüyle Rattle. 64 örnekten 50'si sonuç üretti (öbürleri iki sürümde de aynı hatayı
+- **kımıltı:** kabuğu yok; tek kapı başka program (Sculta-TR) çalıştırmak, o da bağlanır (`bagla`). 64 örnekten 50'si sonuç üretti (öbürleri iki sürümde de aynı hatayı
   verir ya da girdisi yok): 34'ünün bütün çıktısı bayt bayt aynı, 16'sında `.glb`'deki yüz binlerce sayıdan en çok 88'i
   farklı (en büyük fark 2e-9); PNG ve GIF hepsinde aynı. MP3'ten tempo aynı. Ağır örneklerde Rust'tan ~1,4 kat yavaş.
 - **fl0wers-cli:** 13 haritada `.glb`, PNG ve ekran çıktısı bayt bayt aynı. Ağdan indirme
@@ -291,7 +291,11 @@ tarafında görünmez.
 - **fl0wers:** 12 kapının 12'si bağlı. 13 harita ve MCP oturumu (ağ açık, 30 dosya) aynı. GeoTIFF'ten arazi ve yapılaşma yılı,
   dış araç (`sculta`) çalıştırma, ağ ve dosya hataları: 13 durum aynı. Gerçek ağla (`build --at 38.35,38.31 --terrain auto
   --settled auto`) indirip ürettiği `.glb` ve PNG aynı.
-- **Tellforge factory:** komutları bağlandı, ama program çalıştırılmadı: fizik köprüsü yerelde bağlanmıyor.
+- **Tellforge factory:** depodaki 18 oyunun 18'ini Rust sürümüyle bayt bayt aynı kuruyor (oynatıcı dosyaları yer tutucuydu);
+  16 hatalı girdi ve web sunucusu (eş zamanlı 40 istek dahil) aynı. Fizik köprüsü (rapier) de bağlanıyor: physics 6, factory
+  21 Rattle testi geçti. ~1,2-1,8 kat yavaş.
+- **Bütün zincir Rattle'da:** factory, fl0wers ve kımıltı üçü de Rattle programıyken (Sculta-TR Rust) 18 oyun yine aynı.
+  Kımıltı'nın Sculta-TR'yi çalıştıran komutu da bir kapıymış; artık bağlı.
 
 Bu yolda geçen kütüphaneler: png (22 test), simd-adler32 (7), fdeflate (kendi testi Rattle'da kapalı), jpeg-decoder (5),
 nanomp3-core (4), nanomp3 (3), sys-locale (3), zune-core (testi yok).

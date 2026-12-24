@@ -91,6 +91,11 @@ impl Scope<'_> {
                         self.impls += &record(&path, &names);
                     }
                 }
+                for (path, e) in self.types.built_enums() {
+                    if self.done.insert(path.clone()) {
+                        self.impls += &variants(&path, &e);
+                    }
+                }
                 true
             }
             _ => false,
@@ -118,7 +123,7 @@ impl Scope<'_> {
                 (types, record(name, &names))
             }
             syn::Item::Enum(e) if e.generics.params.is_empty() => {
-                (e.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty.clone())).collect(), variants(e))
+                (e.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty.clone())).collect(), variants(name, e))
             }
             _ => return Some(false),
         };
@@ -144,8 +149,7 @@ fn implement(path: &str, write: &str, read: &str) -> String {
     )
 }
 
-fn variants(e: &syn::ItemEnum) -> String {
-    let name = e.ident.to_string();
+fn variants(name: &str, e: &syn::ItemEnum) -> String {
     let (mut write, mut read) = (String::new(), String::new());
     for (n, v) in e.variants.iter().enumerate() {
         let fields: Vec<String> =
@@ -158,7 +162,7 @@ fn variants(e: &syn::ItemEnum) -> String {
         read += &format!("{n}u32 => {name}::{id} {{ {take} }},");
     }
     implement(
-        &name,
+        name,
         &format!("match self {{ {write} }}"),
         &format!("match <u32 as crate::r2r_bag::Oku>::oku(b, i) {{ {read} _ => panic!(\"{name}\") }}"),
     )
@@ -546,7 +550,7 @@ fn one(c: &Crate, saved: &mut Vec<(PathBuf, Option<String>)>, out: &mut Vec<Stri
     let gates: Vec<PathBuf> = files.iter().filter(|f| f.to_string_lossy().ends_with("_kapi.rs")).cloned().collect();
     let command = src.join("r2r_komut.rs");
     let deps = manifest_deps(&c.dir);
-    let types = dizi::Types::of(&c.dir);
+    let types = dizi::Types::with_enums(&c.dir);
     let (mut done, mut seen) = (HashSet::new(), HashSet::new());
     let mut ids = vec![];
     for g in &gates {
@@ -848,8 +852,9 @@ mod tests {
         let d = std::env::temp_dir().join("r2r-bagla");
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("src")).unwrap();
-        fs::write(d.join("src/lib.rs"), "").unwrap();
-        let types = dizi::Types::of(&d);
+        fs::write(d.join("src/yol.rs"), "pub enum Yol { Bos, Dolu(u8, String), Adli { x: f32 } } pub struct Tasiyan { pub y: Vec<Yol> }").unwrap();
+        fs::write(d.join("src/lib.rs"), "pub mod yol;").unwrap();
+        let types = dizi::Types::with_enums(&d);
         let parent = syn::parse_file("struct Tile { w: usize, v: Vec<f32> }\nstruct Kapali(Box<dyn Fn()>);").unwrap();
         let (mut done, mut seen) = (HashSet::new(), HashSet::new());
         let mut s = Scope { krate: "p", types: &types, json: true, anyhow: false, command: false, parent, parent_path: "x.rs".into(), done: &mut done, impls: String::new() };
@@ -869,6 +874,9 @@ mod tests {
         assert!(flat.contains("get(&a0,&a1,a2.as_deref())"), "{flat}");
         assert!(flat.contains("degistir(&muta0)"), "{flat}");
         assert!(w.gate.contains("impl crate::r2r_bag::Oku for crate::r2r_dis::UreqAgent"));
+        assert!(s.owned(&syn::parse_quote!(crate::yol::Tasiyan), 0));
+        assert!(s.impls.contains("crate::yol::Yol::Adli { x: x0, }"), "{}", s.impls);
+        assert!(dizi::Types::of(&d).full(&syn::parse_quote!(crate::yol::Tasiyan)).is_none());
         fs::remove_dir_all(d).ok();
     }
 }
