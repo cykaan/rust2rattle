@@ -120,6 +120,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     let _ = crate::sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).filter(|p| !tests_broken_before.contains(p)).collect());
     gated.extend(crate::acici::open_module_macros(&root));
     gated.extend(crate::ayikla::drop_doc_includes(&root));
+    gated.extend(crate::ayikla::warnings_stay_warnings(&root));
     gated.extend(crate::ayikla::fix_compile_error_strings(&root));
     gated.extend(crate::ayikla::qualify_thread_locals(&root));
     gated.extend(crate::ayikla::gate_proc_macro_reexports(&root));
@@ -225,6 +226,8 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::soyut::late(&root));
     gated.extend(crate::vektor::run(&root));
     gated.extend(crate::bayt::run(&root));
+    gated.extend(crate::hucre::run(&root));
+    gated.extend(crate::bosyer::run(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| {
