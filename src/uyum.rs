@@ -370,10 +370,8 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             let t = a.meta.to_token_stream().to_string();
             // `repr(C)` ve 128 bitlik `repr` yalnız enum'da yok (REFERENCE: "... `repr(C)` or 128-bit `repr`
             // on an enum"); onlara `visit_item_enum` bakar. Yapıda `repr(C)` olur (glam Rattle'da derlendi).
-            for bad in ["packed"] {
-                if t.split(|c: char| !c.is_alphanumeric()).any(|w| w == bad) {
-                    self.block(span, format!("`#[repr({bad})]`"));
-                }
+            if t.split(|c: char| !c.is_alphanumeric()).any(|w| w == "packed") {
+                self.block(span, "`#[repr(packed)]`".to_string());
             }
         } else if p.is_ident("link") {
             self.block(span, "`#[link]`".into());
