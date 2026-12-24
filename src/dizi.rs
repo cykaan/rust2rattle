@@ -114,7 +114,7 @@ impl Types {
                         if !e.generics.params.is_empty() || e.attrs.iter().any(|a| a.path().is_ident("non_exhaustive")) {
                             return None;
                         }
-                        let path = [&[place.prefix.clone()], &module[..], &[name.to_string()]].concat().join("::");
+                        let path = [std::slice::from_ref(&place.prefix), &module[..], &[name.to_string()]].concat().join("::");
                         if !enums.borrow().contains_key(&path) {
                             for f in e.variants.iter().flat_map(|v| &v.fields) {
                                 self.resolve(&f.ty, at, depth + 1)?;
