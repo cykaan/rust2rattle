@@ -21,11 +21,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         }
         let mut files = Vec::new();
         rust_files_all(&src, &HashSet::new(), &mut files);
-        let old: Vec<(PathBuf, String)> = files
-            .into_iter()
-            .filter(|f| !f.ends_with("src/main.rs"))
-            .filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t)))
-            .collect();
+        let old: Vec<(PathBuf, String)> = files.into_iter().filter(|f| !f.ends_with("src/main.rs")).filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
         let new: Vec<(&PathBuf, String)> = old.iter().filter_map(|(f, t)| rewrite(t).map(|n| (f, n))).collect();
         if new.is_empty() || !port::cargo_ok(root, &c.pkg, &["--all-targets"]) {
             continue;
@@ -38,11 +34,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         fs::write(&module, license_head(&lib_text) + include_str!("komut_modeli.rs")).ok();
         if port::cargo_ok(root, &c.pkg, &["--all-targets"]) {
             kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-            report.push(format!(
-                "`{}`: program çalıştırma (`Command`) Rattle'da düz veri, yalnız çalıştırma anı kapıda ({} dosya)",
-                c.name,
-                new.len()
-            ));
+            report.push(format!("`{}`: program çalıştırma (`Command`) Rattle'da düz veri, yalnız çalıştırma anı kapıda ({} dosya)", c.name, new.len()));
         } else {
             for (f, t) in &old {
                 fs::write(f, t).ok();

@@ -37,9 +37,7 @@ pub(crate) fn run(root: &Path, registry: &Path) -> Vec<String> {
             if let Some(l) = lock {
                 fs::write(root.join("Cargo.lock"), l).ok();
             }
-            out.push(format!(
-                "DİKKAT: kod `{name}` {version} ile derlenmiyor, istek eski hâlinde; Rattle'da kayıttaki {version} kullanılır ve hata verebilir"
-            ));
+            out.push(format!("DİKKAT: kod `{name}` {version} ile derlenmiyor, istek eski hâlinde; Rattle'da kayıttaki {version} kullanılır ve hata verebilir"));
         }
     }
     out

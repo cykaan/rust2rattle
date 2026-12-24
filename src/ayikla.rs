@@ -38,12 +38,7 @@ pub(crate) fn utf8_checked(root: &Path) -> Vec<String> {
             want_str |= n_str > 0;
             want_string |= n_string > 0;
             let _ = fs::write(f, new);
-            out.push(format!(
-                "{} {}: {} denetimsiz UTF-8 dönüşümü Rattle'da denetimli",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                n_str + n_string
-            ));
+            out.push(format!("{} {}: {} denetimsiz UTF-8 dönüşümü Rattle'da denetimli", c.name, f.strip_prefix(root).unwrap_or(f).display(), n_str + n_string));
         }
         if !(want_str || want_string) {
             continue;
@@ -147,12 +142,7 @@ pub(crate) fn gate_packed(root: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, new.join("\n") + "\n");
             touched = true;
-            out.push(format!(
-                "{} {}: {} `#[repr(packed)]` Rattle derlemesinde kalktı (yalnız bellek düzeni)",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                n
-            ));
+            out.push(format!("{} {}: {} `#[repr(packed)]` Rattle derlemesinde kalktı (yalnız bellek düzeni)", c.name, f.strip_prefix(root).unwrap_or(f).display(), n));
         }
         if touched {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
@@ -192,11 +182,7 @@ pub(crate) fn gate_unsized_trait_arg_macros(root: &Path) -> Vec<String> {
                 let Some(name) = &m.ident else { continue };
                 let body = m.mac.tokens.to_string().replace(' ', "");
                 // İlk kuralın ilk parçası: `($t:ty` → `t`.
-                let Some(frag) = body
-                    .split_once("($")
-                    .and_then(|(_, r)| r.split_once(':'))
-                    .map(|(f, _)| f.to_string())
-                else {
+                let Some(frag) = body.split_once("($").and_then(|(_, r)| r.split_once(':')).map(|(f, _)| f.to_string()) else {
                     continue;
                 };
                 if body.contains(&format!("<${frag}>")) {
@@ -217,13 +203,7 @@ pub(crate) fn gate_unsized_trait_arg_macros(root: &Path) -> Vec<String> {
                 if !wraps.contains(&name.to_string()) || crate::uyum::off_in_rattle(&attrs) {
                     continue;
                 }
-                let first: String = m
-                    .tokens
-                    .clone()
-                    .into_iter()
-                    .take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ','))
-                    .map(|t| t.to_string())
-                    .collect();
+                let first: String = m.tokens.clone().into_iter().take_while(|t| !matches!(t, TokenTree::Punct(p) if p.as_char() == ',')).map(|t| t.to_string()).collect();
                 let last = first.rsplit("::").next().unwrap_or("").trim();
                 if matches!(last, "str" | "Path" | "OsStr" | "CStr") {
                     lines.push(line);
@@ -241,12 +221,7 @@ pub(crate) fn gate_unsized_trait_arg_macros(root: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
             touched = true;
-            out.push(format!(
-                "{} {}: {} makro çağrısı (boyutsuz tip trait argümanı) Rattle derlemesinde kapalı",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                lines.len()
-            ));
+            out.push(format!("{} {}: {} makro çağrısı (boyutsuz tip trait argümanı) Rattle derlemesinde kapalı", c.name, f.strip_prefix(root).unwrap_or(f).display(), lines.len()));
         }
         if touched {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
@@ -418,14 +393,8 @@ struct UnwindCloneTests(Vec<usize>);
 
 impl<'ast> syn::visit::Visit<'ast> for UnwindCloneTests {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-        let attrs: Vec<String> = f
-            .attrs
-            .iter()
-            .map(|a| quote::ToTokens::to_token_stream(a).to_string().replace(' ', ""))
-            .collect();
-        let is_unwind_test = attrs.iter().any(|a| a == "#[test]")
-            && attrs.iter().any(|a| a.contains("panic=\"unwind\""))
-            && !crate::uyum::off_in_rattle(&f.attrs);
+        let attrs: Vec<String> = f.attrs.iter().map(|a| quote::ToTokens::to_token_stream(a).to_string().replace(' ', "")).collect();
+        let is_unwind_test = attrs.iter().any(|a| a == "#[test]") && attrs.iter().any(|a| a.contains("panic=\"unwind\"")) && !crate::uyum::off_in_rattle(&f.attrs);
         if is_unwind_test && quote::ToTokens::to_token_stream(&f.block).to_string().contains("clone_from") {
             let start = f.attrs.first().map_or(f.span().start().line, |a| a.span().start().line);
             self.0.push(start.min(f.sig.span().start().line));
@@ -439,11 +408,7 @@ struct CloneFroms(Vec<usize>);
 
 impl<'ast> syn::visit::Visit<'ast> for CloneFroms {
     fn visit_item_impl(&mut self, i: &'ast syn::ItemImpl) {
-        let is_clone = i
-            .trait_
-            .as_ref()
-            .and_then(|(_, p, _)| p.segments.last())
-            .is_some_and(|s| s.ident == "Clone");
+        let is_clone = i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).is_some_and(|s| s.ident == "Clone");
         if is_clone {
             for item in &i.items {
                 if let syn::ImplItem::Fn(f) = item
@@ -482,9 +447,7 @@ pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
             })
             .collect();
         // Kütüphane kodunda ASCII olmayan ad varsa bu crate'e dokunulmaz.
-        let lib_odd = parsed.iter().any(|(f, _, a)| {
-            !test_file(&src, f) && a.items.iter().any(|i| !is_test_mod(i) && odd(&tokens(i)))
-        });
+        let lib_odd = parsed.iter().any(|(f, _, a)| !test_file(&src, f) && a.items.iter().any(|i| !is_test_mod(i) && odd(&tokens(i))));
         if lib_odd {
             continue;
         }
@@ -533,28 +496,17 @@ pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
                 continue;
             }
             let drop: HashSet<usize> = ranges.iter().flat_map(|&(a, b)| a..=b).collect();
-            let kept: Vec<&str> = text
-                .lines()
-                .enumerate()
-                .filter(|(i, _)| !drop.contains(&(i + 1)))
-                .map(|(_, l)| l)
-                .collect();
+            let kept: Vec<&str> = text.lines().enumerate().filter(|(i, _)| !drop.contains(&(i + 1))).map(|(_, l)| l).collect();
             let new = kept.join("\n") + "\n";
             if crate::uyum::non_ascii_ident(&new).is_some() {
                 continue; // eksik kaldıysa dokunma; port testleri kurmaz
             }
             let _ = fs::write(f, new);
-            out.push(format!(
-                "{} {}: ASCII olmayan adlı test kodundan {} satır çıkarıldı ({})",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                drop.len(),
-                {
-                    let mut v: Vec<&String> = names.iter().collect();
-                    v.sort();
-                    v.into_iter().cloned().collect::<Vec<_>>().join(", ")
-                }
-            ));
+            out.push(format!("{} {}: ASCII olmayan adlı test kodundan {} satır çıkarıldı ({})", c.name, f.strip_prefix(root).unwrap_or(f).display(), drop.len(), {
+                let mut v: Vec<&String> = names.iter().collect();
+                v.sort();
+                v.into_iter().cloned().collect::<Vec<_>>().join(", ")
+            }));
         }
     }
     out
@@ -563,15 +515,12 @@ pub(crate) fn strip_non_ascii_tests(root: &Path) -> Vec<String> {
 /// `src/tests.rs`, `src/tests/..` ya da `test.rs` gibi yalnız testlerin yaşadığı dosya.
 pub(crate) fn test_file(src: &Path, f: &Path) -> bool {
     let rel = f.strip_prefix(src).unwrap_or(f);
-    rel.components().any(|c| c.as_os_str() == "tests")
-        || matches!(rel.file_stem().and_then(|s| s.to_str()), Some("tests" | "test"))
+    rel.components().any(|c| c.as_os_str() == "tests") || matches!(rel.file_stem().and_then(|s| s.to_str()), Some("tests" | "test"))
 }
 
 fn is_test_mod(item: &syn::Item) -> bool {
     let syn::Item::Mod(m) = item else { return false };
-    m.attrs.iter().any(|a| {
-        quote::ToTokens::to_token_stream(a).to_string().replace(' ', "").contains("cfg(test)")
-    })
+    m.attrs.iter().any(|a| quote::ToTokens::to_token_stream(a).to_string().replace(' ', "").contains("cfg(test)"))
 }
 
 /// Test bölgesindeki öğeler: test dosyasının bütün öğeleri ya da `#[cfg(test)] mod {..}` içindekiler.
@@ -748,7 +697,10 @@ mod tests {
         let rep = gate_clone_from(&dir);
         let t = fs::read_to_string(dir.join("src/lib.rs")).unwrap();
         assert_eq!(rep.len(), 1);
-        assert!(t.contains("    #[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `clone_from` final; varsayılanı aynı sonucu verir\n    #[inline]\n    fn clone_from"), "{t}");
+        assert!(
+            t.contains("    #[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `clone_from` final; varsayılanı aynı sonucu verir\n    #[inline]\n    fn clone_from"),
+            "{t}"
+        );
         assert!(fs::read_to_string(dir.join("Cargo.toml")).unwrap().contains("rattle = []"));
         assert!(gate_clone_from(&dir).is_empty());
         let _ = fs::remove_dir_all(&dir);
@@ -822,7 +774,6 @@ pub(crate) fn drop_pretty_assertions(root: &Path) -> Vec<String> {
 }
 const NOT_RATTLE: &str = "#[cfg(not(feature = \"rattle\"))]";
 
-
 /// Rattle'da bulunmayan bir test bağımlılığını (`rand`, `rstest` gibi yalnız `dev-dependencies`'te olan) kullanan
 /// `#[cfg(test)]` modülleri Rattle derlemesinde kapatır: öznitelik `#[cfg(all(test, not(feature = "rattle")))]`
 /// olur. Rust'taki testler aynen çalışır; Rattle'ın test hedefi bu modüller olmadan derlenir. Kapanan bir test
@@ -842,7 +793,8 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
         let (enabled, _, _) = crate::port::default_features(&c.dir);
         // `use` satırları `drop_pretty_assertions`'ta kapandı; yolla çağrılmıyorsa modülü kapatmaya gerek yok.
         let by_path = |f: &PathBuf| {
-            fs::read_to_string(f).is_ok_and(|t| t.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("pretty_assertions::") && (l.contains('!') || l.contains("assert_str_eq"))))
+            fs::read_to_string(f)
+                .is_ok_and(|t| t.lines().any(|l| !l.trim_start().starts_with("//") && l.contains("pretty_assertions::") && (l.contains('!') || l.contains("assert_str_eq"))))
         };
         if !files.iter().any(by_path) {
             dev.remove("pretty_assertions");
@@ -885,31 +837,21 @@ pub(crate) fn gate_external_tests(root: &Path) -> Vec<String> {
             for &l in lines {
                 if let Some(line) = ls.get_mut(l - 1) {
                     if line.contains("#[cfg(test)]") {
-                        *line = line.replacen(
-                            "#[cfg(test)]",
-                            "#[cfg(all(test, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı",
-                            1,
-                        );
+                        *line = line.replacen("#[cfg(test)]", "#[cfg(all(test, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı", 1);
                     } else if let Some(a) = line.find("#[cfg(")
                         && let Some(b) = line.rfind(")]")
                         && b > a + 6
                     {
                         // `#[cfg(all(test, feature = "ascii"))]` gibi bileşik koşul (winnow).
                         let cond = line[a + 6..b].to_string();
-                        line.replace_range(
-                            a..b + 2,
-                            &format!("#[cfg(all({cond}, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı"),
-                        );
+                        line.replace_range(a..b + 2, &format!("#[cfg(all({cond}, not(feature = \"rattle\")))] // rattle-tr: Rattle'da olmayan test bağımlılığı"));
                     }
                 }
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
         }
         crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-        let mut names: Vec<String> = gated
-            .iter()
-            .map(|&i| format!("{}", mods[i].0.strip_prefix(root).unwrap_or(&mods[i].0).display()))
-            .collect();
+        let mut names: Vec<String> = gated.iter().map(|&i| format!("{}", mods[i].0.strip_prefix(root).unwrap_or(&mods[i].0).display())).collect();
         names.sort();
         names.dedup();
         out.push(format!(
@@ -966,27 +908,14 @@ fn item_off(item: &syn::Item, enabled: &[String]) -> bool {
         syn::Item::Type(i) => &i.attrs,
         _ => &[],
     };
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg")
-            && a.parse_args::<syn::Meta>().ok().and_then(|m| crate::cfg_value(&m, enabled)) == Some(false)
-    })
+    attrs.iter().any(|a| a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().ok().and_then(|m| crate::cfg_value(&m, enabled)) == Some(false))
 }
 
 fn live_text(items: &[syn::Item], enabled: &[String]) -> String {
-    items
-        .iter()
-        .filter(|i| !item_off(i, enabled))
-        .map(|i| quote::ToTokens::to_token_stream(i).to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+    items.iter().filter(|i| !item_off(i, enabled)).map(|i| quote::ToTokens::to_token_stream(i).to_string()).collect::<Vec<_>>().join("\n")
 }
 
-fn collect_test_mods(
-    file: &Path,
-    items: &[syn::Item],
-    enabled: &[String],
-    out: &mut Vec<(PathBuf, usize, String, String)>,
-) {
+fn collect_test_mods(file: &Path, items: &[syn::Item], enabled: &[String], out: &mut Vec<(PathBuf, usize, String, String)>) {
     for item in items {
         let syn::Item::Mod(m) = item else { continue };
         let test_attr = m.attrs.iter().find(|a| {
@@ -1056,11 +985,7 @@ pub(crate) fn word_hits<'a>(text: &'a str, name: &str) -> Vec<(&'a str, &'a str)
 fn mentions_crate(text: &str, name: &str) -> bool {
     word_hits(text, name).into_iter().any(|(before, after)| {
         let b = before.trim_end();
-        after.trim_start().starts_with("::")
-            || b.ends_with("use")
-            || b.ends_with("crate")
-            || b.ends_with("#[")
-            || (b.ends_with('[') && b[..b.len() - 1].trim_end().ends_with('#'))
+        after.trim_start().starts_with("::") || b.ends_with("use") || b.ends_with("crate") || b.ends_with("#[") || (b.ends_with('[') && b[..b.len() - 1].trim_end().ends_with('#'))
     })
 }
 
@@ -1101,11 +1026,7 @@ pub(crate) fn gate_arch_select(root: &Path) -> Vec<String> {
             let Some(new) = add_rattle_arm(f, &text) else { continue };
             let _ = fs::write(f, new);
             touched = true;
-            out.push(format!(
-                "{} {}: `cfg_select!` Rattle'da işlemci komutsuz yedek kolu seçer",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display()
-            ));
+            out.push(format!("{} {}: `cfg_select!` Rattle'da işlemci komutsuz yedek kolu seçer", c.name, f.strip_prefix(root).unwrap_or(f).display()));
         }
         if touched {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
@@ -1172,14 +1093,8 @@ fn add_rattle_arm(file: &Path, text: &str) -> Option<String> {
         let fb_open = open + 1 + fb + fb_open_rel;
         let Some(fb_close) = matching_brace(&result, fb_open) else { continue };
         let fallback = result[fb_open..=fb_close].to_string();
-        let indent: String = result[open + 1..]
-            .lines()
-            .nth(1)
-            .map(|l| l.chars().take_while(|c| c.is_whitespace()).collect())
-            .unwrap_or_else(|| "    ".into());
-        let arm = format!(
-            "\n{indent}// rattle-tr: Rattle işlemci komutlarını (SSE2/NEON) vermiyor; yedek kol seçilir.\n{indent}feature = \"rattle\" => {fallback}"
-        );
+        let indent: String = result[open + 1..].lines().nth(1).map(|l| l.chars().take_while(|c| c.is_whitespace()).collect()).unwrap_or_else(|| "    ".into());
+        let arm = format!("\n{indent}// rattle-tr: Rattle işlemci komutlarını (SSE2/NEON) vermiyor; yedek kol seçilir.\n{indent}feature = \"rattle\" => {fallback}");
         result.insert_str(open + 1, &arm);
         changed = true;
         from = close + arm.len();
@@ -1215,11 +1130,7 @@ pub(crate) fn expand_cfg_select(root: &Path) -> Vec<String> {
             }
             if n > 0 {
                 let _ = fs::write(f, &text);
-                out.push(format!(
-                    "{} {}: {n} `cfg_select!`/`cfg_if!` düz `cfg` öğelerine açıldı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} `cfg_select!`/`cfg_if!` düz `cfg` öğelerine açıldı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
     }
@@ -1456,8 +1367,7 @@ fn rattle_only_twins(text: &str) -> String {
     let marks: Vec<usize> = ls
         .iter()
         .enumerate()
-        .filter(|(_, l)| l.contains("rattle-tr: Rattle'da `") && l.contains("yalnız referans biçimiyle var")
-            || l.contains("rattle-tr: Rattle `dyn` tipi için impl istemiyor"))
+        .filter(|(_, l)| l.contains("rattle-tr: Rattle'da `") && l.contains("yalnız referans biçimiyle var") || l.contains("rattle-tr: Rattle `dyn` tipi için impl istemiyor"))
         .map(|(i, _)| i)
         .collect();
     for k in marks {
@@ -1514,14 +1424,16 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                     let (_, path, _) = im.trait_.as_ref()?;
                     let syn::Type::Path(tp) = &*im.self_ty else { return None };
                     let id = tp.path.get_ident()?;
-                    im.generics
-                        .type_params()
-                        .any(|g| g.ident == *id)
-                        .then(|| path.segments.last().map(|s| s.ident.to_string()))
-                        .flatten()
+                    im.generics.type_params().any(|g| g.ident == *id).then(|| path.segments.last().map(|s| s.ident.to_string())).flatten()
                 })
                 .collect();
-            let by_ref: HashSet<String> = ast.items.iter().filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None }).filter(|i| matches!(*i.self_ty, syn::Type::Reference(_))).map(|i| impl_key(i, true)).collect();
+            let by_ref: HashSet<String> = ast
+                .items
+                .iter()
+                .filter_map(|i| if let syn::Item::Impl(i) = i { Some(i) } else { None })
+                .filter(|i| matches!(*i.self_ty, syn::Type::Reference(_)))
+                .map(|i| impl_key(i, true))
+                .collect();
             let lines: Vec<&str> = text.lines().collect();
             let mut ls: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
             let mut n = 0;
@@ -1534,7 +1446,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                     let head = &head[..head.find('{').unwrap_or(head.len())];
                     let tr_name = head
                         .rfind(" for dyn")
-                        .and_then(|p| head[..p].split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty() && w.chars().next().is_some_and(|c| c.is_uppercase())).last());
+                        .and_then(|p| head[..p].split(|c: char| !(c.is_alphanumeric() || c == '_')).rfind(|w| !w.is_empty() && w.chars().next().is_some_and(|c| c.is_uppercase())));
                     if let Some(name) = tr_name
                         && blanket.contains(name)
                     {
@@ -1550,9 +1462,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
                     }
                 }
                 // `impl PartialEq<Str> for &'_ OsStr` zaten yazılmışsa ikiz onunla aynı olur (clap_builder): yalnız kapanır.
-                if ty != "dyn"
-                    && syn::parse_str::<syn::ItemImpl>(&block.join("\n")).is_ok_and(|i| by_ref.contains(&impl_key(&i, false)))
-                {
+                if ty != "dyn" && syn::parse_str::<syn::ItemImpl>(&block.join("\n")).is_ok_and(|i| by_ref.contains(&impl_key(&i, false))) {
                     let indent: String = lines[start - 1].chars().take_while(|c| c.is_whitespace()).collect();
                     let mut new = vec![format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]")];
                     new.extend(block);
@@ -1577,11 +1487,7 @@ fn unsized_impls_in(dir: &Path, root: &Path, dyn_mode: bool) -> Vec<String> {
             if n > 0 {
                 let _ = fs::write(f, ls.join("\n") + "\n");
                 touched = true;
-                out.push(format!(
-                    "{} {}: {n} `impl .. for OsStr/Path/CStr/dyn ..` Rattle'da referans biçimi için yazıldı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} `impl .. for OsStr/Path/CStr/dyn ..` Rattle'da referans biçimi için yazıldı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
         if touched {
@@ -1619,23 +1525,21 @@ impl<'ast> syn::visit::Visit<'ast> for UnsizedImpls {
             self.0.push((start, i.span().end().line, "dyn".to_string()));
             return;
         }
-        if i.trait_.is_some() && !crate::uyum::off_in_rattle(&i.attrs) {
-            if let syn::Type::Path(tp) = &*i.self_ty
-                && tp.qself.is_none()
-                && let Some(last) = tp.path.segments.last()
-                && ["OsStr", "Path", "CStr"].contains(&last.ident.to_string().as_str())
-                && last.arguments.is_empty()
-            {
-                let body: String = i.items.iter().map(|it| quote::ToTokens::to_token_stream(it).to_string()).collect();
-                // `Self ::` dışında `Self` geçmesin.
-                let value_self = crate::ayikla::word_hits(&body, "Self")
-                    .into_iter()
-                    .any(|(_, after)| !after.trim_start().starts_with("::"));
-                if !value_self {
-                    let start = i.attrs.first().map_or(i.span().start().line, |a| a.span().start().line);
-                    let start = start.min(i.impl_token.span.start().line);
-                    self.0.push((start, i.span().end().line, quote::ToTokens::to_token_stream(&tp.path).to_string().replace(' ', "")));
-                }
+        if i.trait_.is_some()
+            && !crate::uyum::off_in_rattle(&i.attrs)
+            && let syn::Type::Path(tp) = &*i.self_ty
+            && tp.qself.is_none()
+            && let Some(last) = tp.path.segments.last()
+            && ["OsStr", "Path", "CStr"].contains(&last.ident.to_string().as_str())
+            && last.arguments.is_empty()
+        {
+            let body: String = i.items.iter().map(|it| quote::ToTokens::to_token_stream(it).to_string()).collect();
+            // `Self ::` dışında `Self` geçmesin.
+            let value_self = crate::ayikla::word_hits(&body, "Self").into_iter().any(|(_, after)| !after.trim_start().starts_with("::"));
+            if !value_self {
+                let start = i.attrs.first().map_or(i.span().start().line, |a| a.span().start().line);
+                let start = start.min(i.impl_token.span.start().line);
+                self.0.push((start, i.span().end().line, quote::ToTokens::to_token_stream(&tp.path).to_string().replace(' ', "")));
             }
         }
     }
@@ -1681,11 +1585,7 @@ fn dyn_ref_impl(block: &[String]) -> Option<Vec<String>> {
     let h = format!("{}impl{generics} for &'r2r ({obj}){}", &head[..at], &head[end..]);
     let body = body.replace("(self,", "(*self,").replace("(self)", "(*self)");
     // Gövdesi yalnız `self` olan yöntem (`fn as_dyn_error(&self) -> &dyn Error { self }`): değer `*self`.
-    let body: String = body
-        .lines()
-        .map(|l| if l.trim() == "self" { l.replace("self", "*self") } else { l.to_string() })
-        .collect::<Vec<_>>()
-        .join("\n");
+    let body: String = body.lines().map(|l| if l.trim() == "self" { l.replace("self", "*self") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
     Some(format!("{h}{body}").lines().map(String::from).collect())
 }
 
@@ -1704,17 +1604,13 @@ pub(crate) fn type_self_casts(root: &Path) -> Vec<String> {
             let mut t = text.clone();
             let mut n = 0;
             for (from, to) in [("self as *mut _", "self as *mut Self"), ("self as *const _", "self as *const Self")] {
-                let hits = word_hits(&t, "self")
-                    .into_iter()
-                    .filter(|(_, after)| after.starts_with(&from[4..]))
-                    .count();
+                let hits = word_hits(&t, "self").into_iter().filter(|(_, after)| after.starts_with(&from[4..])).count();
                 if hits > 0 {
                     // Yalnız tam `self` sözcüğü (`myself as *mut _` değil).
                     let mut res = String::with_capacity(t.len());
                     let mut rest = t.as_str();
                     while let Some(i) = rest.find(from) {
-                        let ok = rest[..i].chars().next_back().is_none_or(|ch| !is_ident_char(ch))
-                            && rest[i + from.len()..].chars().next().is_none_or(|ch| !is_ident_char(ch));
+                        let ok = rest[..i].chars().next_back().is_none_or(|ch| !is_ident_char(ch)) && rest[i + from.len()..].chars().next().is_none_or(|ch| !is_ident_char(ch));
                         res.push_str(&rest[..i]);
                         res.push_str(if ok { to } else { from });
                         n += ok as usize;
@@ -1726,11 +1622,7 @@ pub(crate) fn type_self_casts(root: &Path) -> Vec<String> {
             }
             if n > 0 {
                 let _ = fs::write(f, t);
-                out.push(format!(
-                    "{} {}: {n} `self as *mut _` hedefi `Self` yazıldı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} `self as *mut _` hedefi `Self` yazıldı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
     }
@@ -1795,21 +1687,14 @@ pub(crate) fn force_soft_backends(root: &Path) -> Vec<String> {
         }
         if places > 0 {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
-            out.push(format!(
-                "{}: Rattle'da yazılım yolu seçili ({}; {places} yer)",
-                c.name,
-                cfgs.join(", ")
-            ));
+            out.push(format!("{}: Rattle'da yazılım yolu seçili ({}; {places} yer)", c.name, cfgs.join(", ")));
         }
     }
     out
 }
 
 const READ_MOD: &str = "__r2r_oku";
-const INTS: [(&str, usize); 10] = [
-    ("u16", 2), ("u32", 4), ("u64", 8), ("u128", 16), ("usize", 8),
-    ("i16", 2), ("i32", 4), ("i64", 8), ("i128", 16), ("isize", 8),
-];
+const INTS: [(&str, usize); 10] = [("u16", 2), ("u32", 4), ("u64", 8), ("u128", 16), ("usize", 8), ("i16", 2), ("i32", 4), ("i64", 8), ("i128", 16), ("isize", 8)];
 
 /// Bayt diliminden ham işaretçiyle hizasız tamsayı okuma (`b.as_ptr().add(o).cast::<u64>().read_unaligned()`,
 /// `ptr::read_unaligned(b.as_ptr().add(o) as *const u64)`): Rattle ham işaretçiyi kanıtsız bırakıyor ve kanıtlı
@@ -1841,15 +1726,14 @@ pub(crate) fn safe_unaligned_reads(root: &Path) -> Vec<String> {
                 continue;
             }
             let starts = line_starts(&text);
-            let mut edits: Vec<(usize, usize, String)> = v
-                .0
-                .iter()
-                .filter_map(|(s, e, ty, base, off)| {
-                    let a = byte_at(&text, &starts, *s)?;
-                    let b = byte_at(&text, &starts, *e)?;
-                    Some((a, b, format!("crate::{READ_MOD}::{ty}_ne(&({base})[..], {off})")))
-                })
-                .collect();
+            let mut edits: Vec<(usize, usize, String)> =
+                v.0.iter()
+                    .filter_map(|(s, e, ty, base, off)| {
+                        let a = byte_at(&text, &starts, *s)?;
+                        let b = byte_at(&text, &starts, *e)?;
+                        Some((a, b, format!("crate::{READ_MOD}::{ty}_ne(&({base})[..], {off})")))
+                    })
+                    .collect();
             edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
             let mut t = text.clone();
             for (a, b, new) in &edits {
@@ -1863,12 +1747,7 @@ pub(crate) fn safe_unaligned_reads(root: &Path) -> Vec<String> {
                 }
             }
             let _ = fs::write(f, t);
-            out.push(format!(
-                "{} {}: {} ham hizasız okuma Rattle'da denetimli dilim okuması",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                edits.len()
-            ));
+            out.push(format!("{} {}: {} ham hizasız okuma Rattle'da denetimli dilim okuması", c.name, f.strip_prefix(root).unwrap_or(f).display(), edits.len()));
         }
         if used.is_empty() {
             continue;
@@ -1907,7 +1786,8 @@ fn base_offset(e: &syn::Expr) -> Option<(String, String)> {
     if m.method == "as_ptr" && m.args.is_empty() {
         return Some((tok(&*m.receiver), "0".into()));
     }
-    if m.method == "add" && m.args.len() == 1
+    if m.method == "add"
+        && m.args.len() == 1
         && let syn::Expr::MethodCall(inner) = &*m.receiver
         && inner.method == "as_ptr"
         && inner.args.is_empty()
@@ -1943,10 +1823,7 @@ impl<'ast> syn::visit::Visit<'ast> for UnalignedReads {
                 }
             }
             // `ptr::read_unaligned(p as *const T)`
-            syn::Expr::Call(c)
-                if c.args.len() == 1
-                    && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "read_unaligned")) =>
-            {
+            syn::Expr::Call(c) if c.args.len() == 1 && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "read_unaligned")) => {
                 match &c.args[0] {
                     syn::Expr::Cast(cast) => match &*cast.ty {
                         syn::Type::Ptr(p) => int_ty(&p.elem).zip(base_offset(&cast.expr)),
@@ -2029,23 +1906,15 @@ pub(crate) fn ref_casts(root: &Path) -> Vec<String> {
                 continue;
             }
             let starts = line_starts(&text);
-            let mut edits: Vec<(usize, usize, String)> = v
-                .0
-                .iter()
-                .filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone())))
-                .collect();
+            let mut edits: Vec<(usize, usize, String)> =
+                v.0.iter().filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone()))).collect();
             edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
             let mut t = text.clone();
             for (a, b, new) in &edits {
                 t.replace_range(*a..*b, new);
             }
             let _ = fs::write(f, t);
-            out.push(format!(
-                "{} {}: {} `&x as *const _` → `ptr::from_ref(&x)`",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                edits.len()
-            ));
+            out.push(format!("{} {}: {} `&x as *const _` → `ptr::from_ref(&x)`", c.name, f.strip_prefix(root).unwrap_or(f).display(), edits.len()));
         }
     }
     out
@@ -2109,12 +1978,7 @@ pub(crate) fn gate_unwind_tests(root: &Path) -> Vec<String> {
             }
             let _ = fs::write(f, ls.join("\n") + "\n");
             touched = true;
-            out.push(format!(
-                "{} {}: {} panik sonrasını sınayan test Rattle'da kapalı",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                v.0.len()
-            ));
+            out.push(format!("{} {}: {} panik sonrasını sınayan test Rattle'da kapalı", c.name, f.strip_prefix(root).unwrap_or(f).display(), v.0.len()));
         }
         if touched {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
@@ -2155,7 +2019,6 @@ impl<'ast> syn::visit::Visit<'ast> for UnwindTests {
     }
 }
 
-
 /// Dilim işaretçisi dönüşümü (`let p = ptr::from_mut(s) as *mut [U]; .. &mut *p`, `&*(s as *const [T] as *const [U])`):
 /// Rattle boyutsuz tipe ham işaretçiyi reddediyor. Aynı dilim `slice::from_raw_parts(_mut)(s.as_(mut_)ptr().cast::<U>(),
 /// s.len())` ile yapılır: yalnız boyutlu işaretçi (getrandom'ın `MaybeUninit<u8>` görünümleri). Rust'ta anlam aynı.
@@ -2179,11 +2042,8 @@ pub(crate) fn slice_ptr_casts(root: &Path) -> Vec<String> {
                 continue;
             }
             let starts = line_starts(&text);
-            let mut edits: Vec<(usize, usize, String)> = v
-                .edits
-                .iter()
-                .filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone())))
-                .collect();
+            let mut edits: Vec<(usize, usize, String)> =
+                v.edits.iter().filter_map(|(s, e, new)| Some((byte_at(&text, &starts, *s)?, byte_at(&text, &starts, *e)?, new.clone()))).collect();
             edits.sort_by_key(|(a, _, _)| std::cmp::Reverse(*a));
             let mut t = text.clone();
             for (a, b, new) in &edits {
@@ -2214,8 +2074,7 @@ fn slice_source(e: &syn::Expr) -> Option<String> {
     let tok = |x: &dyn quote::ToTokens| quote::ToTokens::to_token_stream(x).to_string();
     match e {
         syn::Expr::Call(c)
-            if c.args.len() == 1
-                && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "from_mut" || s.ident == "from_ref")) =>
+            if c.args.len() == 1 && matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "from_mut" || s.ident == "from_ref")) =>
         {
             Some(tok(&c.args[0]))
         }
@@ -2340,7 +2199,13 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
         let old: Vec<(PathBuf, String)> = files.into_iter().filter_map(|f| fs::read_to_string(&f).ok().map(|t| (f, t))).collect();
         let vector = old.iter().any(|(_, t)| writes_vectors(t));
         let pin = |whole: bool| -> Vec<(&PathBuf, String, usize)> {
-            old.iter().map(|(f, t)| { let (new, n) = pin_env_text(t, whole); (f, new, n) }).filter(|x| x.2 > 0).collect()
+            old.iter()
+                .map(|(f, t)| {
+                    let (new, n) = pin_env_text(t, whole);
+                    (f, new, n)
+                })
+                .filter(|x| x.2 > 0)
+                .collect()
         };
         let write = |v: &[(&PathBuf, String, usize)]| v.iter().for_each(|(f, t, _)| drop(fs::write(f, t)));
         let mut done = pin(false);
@@ -2361,11 +2226,7 @@ pub(crate) fn pin_target_env(root: &Path) -> Vec<String> {
             }
         }
         for (f, _, n) in &done {
-            out.push(format!(
-                "{} {}: {n} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display()
-            ));
+            out.push(format!("{} {}: {n} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)", c.name, f.strip_prefix(root).unwrap_or(f).display()));
         }
     }
     out
@@ -2444,9 +2305,9 @@ pub(crate) fn drop_doc_includes(root: &Path) -> Vec<String> {
                 .lines()
                 .filter(|l| {
                     let t = l.trim().replace(' ', "");
-                    let doc = (t.starts_with("#![doc=include_str!(") || t.starts_with("#[doc=include_str!(")
-                        || (t.starts_with("#![cfg_attr(") && t.contains(",doc=include_str!(")))
-                        && t.ends_with(")]");
+                    let doc =
+                        (t.starts_with("#![doc=include_str!(") || t.starts_with("#[doc=include_str!(") || (t.starts_with("#![cfg_attr(") && t.contains(",doc=include_str!(")))
+                            && t.ends_with(")]");
                     if doc {
                         n += 1;
                     }
@@ -2455,11 +2316,7 @@ pub(crate) fn drop_doc_includes(root: &Path) -> Vec<String> {
                 .collect();
             if n > 0 {
                 fs::write(f, kept.join("\n") + "\n").ok();
-                out.push(format!(
-                    "{} {}: {n} `include_str!` belge özniteliği kaldırıldı (Rattle'da `include_str!` yok)",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} `include_str!` belge özniteliği kaldırıldı (Rattle'da `include_str!` yok)", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
     }
@@ -2512,11 +2369,7 @@ pub(crate) fn qualify_thread_locals(root: &Path) -> Vec<String> {
                 nt.replace_range(a..b, &body);
             }
             fs::write(f, nt).ok();
-            out.push(format!(
-                "{} {}: {n} fonksiyon içi `thread_local!` yerel içe aktarmaları tam yolla yazıldı",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display()
-            ));
+            out.push(format!("{} {}: {n} fonksiyon içi `thread_local!` yerel içe aktarmaları tam yolla yazıldı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
         }
     }
     out
@@ -2632,11 +2485,7 @@ pub(crate) fn gate_proc_macro_reexports(root: &Path) -> Vec<String> {
             if n > 0 {
                 fs::write(f, ls.join("\n") + "\n").ok();
                 touched = true;
-                out.push(format!(
-                    "{} {}: {n} proc makro yeniden ihracı Rattle derlemesinde kapalı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} proc makro yeniden ihracı Rattle derlemesinde kapalı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
         if touched {
@@ -2659,24 +2508,20 @@ pub(crate) fn proc_macro_deps(dir: &Path) -> Vec<String> {
     };
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(&o.stdout) else { return vec![] };
     let Some(pkgs) = v.get("packages").and_then(|p| p.as_array()) else { return vec![] };
-    let own = pkgs.iter().find(|p| {
-        p.get("manifest_path").and_then(|m| m.as_str()).is_some_and(|m| Path::new(m) == dir.join("Cargo.toml"))
-    });
+    let own = pkgs.iter().find(|p| p.get("manifest_path").and_then(|m| m.as_str()).is_some_and(|m| Path::new(m) == dir.join("Cargo.toml")));
     let Some(own) = own else { return vec![] };
-    let dep_names: HashSet<String> = own
-        .get("dependencies")
-        .and_then(|d| d.as_array())
-        .map(|a| a.iter().filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(String::from)).collect())
-        .unwrap_or_default();
+    let dep_names: HashSet<String> =
+        own.get("dependencies").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|d| d.get("name").and_then(|n| n.as_str()).map(String::from)).collect()).unwrap_or_default();
     let mut out = vec![];
     for p in pkgs {
         let Some(name) = p.get("name").and_then(|n| n.as_str()) else { continue };
         if !dep_names.contains(name) {
             continue;
         }
-        let is_pm = p.get("targets").and_then(|t| t.as_array()).is_some_and(|ts| {
-            ts.iter().any(|t| t.get("kind").and_then(|k| k.as_array()).is_some_and(|k| k.iter().any(|x| x == "proc-macro")))
-        });
+        let is_pm = p
+            .get("targets")
+            .and_then(|t| t.as_array())
+            .is_some_and(|ts| ts.iter().any(|t| t.get("kind").and_then(|k| k.as_array()).is_some_and(|k| k.iter().any(|x| x == "proc-macro"))));
         if is_pm {
             out.push(name.replace('-', "_"));
         }
@@ -2697,11 +2542,8 @@ pub(crate) fn fn_addr_casts(root: &Path) -> Vec<String> {
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let mut fns: HashSet<String> = HashSet::new();
-        let texts: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !crate::is_shell(&f.display().to_string()))
-            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-            .collect();
+        let texts: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !crate::is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
         for (_, t) in &texts {
             for l in t.lines() {
                 let l = l.trim_start();
@@ -2733,9 +2575,7 @@ pub(crate) fn fn_addr_casts(root: &Path) -> Vec<String> {
                     let h = val.trim().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
                     new.push(format!("{indent}#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]"));
                     new.push(l.to_string());
-                    new.push(format!(
-                        "{indent}// rattle-tr: Rattle'da fonksiyon sayıya çevrilemez; adres yerine yoldan türeyen sabit (yalnız sayı olarak kullanılıyor)."
-                    ));
+                    new.push(format!("{indent}// rattle-tr: Rattle'da fonksiyon sayıya çevrilemez; adres yerine yoldan türeyen sabit (yalnız sayı olarak kullanılıyor)."));
                     new.push(format!("{indent}#[cfg(all(feature = \"rattle\", not(r2r_rustc)))]"));
                     new.push(format!("{indent}let {}: usize = {:#x}u64 as usize;", name.trim(), h));
                     n += 1;
@@ -2747,11 +2587,7 @@ pub(crate) fn fn_addr_casts(root: &Path) -> Vec<String> {
             if n > 0 {
                 fs::write(f, new.join("\n") + "\n").ok();
                 touched = true;
-                out.push(format!(
-                    "{} {}: {n} fonksiyon adresinin sayıya çevrilmesi Rattle'da sabit sayı",
-                    c.name,
-                    f.strip_prefix(root).unwrap_or(f).display()
-                ));
+                out.push(format!("{} {}: {n} fonksiyon adresinin sayıya çevrilmesi Rattle'da sabit sayı", c.name, f.strip_prefix(root).unwrap_or(f).display()));
             }
         }
         if touched {
@@ -2774,11 +2610,8 @@ pub(crate) fn byte_slice_ptrs(root: &Path) -> Vec<String> {
     for c in &crates {
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
-        let before: Vec<(PathBuf, String)> = files
-            .iter()
-            .filter(|f| !crate::is_shell(&f.display().to_string()))
-            .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-            .collect();
+        let before: Vec<(PathBuf, String)> =
+            files.iter().filter(|f| !crate::is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
         if !before.iter().any(|(_, t)| t.contains("NonNull<[u8]>")) {
             continue;
         }
@@ -2899,8 +2732,7 @@ pub(crate) fn gate_arch_uses(root: &Path) -> Vec<String> {
     fn is_arch(t: &syn::UseTree) -> bool {
         let syn::UseTree::Path(p) = t else { return false };
         let root = p.ident.to_string();
-        (root == "core" || root == "std")
-            && matches!(&*p.tree, syn::UseTree::Path(q) if q.ident == "arch")
+        (root == "core" || root == "std") && matches!(&*p.tree, syn::UseTree::Path(q) if q.ident == "arch")
     }
     fn start(attrs: &[syn::Attribute], span: proc_macro2::Span) -> usize {
         attrs.first().map_or(span.start().line, |a| a.span().start().line).min(span.start().line)
@@ -3020,30 +2852,30 @@ fn fix_compile_error_strings_inner_for_test(args: &str) -> Option<String> {
 }
 
 fn fixed_ce(args: &str) -> Option<String> {
-        let a = args.trim();
-        if syn::parse_str::<syn::LitStr>(a).is_ok() || !a.starts_with('"') || !a.ends_with('"') || a.len() < 2 {
-            return None;
-        }
-        let inner = &a[1..a.len() - 1];
-        let mut s = String::new();
-        let mut chars = inner.chars().peekable();
-        let mut prev_bs = false;
-        while let Some(ch) = chars.next() {
-            if ch == '\\' && !prev_bs && chars.peek() == Some(&'\n') {
+    let a = args.trim();
+    if syn::parse_str::<syn::LitStr>(a).is_ok() || !a.starts_with('"') || !a.ends_with('"') || a.len() < 2 {
+        return None;
+    }
+    let inner = &a[1..a.len() - 1];
+    let mut s = String::new();
+    let mut chars = inner.chars().peekable();
+    let mut prev_bs = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && !prev_bs && chars.peek() == Some(&'\n') {
+            chars.next();
+            while chars.peek().is_some_and(|c| c.is_whitespace()) {
                 chars.next();
-                while chars.peek().is_some_and(|c| c.is_whitespace()) {
-                    chars.next();
-                }
-                continue;
             }
-            if ch == '"' && !prev_bs {
-                s.push('\\');
-            }
-            prev_bs = ch == '\\' && !prev_bs;
-            s.push(ch);
+            continue;
         }
-        let lit = format!("\"{s}\"");
-        syn::parse_str::<syn::LitStr>(&lit).ok().map(|_| lit)
+        if ch == '"' && !prev_bs {
+            s.push('\\');
+        }
+        prev_bs = ch == '\\' && !prev_bs;
+        s.push(ch);
+    }
+    let lit = format!("\"{s}\"");
+    syn::parse_str::<syn::LitStr>(&lit).ok().map(|_| lit)
 }
 
 pub(crate) fn fix_compile_error_strings(root: &Path) -> Vec<String> {
@@ -3247,13 +3079,7 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
             let mut kinds: Vec<&str> = h.1.iter().map(|(_, w)| w.as_str()).collect();
             kinds.sort();
             kinds.dedup();
-            out.push(format!(
-                "{} {}: {} final yöntem yazımı Rattle derlemesinde kapalı ({})",
-                c.name,
-                f.strip_prefix(root).unwrap_or(f).display(),
-                h.1.len(),
-                kinds.join(", ")
-            ));
+            out.push(format!("{} {}: {} final yöntem yazımı Rattle derlemesinde kapalı ({})", c.name, f.strip_prefix(root).unwrap_or(f).display(), h.1.len(), kinds.join(", ")));
         }
         if touched {
             crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));

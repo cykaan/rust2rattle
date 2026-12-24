@@ -1,0 +1,3 @@
+# Uzun imzalar ve üretilen metinler satır satır bölünmesin.
+max_width = 180
+use_small_heuristics = "Max"

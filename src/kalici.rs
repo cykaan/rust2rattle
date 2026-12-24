@@ -42,11 +42,7 @@ fn rewrite(before: &Texts, li: usize, at: &[(usize, (usize, usize))], new: &str,
 }
 
 fn all_calls(texts: &Texts, path: &str, bare: bool) -> Vec<(usize, (usize, usize))> {
-    texts
-        .iter()
-        .enumerate()
-        .flat_map(|(i, (_, t))| calls(t, path, bare).into_iter().map(move |r| (i, r)))
-        .collect()
+    texts.iter().enumerate().flat_map(|(i, (_, t))| calls(t, path, bare).into_iter().map(move |r| (i, r))).collect()
 }
 
 pub(crate) const RUST: &str = "#[cfg(any(not(feature = \"rattle\"), r2r_rustc))]";
@@ -138,17 +134,19 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
                     })
                     .collect();
                 // Rattle biçimi önce Rust'ta denenir (tip ve ömür), sonra yalnız Rattle'a bırakılır.
-                !dynamic.is_empty() && {
-                    rewrite(&before, li, &dynamic, "__r2r_leak!", &leak_macro(&[("", LEAK)]));
-                    ok() && {
-                        let arms = [(RUST, "($e:expr) => { Box::leak($e) };"), (RATTLE, LEAK)];
-                        rewrite(&before, li, &dynamic, "__r2r_leak!", &leak_macro(&arms));
-                        ok()
+                !dynamic.is_empty()
+                    && {
+                        rewrite(&before, li, &dynamic, "__r2r_leak!", &leak_macro(&[("", LEAK)]));
+                        ok() && {
+                            let arms = [(RUST, "($e:expr) => { Box::leak($e) };"), (RATTLE, LEAK)];
+                            rewrite(&before, li, &dynamic, "__r2r_leak!", &leak_macro(&arms));
+                            ok()
+                        }
                     }
-                } && {
-                    out.push(format!("{}: `dyn` kutusuna uygulanan {} `Box::leak` Rattle'da çift kutuyla", c.name, dynamic.len()));
-                    true
-                }
+                    && {
+                        out.push(format!("{}: `dyn` kutusuna uygulanan {} `Box::leak` Rattle'da çift kutuyla", c.name, dynamic.len()));
+                        true
+                    }
             } else {
                 rewrite(&before, li, &at, "crate::__r2r_yer::caller", LOCATION_MOD);
                 crate::kuresel::ensure_std_for_rattle(&lib);
@@ -183,11 +181,7 @@ mod tests {
     #[test]
     fn yer_tablosu_ayni_basvuruyu_verir() {
         let i = super::LOCATION_MOD.find("static YERLER").unwrap();
-        let body = super::LOCATION_MOD[i..]
-            .trim_end()
-            .trim_end_matches('}')
-            .replace(super::RATTLE, "")
-            .replace("let yer = Location::caller()", "let yer = *Location::caller()");
+        let body = super::LOCATION_MOD[i..].trim_end().trim_end_matches('}').replace(super::RATTLE, "").replace("let yer = Location::caller()", "let yer = *Location::caller()");
         let src = format!(
             "use std::{{collections::BTreeMap, panic::Location, sync::Mutex}};\n{body}\n\
              #[track_caller] fn loc() -> &'static Location<'static> {{ caller() }}\n\

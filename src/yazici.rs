@@ -80,7 +80,17 @@ fn writer(i: &syn::ItemImpl, serde: &str) -> Option<(String, String, usize)> {
     if r.mutability.is_none() || i.generics.lifetimes().any(|l| Some(&l.lifetime) != r.lifetime.as_ref()) || i.generics.type_params().next().is_none() {
         return None;
     }
-    let ty = |name: &str| i.items.iter().find_map(|x| if let syn::ImplItem::Type(t) = x && t.ident == name { Some(toks(&t.ty)) } else { None });
+    let ty = |name: &str| {
+        i.items.iter().find_map(|x| {
+            if let syn::ImplItem::Type(t) = x
+                && t.ident == name
+            {
+                Some(toks(&t.ty))
+            } else {
+                None
+            }
+        })
+    };
     let (ok, err) = (ty("Ok")?, ty("Error")?);
     let params: Vec<String> = i.generics.params.iter().filter(|p| !matches!(p, syn::GenericParam::Lifetime(_))).map(toks).collect();
     let whole: String = i.generics.where_clause.iter().flat_map(|w| &w.predicates).map(|p| format!("{}, ", toks(p))).collect();
@@ -120,6 +130,9 @@ mod tests {
         for f in ["fn to<S>(value: &T, mut ser: S) -> R { value.serialize(&mut ser) }", "fn to(w: W) -> R { let mut ser = Other::new(w); value.serialize(&mut ser) }"] {
             assert!(convert(&format!("{IMPL}{f}"), "::serde").is_none());
         }
-        assert!(convert("impl Serializer for &mut Plain { type Ok = (); type Error = E; } fn to(w: W) -> R { let mut ser = Plain::new(w); value.serialize(&mut ser) }", "::serde").is_none());
+        assert!(
+            convert("impl Serializer for &mut Plain { type Ok = (); type Error = E; } fn to(w: W) -> R { let mut ser = Plain::new(w); value.serialize(&mut ser) }", "::serde")
+                .is_none()
+        );
     }
 }

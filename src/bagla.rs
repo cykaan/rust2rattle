@@ -14,10 +14,7 @@ use quote::{ToTokens, format_ident, quote};
 
 pub(crate) const FEATURE: &str = "r2r-bag";
 
-const LEAVES: &[&str] = &[
-    "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool", "char", "String", "PathBuf",
-    "OsString", "Duration",
-];
+const LEAVES: &[&str] = &["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool", "char", "String", "PathBuf", "OsString", "Duration"];
 
 /// Bir crate'in bağlanan kapılarının ortak durumu.
 struct Scope<'a> {
@@ -40,12 +37,9 @@ struct Scope<'a> {
 fn arg(p: &syn::PathSegment) -> Option<Vec<syn::Type>> {
     match &p.arguments {
         syn::PathArguments::None => Some(vec![]),
-        syn::PathArguments::AngleBracketed(a) => a
-            .args
-            .iter()
-            .filter(|g| !matches!(g, syn::GenericArgument::Lifetime(_)))
-            .map(|g| if let syn::GenericArgument::Type(t) = g { Some(t.clone()) } else { None })
-            .collect(),
+        syn::PathArguments::AngleBracketed(a) => {
+            a.args.iter().filter(|g| !matches!(g, syn::GenericArgument::Lifetime(_))).map(|g| if let syn::GenericArgument::Type(t) = g { Some(t.clone()) } else { None }).collect()
+        }
         syn::PathArguments::Parenthesized(_) => None,
     }
 }
@@ -113,13 +107,10 @@ impl Scope<'_> {
         let (types, text) = match &item {
             syn::Item::Struct(s) if s.generics.params.is_empty() => {
                 let types: Vec<syn::Type> = s.fields.iter().map(|f| f.ty.clone()).collect();
-                let names: Vec<String> =
-                    s.fields.iter().enumerate().map(|(n, f)| f.ident.as_ref().map_or(n.to_string(), |i| i.to_string())).collect();
+                let names: Vec<String> = s.fields.iter().enumerate().map(|(n, f)| f.ident.as_ref().map_or(n.to_string(), |i| i.to_string())).collect();
                 (types, record(name, &names))
             }
-            syn::Item::Enum(e) if e.generics.params.is_empty() => {
-                (e.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty.clone())).collect(), variants(e))
-            }
+            syn::Item::Enum(e) if e.generics.params.is_empty() => (e.variants.iter().flat_map(|v| v.fields.iter().map(|f| f.ty.clone())).collect(), variants(e)),
             _ => return Some(false),
         };
         if !types.iter().all(|t| self.owned(t, depth + 1)) {
@@ -148,8 +139,7 @@ fn variants(e: &syn::ItemEnum) -> String {
     let name = e.ident.to_string();
     let (mut write, mut read) = (String::new(), String::new());
     for (n, v) in e.variants.iter().enumerate() {
-        let fields: Vec<String> =
-            v.fields.iter().enumerate().map(|(n, f)| f.ident.as_ref().map_or(n.to_string(), |i| i.to_string())).collect();
+        let fields: Vec<String> = v.fields.iter().enumerate().map(|(n, f)| f.ident.as_ref().map_or(n.to_string(), |i| i.to_string())).collect();
         let bind: String = fields.iter().enumerate().map(|(n, f)| format!("{f}: x{n},")).collect();
         let each: String = (0..fields.len()).map(|n| format!("crate::r2r_bag::Yaz::yaz(x{n}, o);")).collect();
         let take: String = fields.iter().map(|f| format!("{f}: crate::r2r_bag::Oku::oku(b, i),")).collect();
@@ -157,11 +147,7 @@ fn variants(e: &syn::ItemEnum) -> String {
         write += &format!("{name}::{id} {{ {bind} }} => {{ crate::r2r_bag::Yaz::yaz(&{n}u32, o); {each} }}");
         read += &format!("{n}u32 => {name}::{id} {{ {take} }},");
     }
-    implement(
-        &name,
-        &format!("match self {{ {write} }}"),
-        &format!("match <u32 as crate::r2r_bag::Oku>::oku(b, i) {{ {read} _ => panic!(\"{name}\") }}"),
-    )
+    implement(&name, &format!("match self {{ {write} }}"), &format!("match <u32 as crate::r2r_bag::Oku>::oku(b, i) {{ {read} _ => panic!(\"{name}\") }}"))
 }
 
 /// Parametrenin Rust tarafındaki sahipli hâli ve çağrıya veriliş biçimi.
@@ -214,11 +200,12 @@ fn pass(s: &mut Scope, real: &syn::Type, gate: &syn::Type) -> Option<Pass> {
         (_, g) if opaque_name(g).is_some() => Some(Pass::Opaque(real.clone(), false)),
         (syn::Type::Path(p), _) => {
             let last = p.path.segments.last()?;
-            if last.ident == "Option" && let Some([syn::Type::Reference(r)]) = arg(last).as_deref() {
+            if last.ident == "Option"
+                && let Some([syn::Type::Reference(r)]) = arg(last).as_deref()
+            {
                 let t = owned_of(&r.elem);
                 let same = t.to_token_stream().to_string() == r.elem.to_token_stream().to_string();
-                return (r.mutability.is_none() && s.owned(&t, 0))
-                    .then(|| Pass::Plain(syn::parse_quote!(Option<#t>), "", if same { ".as_ref()" } else { ".as_deref()" }, false));
+                return (r.mutability.is_none() && s.owned(&t, 0)).then(|| Pass::Plain(syn::parse_quote!(Option<#t>), "", if same { ".as_ref()" } else { ".as_deref()" }, false));
             }
             s.owned(real, 0).then(|| Pass::Plain(real.clone(), "", "", false))
         }
@@ -262,7 +249,7 @@ fn wire(body: &mut syn::Block, ask: &proc_macro2::TokenStream) -> bool {
     let Some(syn::Stmt::Expr(syn::Expr::Match(m), None)) = body.stmts.last_mut() else { return false };
     let Some(a) = m.arms.iter_mut().find(|a| matches!(&a.pat, syn::Pat::Ident(i) if i.ident == "None")) else { return false };
     let old = &a.body;
-    a.body = Box::new(syn::parse_quote!({ #ask #old }));
+    *a.body = syn::parse_quote!({ #ask #old });
     true
 }
 
@@ -370,15 +357,7 @@ fn pair(s: &mut Scope, gate_text: &str, shell_text: &str, id: &str, seen: &mut H
 type Two = (proc_macro2::TokenStream, proc_macro2::TokenStream);
 
 /// Tek fonksiyon: (kapının sorusu, Rust tarafının kolu).
-fn join(
-    s: &mut Scope,
-    name: &str,
-    id: &str,
-    real: &syn::Signature,
-    ty: Option<&syn::Type>,
-    gate: &syn::Signature,
-    opaque: &mut Vec<(syn::Type, String)>,
-) -> Option<Two> {
+fn join(s: &mut Scope, name: &str, id: &str, real: &syn::Signature, ty: Option<&syn::Type>, gate: &syn::Signature, opaque: &mut Vec<(syn::Type, String)>) -> Option<Two> {
     // Programın ve kütüphanesinin aynı adlı dosyaları karışmasın.
     let key = format!("{}/{id}::{name}", s.krate);
     let (mut write, mut read, mut give, mut back, mut after) = (vec![], vec![], vec![], vec![], vec![]);
@@ -433,11 +412,7 @@ fn join(
         Some(t) => quote!(<#t>::#f),
         None => quote!(#f),
     };
-    let out = if after.is_empty() {
-        quote!(return crate::r2r_bag::Oku::oku(&b, &mut i))
-    } else {
-        quote!(let r = crate::r2r_bag::Oku::oku(&b, &mut i); #(#after)* return r)
-    };
+    let out = if after.is_empty() { quote!(return crate::r2r_bag::Oku::oku(&b, &mut i)) } else { quote!(let r = crate::r2r_bag::Oku::oku(&b, &mut i); #(#after)* return r) };
     let grows = (!write.is_empty()).then(|| quote!(mut));
     Some((
         quote! {
@@ -559,7 +534,17 @@ fn one(c: &Crate, saved: &mut Vec<(PathBuf, Option<String>)>, out: &mut Vec<Stri
         let parent_path = links.last()?.0.clone();
         let parent = syn::parse_file(&fs::read_to_string(&parent_path).ok()?).ok()?;
         let id = kopru::shell_id(&src, &src.join(g.strip_prefix(&src).ok()?.with_file_name(format!("{stem}_kabuk"))));
-        let mut s = Scope { krate: &c.name, types: &types, json: deps.contains("serde_json"), anyhow: deps.contains("anyhow"), command: command.exists(), parent, parent_path, done: &mut done, impls: String::new() };
+        let mut s = Scope {
+            krate: &c.name,
+            types: &types,
+            json: deps.contains("serde_json"),
+            anyhow: deps.contains("anyhow"),
+            command: command.exists(),
+            parent,
+            parent_path,
+            done: &mut done,
+            impls: String::new(),
+        };
         let Some(w) = pair(&mut s, &gt, &st, &id, &mut seen) else { continue };
         if !w.left.is_empty() {
             out.push(format!("`{}`: {stem}: bağlanmayan kapı: {}", c.name, w.left.join(", ")));
@@ -652,11 +637,7 @@ fn finish(c: &Crate, own: Option<&Done>, below: &[&Done], saved: &mut Vec<(PathB
     if !t.contains("mod r2r_bag;") {
         save(&lib, format!("{}\n\n#[cfg(any(feature = \"rattle\", feature = \"{FEATURE}\"))]\n#[doc(hidden)]\npub mod r2r_bag;\n", t.trim_end()), saved);
     }
-    let keys: Vec<String> = deps
-        .iter()
-        .filter(|(k, _)| below.iter().any(|d| d.name == k.replace('-', "_")))
-        .map(|(k, _)| format!("\"{k}/{FEATURE}\""))
-        .collect();
+    let keys: Vec<String> = deps.iter().filter(|(k, _)| below.iter().any(|d| d.name == k.replace('-', "_"))).map(|(k, _)| format!("\"{k}/{FEATURE}\"")).collect();
     if doc.get("features").and_then(|f| f.as_table()).is_none_or(|f| !f.contains_key(FEATURE)) {
         let line = format!("{FEATURE} = [{}]\n", keys.join(", "));
         let new = match m.find("\n[features]\n") {
@@ -856,7 +837,10 @@ mod tests {
         let slot = |n: &str| format!("{{ match KAPI_{n}.get() {{ Some(f) => f(), None => panic!(\"kapı bağlı değil\"), }} }}");
         let gate = format!(
             "//! Kapı.\nuse super::*;\nfn agent() -> crate::r2r_dis::UreqAgent {}\nfn get(a0: &crate::r2r_dis::UreqAgent, a1: &str, a2: Option<&Path>) -> Result<Option<Tile>, String> {}\nfn olmaz(a0: Kapali) {}\nfn degistir(a0: &mut Vec<u8>) -> Value {}\n",
-            slot("A"), slot("G"), slot("O"), slot("D")
+            slot("A"),
+            slot("G"),
+            slot("O"),
+            slot("D")
         );
         let shell = "fn agent() -> ureq::Agent { x() }\nfn get(a: &ureq::Agent, u: &str, p: Option<&Path>) -> Result<Option<Tile>, String> { x() }\nfn olmaz(k: Kapali) {}\nfn degistir(v: &mut Vec<u8>) -> Value { x() }\n";
         let w = pair(&mut s, &gate, shell, "ag_kabuk", &mut seen).unwrap();

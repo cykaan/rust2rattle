@@ -1,9 +1,9 @@
 //! Gerçek Rattle'ın derlerken bulduğu, rustc'nin göremediği küçük kalıplar (ölçüm 7: bytes, http, quote, futures-core).
 //! Çoğu iki dilde de geçerli tek yazıma döner; Rattle'ın std'sinde karşılığı olmayan yalnız Rattle'da ayrılır.
 
+use crate::dilim::{Texts, items_deep};
 use crate::kalici::{RATTLE, RUST};
 use crate::sargi::start_of;
-use crate::dilim::{Texts, items_deep};
 use crate::soyut::{Edit, apply, each_crate, toks};
 use crate::uyum::off_in_rattle;
 use quote::ToTokens;
@@ -89,7 +89,8 @@ pub(crate) mod __r2r_hucre {
         let edits = exprs(t, |e, t| {
             let syn::Expr::MethodCall(m) = e else { return None };
             let syn::Expr::Call(c) = &*m.receiver else { return None };
-            (m.method == "as_slice_of_cells" && toks(&c.func).ends_with("Cell :: from_mut") && c.args.len() == 1).then(|| format!("crate::__r2r_hucre::cells({})", src(t, &c.args[0])))
+            (m.method == "as_slice_of_cells" && toks(&c.func).ends_with("Cell :: from_mut") && c.args.len() == 1)
+                .then(|| format!("crate::__r2r_hucre::cells({})", src(t, &c.args[0])))
         });
         n += edits.len();
         *t = apply(t, edits);
@@ -222,7 +223,7 @@ fn ordered_through_slices(text: &str) -> Vec<Edit> {
     })
 }
 
-fn all_items<'a>(ast: &'a syn::File) -> Vec<&'a syn::Item> {
+fn all_items(ast: &syn::File) -> Vec<&syn::Item> {
     let mut items = vec![];
     items_deep(&ast.items, &mut items);
     items
@@ -323,9 +324,9 @@ fn readme_tests(text: &str) -> Vec<Edit> {
 /// Trait'in `method`'u hazır gövdeli ve bu dosyada `str` için (doğrudan ya da makroyla) ayrıca yazılmamış.
 fn only_default(ast: &syn::File, tr: &str, method: &str) -> bool {
     let items = all_items(ast);
-    let has_default = items.iter().any(|i| {
-        matches!(i, syn::Item::Trait(t) if t.ident == tr && t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if f.sig.ident == method && f.default.is_some())))
-    });
+    let has_default = items
+        .iter()
+        .any(|i| matches!(i, syn::Item::Trait(t) if t.ident == tr && t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if f.sig.ident == method && f.default.is_some()))));
     let written = items.iter().any(|i| match i {
         syn::Item::Impl(i) => toks(&i.self_ty) == "str" && i.items.iter().any(|x| matches!(x, syn::ImplItem::Fn(f) if f.sig.ident == method)),
         syn::Item::Macro(m) => m.mac.tokens.to_string().contains(&format!("fn {method}")),
@@ -530,7 +531,7 @@ fn named_tokens(text: &str) -> Vec<Edit> {
                 && let [syn::Pat::Ident(b)] = &p.elems.iter().collect::<Vec<_>>()[..]
                 && let syn::Expr::Binary(e) = &*a.body
                 && matches!(e.op, syn::BinOp::Eq(_))
-                && toks(&e.left) == b.ident.to_string()
+                && b.ident == toks(&e.left)
                 && self.1.contains(&toks(&e.right))
             {
                 let at = e.left.span().byte_range().start;
@@ -623,7 +624,12 @@ fn indexed_by_ids(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) 
         let mut at = 0;
         for line in t.split_inclusive('\n') {
             let bare = line.trim_start();
-            if bare.starts_with("impl<T> ") && bare.contains("ops::Index") && bare.contains("<$") && bare.trim_end().ends_with("for [T] {") && !t[..at].trim_end().ends_with("\"rattle\"))]") {
+            if bare.starts_with("impl<T> ")
+                && bare.contains("ops::Index")
+                && bare.contains("<$")
+                && bare.trim_end().ends_with("for [T] {")
+                && !t[..at].trim_end().ends_with("\"rattle\"))]")
+            {
                 let start = at + line.len() - bare.len();
                 edits.push((start..start, "#[cfg(not(feature = \"rattle\"))]\n        ".into()));
             }
@@ -776,7 +782,8 @@ fn projected_aliases(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool
         }
         let mut full = (*alias.ty).clone();
         if *home != k {
-            let local: BTreeSet<String> = placed.iter().filter(|p| p.0 == *home).filter_map(|p| if let syn::Item::Struct(s) = p.1 { Some(s.ident.to_string()) } else { None }).collect();
+            let local: BTreeSet<String> =
+                placed.iter().filter(|p| p.0 == *home).filter_map(|p| if let syn::Item::Struct(s) = p.1 { Some(s.ident.to_string()) } else { None }).collect();
             struct Far(BTreeSet<String>, String);
             impl VisitMut for Far {
                 fn visit_type_path_mut(&mut self, p: &mut syn::TypePath) {
@@ -1024,7 +1031,13 @@ pub(crate) mod __r2r_kuyruk {
             }
             Put(s).visit_item_fn_mut(&mut twin);
             edits.push((at..at, "#[cfg(not(feature = \"rattle\"))]\n    ".into()));
-            edits.push((end..end, format!("\n\n    // rattle-tr: Rattle'da tip parametresi `str`/`[u8]` olamaz; parametre göstericinin kendisi\n    #[cfg(feature = \"rattle\")]\n    {}", twin.to_token_stream())));
+            edits.push((
+                end..end,
+                format!(
+                    "\n\n    // rattle-tr: Rattle'da tip parametresi `str`/`[u8]` olamaz; parametre göstericinin kendisi\n    #[cfg(feature = \"rattle\")]\n    {}",
+                    twin.to_token_stream()
+                ),
+            ));
             n += 1;
         }
         *t = apply(t, edits);
@@ -1098,12 +1111,8 @@ fn unreadable_items(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool)
 /// istiyorsa sarılan değerin bırakılması zaten boştur: Rattle'da `NoDrop::new` değeri olduğu gibi verir, tip `Box<dyn ..>`.
 fn undropped_objects(before: &Texts, _li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
     let asts: Vec<Option<syn::File>> = before.iter().map(|(_, t)| parse(t)).collect();
-    let markers: BTreeSet<String> = asts
-        .iter()
-        .flatten()
-        .flat_map(all_items)
-        .filter_map(|i| if let syn::Item::Trait(t) = i { t.items.is_empty().then(|| t.ident.to_string()) } else { None })
-        .collect();
+    let markers: BTreeSet<String> =
+        asts.iter().flatten().flat_map(all_items).filter_map(|i| if let syn::Item::Trait(t) = i { t.items.is_empty().then(|| t.ident.to_string()) } else { None }).collect();
     // Sarmalayıcı: dosyası, adı, görünürlüğü ve kurucusunun istediği işaret trait'i.
     let (home, name, vis, marker) = asts.iter().enumerate().find_map(|(k, a)| {
         let items = all_items(a.as_ref()?);
@@ -1300,7 +1309,10 @@ mod tests {
     fn gosterici_ve_dilim() {
         assert_eq!(done(array_pointers, "*(src as *const _ as *const [_; SIZE])"), "*(src.as_ptr() as *const [_; SIZE])");
         assert!(done(slice_order, "fn f() { <[u8] as PartialOrd<[u8]>>::partial_cmp(self, other) }").contains("r2r_a.partial_cmp(r2r_b)"));
-        assert!(done(boxed_slice_pointers, "fn f() { let p = Box::into_raw(s) as *mut u8; let q = Box::into_raw(b).cast::<X>(); }").contains("s.into_vec().leak().as_mut_ptr(); let q = Box::into_raw(b)"));
+        assert!(
+            done(boxed_slice_pointers, "fn f() { let p = Box::into_raw(s) as *mut u8; let q = Box::into_raw(b).cast::<X>(); }")
+                .contains("s.into_vec().leak().as_mut_ptr(); let q = Box::into_raw(b)")
+        );
         let t = done(function_pointers, "struct V { clone: unsafe fn(u8), n: *mut u8 } fn f(s: V) { g(s.clone as *const (), s.n as *const ()) }");
         assert!(t.contains("transmute_copy::<_, *const ()>(&s.clone)") && t.contains("s.n as *const ()"), "{t}");
     }
@@ -1321,7 +1333,10 @@ mod tests {
 
     #[test]
     fn cow_hazir_yontem() {
-        let t = done(cow_impls, "trait I { fn s(&self) -> u8 { 0 } fn f(&self); } impl I for str { fn f(&self) {} } impl<T: I + ToOwned + ?Sized> I for Cow<'_, T> { fn s(&self) -> u8 { T::s(self) } fn f(&self) { T::f(self) } }");
+        let t = done(
+            cow_impls,
+            "trait I { fn s(&self) -> u8 { 0 } fn f(&self); } impl I for str { fn f(&self) {} } impl<T: I + ToOwned + ?Sized> I for Cow<'_, T> { fn s(&self) -> u8 { T::s(self) } fn f(&self) { T::f(self) } }",
+        );
         assert!(!t.contains("< str > :: s (self)") && t.contains("< str > :: f (self)"), "{t}");
     }
 

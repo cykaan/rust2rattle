@@ -258,7 +258,13 @@ fn ambiguous_methods(text: &str) -> Vec<Edit> {
 pub(crate) fn bounds_of(g: &syn::Generics, name: &str) -> Vec<String> {
     let last = |b: &syn::TypeParamBound| if let syn::TypeParamBound::Trait(t) = b { t.path.segments.last().map(|s| s.ident.to_string()) } else { None };
     let own = g.type_params().filter(|p| p.ident == name).flat_map(|p| &p.bounds);
-    let wh = g.where_clause.iter().flat_map(|w| &w.predicates).filter_map(|p| if let syn::WherePredicate::Type(t) = p { Some(t) } else { None }).filter(|t| squeeze(&t.bounded_ty) == name).flat_map(|t| &t.bounds);
+    let wh = g
+        .where_clause
+        .iter()
+        .flat_map(|w| &w.predicates)
+        .filter_map(|p| if let syn::WherePredicate::Type(t) = p { Some(t) } else { None })
+        .filter(|t| squeeze(&t.bounded_ty) == name)
+        .flat_map(|t| &t.bounds);
     own.chain(wh).filter_map(last).collect()
 }
 
@@ -372,7 +378,10 @@ fn flattened(text: &str) -> Vec<Edit> {
         return vec![];
     }
     let Some(ast) = parse(text) else { return vec![] };
-    let imported = ast.items.iter().any(|i| matches!(i, syn::Item::Use(u) if { let s = squeeze(u); (s.contains("std::") || s.contains("core::")) && s.contains("iter::") && s.contains("Flatten") }));
+    let imported = ast
+        .items
+        .iter()
+        .any(|i| matches!(i, syn::Item::Use(u) if { let s = squeeze(u); (s.contains("std::") || s.contains("core::")) && s.contains("iter::") && s.contains("Flatten") }));
     let mut v = V(imported, vec![]);
     v.visit_file(&ast);
     v.1
@@ -519,26 +528,38 @@ mod tests {
 
     #[test]
     fn text_like_types() {
-        let t = done(derefs_to_paths, "struct OsStr(u8); impl std::ops::Deref for OsStr { type Target = std::ffi::OsStr; fn deref(&self) -> &std::ffi::OsStr { self.o() } } impl Deref for B { type Target = OsStr; fn deref(&self) -> &OsStr { self.o() } }");
+        let t = done(
+            derefs_to_paths,
+            "struct OsStr(u8); impl std::ops::Deref for OsStr { type Target = std::ffi::OsStr; fn deref(&self) -> &std::ffi::OsStr { self.o() } } impl Deref for B { type Target = OsStr; fn deref(&self) -> &OsStr { self.o() } }",
+        );
         assert_eq!(t.matches("DerefUnsized<'r2r>").count(), 1, "{t}");
         let t = done(option_derefs, "impl Deref for Str { type Target = str; fn deref(&self) -> &str { x } } impl Deref for V { type Target = [u8]; }");
         assert_eq!(t.matches("ToTarget for &'r2r Str").count(), 1, "{t}");
         assert!(done(path_args, "impl PartialEq<std::ffi::OsStr> for S {} impl PartialEq<&std::ffi::OsStr> for S {}").matches("cfg(").count() == 1);
         let t = done(text_equality, "impl PartialEq<str> for Id { fn eq(&self, o: &str) -> bool { self.0 == *o } } impl PartialEq<str> for &Id {}");
         assert!(t.contains("fn r2r_eq_str(&self, o: &str) -> bool { self.0 == *o }") && t.matches("r2r_eq_str").count() == 2, "{t}");
-        assert_eq!(done(spelled_eq, "fn f() { PartialEq::eq(*self, other.as_str()) } fn g() { !PartialEq::eq(a.as_str(), b) } fn h() { PartialEq::eq(a, b) }"), "fn f() { *self == other.as_str() } fn g() { !(a.as_str() == b) } fn h() { PartialEq::eq(a, b) }");
+        assert_eq!(
+            done(spelled_eq, "fn f() { PartialEq::eq(*self, other.as_str()) } fn g() { !PartialEq::eq(a.as_str(), b) } fn h() { PartialEq::eq(a, b) }"),
+            "fn f() { *self == other.as_str() } fn g() { !(a.as_str() == b) } fn h() { PartialEq::eq(a, b) }"
+        );
     }
 
     #[test]
     fn traits_and_helpers() {
         let t = done(ambiguous_methods, "trait T { fn v(&self); fn w(&self); } trait A { fn v(&self); } impl<P> A for P where P: T { fn v(&self) { P::v(self); P::w(self) } }");
         assert!(t.contains("<P as T>::v(self); P::w(self)"), "{t}");
-        let t = done(type_names, "impl I { fn of<A: ?Sized + 'static>() -> Self { type_name::<A>() } } impl<'a, A: ?Sized + 'static> From<&'a A> for I { fn from(_: &'a A) -> Self { Self::of::<A>() } } impl X { fn g<B: ?Sized>() {} }");
+        let t = done(
+            type_names,
+            "impl I { fn of<A: ?Sized + 'static>() -> Self { type_name::<A>() } } impl<'a, A: ?Sized + 'static> From<&'a A> for I { fn from(_: &'a A) -> Self { Self::of::<A>() } } impl X { fn g<B: ?Sized>() {} }",
+        );
         assert_eq!(t.matches("?Sized").count(), 3, "{t}");
         assert_eq!(t.matches("r2r_rustc))").count(), 4, "{t}");
         let t = done(flattened, "use std::iter::{Flatten, Map}; struct V { i: Map<Flatten<I<A>>, F> } fn f() -> std::iter::Flatten<X> {}");
         assert_eq!(t.matches("crate::__r2r_yassi::Flatten<").count(), 2, "{t}");
-        let t = done(texts_as_paths, "impl From<&'static str> for OsStr { fn f(n: &'static str) { g(n.as_ref()) } fn h(n: &'_ &'static str, m: &str) { g((*n).as_ref()); m.as_ref() } } impl AsRef<std::ffi::OsStr> for S { fn as_ref(&self) -> &std::ffi::OsStr { (**self).as_ref() } }");
+        let t = done(
+            texts_as_paths,
+            "impl From<&'static str> for OsStr { fn f(n: &'static str) { g(n.as_ref()) } fn h(n: &'_ &'static str, m: &str) { g((*n).as_ref()); m.as_ref() } } impl AsRef<std::ffi::OsStr> for S { fn as_ref(&self) -> &std::ffi::OsStr { (**self).as_ref() } }",
+        );
         assert!(t.contains("os(n)") && t.contains("os(*n)") && t.contains("os(&**self)") && t.contains("m.as_ref()"), "{t}");
         assert_eq!(done(static_asserts, "  static_assertions::assert_impl_all!(E: Send);\n").matches("cfg").count(), 1);
     }

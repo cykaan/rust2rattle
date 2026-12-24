@@ -10,22 +10,11 @@ use quote::ToTokens;
 /// Rattle'da f64 üzerinden hesaplanıp bir kez daha yuvarlanır; Rust'ın libm sonucundan son
 /// basamakta ayrılabilir (`rattle/library/core/src/num/elementary/narrow.rt`).
 const ROUNDED_TWICE: &[&str] = &[
-    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh",
-    "atanh", "exp", "exp2", "exp_m1", "ln", "log", "log2", "log10", "ln_1p", "powf", "hypot",
-    "cbrt", "sin_cos",
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "exp_m1", "ln", "log", "log2", "log10", "ln_1p",
+    "powf", "hypot", "cbrt", "sin_cos",
 ];
 /// Rattle'ın kendi Rust lehçesi testlerinde geçen, derleyicinin bildiği derive'lar.
-const DERIVES: &[&str] = &[
-    "Debug",
-    "Clone",
-    "Copy",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Default",
-];
+const DERIVES: &[&str] = &["Debug", "Clone", "Copy", "PartialEq", "Eq", "PartialOrd", "Ord", "Hash", "Default"];
 
 #[derive(Default)]
 pub(crate) struct Findings {
@@ -45,7 +34,9 @@ fn macro_fn_names(text: &str) -> Vec<String> {
                 return;
             }
             let args = m.tokens.to_string();
-            self.1.extend(args.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && w.len() > 1).map(String::from));
+            self.1.extend(
+                args.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| w.starts_with(|c: char| c.is_ascii_lowercase() || c == '_') && w.len() > 1).map(String::from),
+            );
         }
     }
     impl<'a> Visit<'a> for V {
@@ -83,19 +74,13 @@ pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
                 for line in t.lines() {
                     let l = line.trim_start();
                     if let Some(r) = l.strip_prefix("macro_rules! ") {
-                        let n: String = r
-                            .chars()
-                            .take_while(|c| c.is_alphanumeric() || *c == '_')
-                            .collect();
+                        let n: String = r.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                         if !n.is_empty() {
                             out.insert(format!("{n}!"));
                         }
                     } else if l.starts_with("pub use ") {
                         for part in l.split(" as ").skip(1) {
-                            let n: String = part
-                                .chars()
-                                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                                .collect();
+                            let n: String = part.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                             if !n.is_empty() {
                                 out.insert(format!("{n}!"));
                             }
@@ -112,10 +97,7 @@ pub(crate) fn library_names(rattle: &Path) -> HashSet<String> {
                     if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
                         continue;
                     }
-                    let name: String = rest
-                        .chars()
-                        .take_while(|c| c.is_alphanumeric() || *c == '_')
-                        .collect();
+                    let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
                     if !name.is_empty() {
                         out.insert(name);
                     }
@@ -238,10 +220,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         // `F: FnMut(&T)` gibi sınırda adı yazılmamış referans gizli bir `for<'a>`'dır (regex'te görüldü).
         struct Hidden(Vec<proc_macro2::Span>);
         impl<'b> Visit<'b> for Hidden {
-            fn visit_parenthesized_generic_arguments(
-                &mut self,
-                p: &'b syn::ParenthesizedGenericArguments,
-            ) {
+            fn visit_parenthesized_generic_arguments(&mut self, p: &'b syn::ParenthesizedGenericArguments) {
                 for t in &p.inputs {
                     if let syn::Type::Reference(r) = t
                         && r.lifetime.is_none()
@@ -254,10 +233,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         let mut h = Hidden(vec![]);
         h.visit_generics(&i.generics);
         for span in h.0 {
-            self.note(
-                span,
-                "`impl` sınırında `Fn(&..)`: gizli `for<'a>`; kanıtsız derlenir, bu `impl`'i çağıran yerlerin kanıtı henüz üretilemiyor".into(),
-            );
+            self.note(span, "`impl` sınırında `Fn(&..)`: gizli `for<'a>`; kanıtsız derlenir, bu `impl`'i çağıran yerlerin kanıtı henüz üretilemiyor".into());
         }
         // Rattle kanıtı (pathfinding'de görüldü): "no proof can be generated yet for a call that needs a
         // bound between lifetimes which the function's trait doesn't have".
@@ -266,10 +242,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 if let syn::WherePredicate::Type(t) = p
                     && let Some(b) = &t.lifetimes
                 {
-                    self.note(
-                        b.for_token.span,
-                        "`impl` sınırında `for<'a>`: kanıtsız derlenir; bu `impl`'in fonksiyonlarını çağıran yerlerin kanıtı henüz üretilemiyor".into(),
-                    );
+                    self.note(b.for_token.span, "`impl` sınırında `for<'a>`: kanıtsız derlenir; bu `impl`'in fonksiyonlarını çağıran yerlerin kanıtı henüz üretilemiyor".into());
                 }
             }
         }
@@ -290,10 +263,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 .is_some_and(|s| matches!(s.ident.to_string().as_str(), "OsStr" | "CStr" | "Path") && (self.std_unsized || !self.own.contains(&format!("struct {}", s.ident))))
         {
             use syn::spanned::Spanned;
-            self.block(
-                i.self_ty.span(),
-                "trait `impl`'i `OsStr`/`CStr`/`Path` için: Rattle'da bunlar yalnız `&` biçimiyle var, trait'i ancak `str` ve dilimler alır".into(),
-            );
+            self.block(i.self_ty.span(), "trait `impl`'i `OsStr`/`CStr`/`Path` için: Rattle'da bunlar yalnız `&` biçimiyle var, trait'i ancak `str` ve dilimler alır".into());
         }
         // `rust2rattle port` bunları Rattle derlemesinde kapatır: `#[cfg(not(feature = "rattle"))]`.
         let off_in_rattle = i.attrs.iter().any(|a| {
@@ -301,36 +271,22 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             t.contains("not(feature=\"rattle\")")
         });
         if let (true, false, Some((_, t, _))) = (on_slice, off_in_rattle, &i.trait_) {
-            let name = t
-                .segments
-                .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_default();
+            let name = t.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
             let assoc = i.items.iter().any(|x| matches!(x, syn::ImplItem::Type(_)));
             // Kendi trait'i de olsa imzada `Self::Owned` gibi bir ilişkili tip Rattle'da "this has no size"
             // ile reddedilir (heck: `impl ToKebabCase for str { fn to_kebab_case(&self) -> Self::Owned }`).
             let assoc_in_sig = i.items.iter().any(|x| match x {
-                syn::ImplItem::Fn(f) => quote::ToTokens::to_token_stream(&f.sig)
-                    .to_string()
-                    .replace(" ", "")
-                    .contains("Self::"),
+                syn::ImplItem::Fn(f) => quote::ToTokens::to_token_stream(&f.sig).to_string().replace(" ", "").contains("Self::"),
                 _ => false,
             });
             if assoc || assoc_in_sig || !self.own.contains(&name) {
                 use syn::spanned::Spanned;
-                self.block(
-                    i.self_ty.span(),
-                    format!("`impl {name} for` dilim ya da `str`: Rattle'da henüz yok (başka crate'in trait'i ya da ilişkili tip)"),
-                );
+                self.block(i.self_ty.span(), format!("`impl {name} for` dilim ya da `str`: Rattle'da henüz yok (başka crate'in trait'i ya da ilişkili tip)"));
             }
         }
         // Rattle: "a constant can't depend on a generic parameter, except to forward a bound's constant"
         // (memchr `const LOOP_SIZE: usize = 4 * V::BYTES`, num-traits `const ZERO: Self = Wrapping(T::ZERO)`).
-        let params: Vec<String> = i
-            .generics
-            .type_params()
-            .map(|p| p.ident.to_string())
-            .collect();
+        let params: Vec<String> = i.generics.type_params().map(|p| p.ident.to_string()).collect();
         if !params.is_empty() && !off_in_rattle {
             for item in &i.items {
                 let syn::ImplItem::Const(c) = item else {
@@ -343,10 +299,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                 let text = quote::ToTokens::to_token_stream(&c.expr).to_string();
                 let uses = params.iter().any(|p| text.contains(&format!("{p} ::")));
                 if uses && !forward {
-                    self.block(
-                        c.ident.span(),
-                        format!("`const {}` üreteç parametresine dayanıyor: Rattle'da yok (yalnız `T::X`'i aynen aktarmak olur)", c.ident),
-                    );
+                    self.block(c.ident.span(), format!("`const {}` üreteç parametresine dayanıyor: Rattle'da yok (yalnız `T::X`'i aynen aktarmak olur)", c.ident));
                 }
             }
         }
@@ -377,9 +330,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             let t = quote_tokens(a).replace(' ', "");
             matches!(t.as_str(), "any()" | "not(feature=\"rattle\")")
                 || t.starts_with("all(") && t.ends_with(",not(feature=\"rattle\"))")
-                || t.strip_prefix("feature=\"").and_then(|r| r.strip_suffix('"')).is_some_and(|f| {
-                    !f.contains('"') && f != "rattle" && !self.enabled.iter().any(|e| e == f)
-                })
+                || t.strip_prefix("feature=\"").and_then(|r| r.strip_suffix('"')).is_some_and(|f| !f.contains('"') && f != "rattle" && !self.enabled.iter().any(|e| e == f))
         });
         if !never {
             visit::visit_item(self, item);
@@ -407,21 +358,14 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
         for i in &m.items {
             if let syn::ForeignItem::Static(s) = i {
-                self.block(
-                    s.ident.span(),
-                    format!("`extern` bloğunda static `{}`", s.ident),
-                );
+                self.block(s.ident.span(), format!("`extern` bloğunda static `{}`", s.ident));
             }
         }
         visit::visit_item_foreign_mod(self, m);
     }
     fn visit_attribute(&mut self, a: &'ast syn::Attribute) {
         let p = a.path();
-        let span = p
-            .segments
-            .first()
-            .map(|s| s.ident.span())
-            .unwrap_or_else(proc_macro2::Span::call_site);
+        let span = p.segments.first().map(|s| s.ident.span()).unwrap_or_else(proc_macro2::Span::call_site);
         if p.is_ident("repr") {
             let t = a.meta.to_token_stream().to_string();
             // `repr(C)` ve 128 bitlik `repr` yalnız enum'da yok (REFERENCE: "... `repr(C)` or 128-bit `repr`
@@ -434,43 +378,21 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         } else if p.is_ident("link") {
             self.block(span, "`#[link]`".into());
         } else if p.is_ident("derive")
-            && let Ok(list) = a.parse_args_with(
-                syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
-            )
+            && let Ok(list) = a.parse_args_with(syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated)
         {
             for d in list {
-                let name = d
-                    .segments
-                    .last()
-                    .map(|s| s.ident.to_string())
-                    .unwrap_or_default();
+                let name = d.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
                 if !(d.segments.len() == 1 && DERIVES.contains(&name.as_str())) {
                     let span = d.segments.first().map(|s| s.ident.span()).unwrap_or(span);
-                    self.block(
-                        span,
-                        format!(
-                            "`derive({})`: prosedürel makro, Rattle'da yok",
-                            d.to_token_stream().to_string().replace(' ', "")
-                        ),
-                    );
+                    self.block(span, format!("`derive({})`: prosedürel makro, Rattle'da yok", d.to_token_stream().to_string().replace(' ', "")));
                 }
             }
         }
         visit::visit_attribute(self, a);
     }
     fn visit_macro(&mut self, m: &'ast syn::Macro) {
-        let name = m
-            .path
-            .segments
-            .last()
-            .map(|s| s.ident.to_string())
-            .unwrap_or_default();
-        let span = m
-            .path
-            .segments
-            .last()
-            .map(|s| s.ident.span())
-            .unwrap_or_else(proc_macro2::Span::call_site);
+        let name = m.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
+        let span = m.path.segments.last().map(|s| s.ident.span()).unwrap_or_else(proc_macro2::Span::call_site);
         // `include!`/`include_str!`: Rattle'da yok (temel ölçüm, 21 Ara: serde_core'un `include!`'i).
         if ["asm", "global_asm", "naked_asm", "include_bytes", "include", "include_str"].contains(&name.as_str()) {
             self.block(span, format!("`{name}!`"));
@@ -479,25 +401,15 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
     fn visit_path(&mut self, p: &'ast syn::Path) {
         let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
-        let span = p
-            .segments
-            .first()
-            .map(|s| s.ident.span())
-            .unwrap_or_else(proc_macro2::Span::call_site);
+        let span = p.segments.first().map(|s| s.ident.span()).unwrap_or_else(proc_macro2::Span::call_site);
         if matches!(segs.as_slice(), [a, b, ..] if (a == "core" || a == "std") && b == "arch") {
             self.block(span, format!("`{}`", segs.join("::")));
         }
-        if segs
-            .last()
-            .is_some_and(|l| l == "GlobalAlloc" || l == "read_volatile" || l == "write_volatile")
-        {
+        if segs.last().is_some_and(|l| l == "GlobalAlloc" || l == "read_volatile" || l == "write_volatile") {
             self.block(span, format!("`{}`", segs.join("::")));
         }
         if segs.ends_with(&["mem".into(), "discriminant".into()]) {
-            self.note(
-                span,
-                "`mem::discriminant`: argümanı tip parametresiyse Rattle reddeder".into(),
-            );
+            self.note(span, "`mem::discriminant`: argümanı tip parametresiyse Rattle reddeder".into());
         }
         visit::visit_path(self, p);
     }
@@ -511,27 +423,17 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             return;
         }
         if f.sig.ident == "clone_from" && !off_in_rattle(&f.attrs) {
-            self.block(
-                f.sig.ident.span(),
-                "yazılmış `clone_from` (Rattle'da `final`)".into(),
-            );
+            self.block(f.sig.ident.span(), "yazılmış `clone_from` (Rattle'da `final`)".into());
         }
         visit::visit_impl_item_fn(self, f);
     }
     fn visit_expr_cast(&mut self, c: &'ast syn::ExprCast) {
         if let syn::Type::Ptr(p) = &*c.ty {
             if matches!(&*p.elem, syn::Type::Infer(_)) {
-                self.block(
-                    c.as_token.span,
-                    "`as *const _` / `as *mut _`: hedef tip yazılmalı".into(),
-                );
+                self.block(c.as_token.span, "`as *const _` / `as *mut _`: hedef tip yazılmalı".into());
             } else {
                 // Rattle kanıtı: "no rule proves this statement: this makes or follows a raw pointer".
-                self.note(
-                    c.as_token.span,
-                    "ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister"
-                        .into(),
-                );
+                self.note(c.as_token.span, "ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister".into());
             }
         }
         visit::visit_expr_cast(self, c);
@@ -546,18 +448,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
             _ => false,
         };
         if unsized_elem {
-            self.block(
-                p.star_token.span,
-                "boyutsuz tipe ham işaretçi (`*const [T]`, `*const str`, `*const dyn Trait`): Rattle reddeder".into(),
-            );
+            self.block(p.star_token.span, "boyutsuz tipe ham işaretçi (`*const [T]`, `*const str`, `*const dyn Trait`): Rattle reddeder".into());
         }
         visit::visit_type_ptr(self, p);
     }
     fn visit_expr_unsafe(&mut self, u: &'ast syn::ExprUnsafe) {
-        self.note(
-            u.unsafe_token.span,
-            "`unsafe` blok: kanıtsız derlenir; kanıtlı derlemede ham işaretçi varsa elle kanıt (proofs/) ister".into(),
-        );
+        self.note(u.unsafe_token.span, "`unsafe` blok: kanıtsız derlenir; kanıtlı derlemede ham işaretçi varsa elle kanıt (proofs/) ister".into());
         visit::visit_expr_unsafe(self, u);
     }
     fn visit_signature(&mut self, sig: &'ast syn::Signature) {
@@ -573,47 +469,30 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         let mut hr = Hr(vec![]);
         hr.visit_generics(&sig.generics);
         for span in hr.0 {
-            self.note(
-                span,
-                format!("`{}` içinde `for<'a>` sınırı: kanıtsız derlenir, kanıtlı derleme bu fonksiyonu henüz denetleyemiyor", sig.ident),
-            );
+            self.note(span, format!("`{}` içinde `for<'a>` sınırı: kanıtsız derlenir, kanıtlı derleme bu fonksiyonu henüz denetleyemiyor", sig.ident));
         }
         visit::visit_signature(self, sig);
     }
     fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
         let name = m.method.to_string();
         if !self.library.is_empty() && !self.library.contains(&name) && !self.own.contains(&name) {
-            self.block(
-                m.method.span(),
-                format!("`.{name}()`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"),
-            );
+            self.block(m.method.span(), format!("`.{name}()`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"));
         }
         // Dilimin aynı adlı yöntemi dizin alır; argümansızı `Pin`'inki ve Rattle'da yok.
         if name == "get_unchecked_mut" && m.args.is_empty() {
             self.block(m.method.span(), "`Pin::get_unchecked_mut`: Rattle'da yok (sabitleme dilin parçası)".into());
         }
         if name == "as_ptr" || name == "as_mut_ptr" {
-            self.note(
-                m.method.span(),
-                format!("`.{name}()` ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister"),
-            );
+            self.note(m.method.span(), format!("`.{name}()` ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister"));
         }
         if ROUNDED_TWICE.contains(&name.as_str()) {
-            self.note(
-                m.method.span(),
-                format!("`.{name}()`: Rattle'da sonuç Rust'tan son basamakta ayrılabilir"),
-            );
+            self.note(m.method.span(), format!("`.{name}()`: Rattle'da sonuç Rust'tan son basamakta ayrılabilir"));
         }
         visit::visit_expr_method_call(self, m);
     }
     fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
         if let syn::Expr::Path(p) = &*c.func {
-            let segs: Vec<String> = p
-                .path
-                .segments
-                .iter()
-                .map(|s| s.ident.to_string())
-                .collect();
+            let segs: Vec<String> = p.path.segments.iter().map(|s| s.ident.to_string()).collect();
             if let [.., ty, f] = &segs[..]
                 && ty == "Pin"
                 && matches!(f.as_str(), "new_unchecked" | "get_unchecked_mut" | "map_unchecked" | "map_unchecked_mut")
@@ -627,10 +506,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         visit::visit_expr_call(self, c);
     }
     fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
-        if m.attrs
-            .iter()
-            .any(|a| a.path().is_ident("cfg") && quote_tokens(a).contains("test"))
-        {
+        if m.attrs.iter().any(|a| a.path().is_ident("cfg") && quote_tokens(a).contains("test")) {
             return; // testler ayrı: Rattle onları da derler ama önce kod
         }
         // Rattle derlemesinde kapalı modül (foldhash'in adresle tohum üreten `global`'i) denetlenmez.
@@ -642,24 +518,16 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_ident(&mut self, i: &'ast proc_macro2::Ident) {
         // Rattle'ın sözcük çözücüsü yalnız ASCII adları tanır: "no token starts with this character".
         if !i.to_string().is_ascii() {
-            self.block(
-                i.span(),
-                format!("`{i}`: ASCII olmayan ad; Rattle bunu okuyamıyor"),
-            );
+            self.block(i.span(), format!("`{i}`: ASCII olmayan ad; Rattle bunu okuyamıyor"));
         }
     }
     fn visit_where_predicate(&mut self, p: &'ast syn::WherePredicate) {
         // Rattle: "this has no size, so it has to be behind a reference" (hybrid-array: `[T]: Index<I>`).
         if let syn::WherePredicate::Type(t) = p
-            && (matches!(t.bounded_ty, syn::Type::Slice(_))
-                || matches!(&t.bounded_ty, syn::Type::Path(q) if q.path.is_ident("str")))
+            && (matches!(t.bounded_ty, syn::Type::Slice(_)) || matches!(&t.bounded_ty, syn::Type::Path(q) if q.path.is_ident("str")))
         {
             use syn::spanned::Spanned;
-            self.block(
-                t.bounded_ty.span(),
-                "dilime ya da `str`'ye sınır (`[T]: Trait`): Rattle'da bunlar yalnız `&` ile var"
-                    .into(),
-            );
+            self.block(t.bounded_ty.span(), "dilime ya da `str`'ye sınır (`[T]: Trait`): Rattle'da bunlar yalnız `&` ile var".into());
         }
         visit::visit_where_predicate(self, p);
     }
@@ -670,10 +538,7 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         // Rattle: "not supported yet: `Trait<Of<u8> = ..>`, except in a `dyn`" (hybrid-array:
         // `U: ArraySize<ArrayType<T> = [T; N]>`).
         if a.generics.is_some() {
-            self.block(
-                a.ident.span(),
-                format!("`{}<..> = ..` sınırı (genel ilişkili tipe eşitlik): Rattle'da yalnız `dyn` içinde var", a.ident),
-            );
+            self.block(a.ident.span(), format!("`{}<..> = ..` sınırı (genel ilişkili tipe eşitlik): Rattle'da yalnız `dyn` içinde var", a.ident));
         }
         visit::visit_assoc_type(self, a);
     }
@@ -700,32 +565,21 @@ pub(crate) fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
 /// Dosyada tanımlanan fonksiyon ve metot adları (çağrılanlar değil).
 /// `f32::sqrt(x)`, `Vec::with_capacity(n)` gibi kütüphane tipinin fonksiyonu Rattle'ın kütüphanesinde
 /// ve projede yoksa neden (ör. `Vec::from_path_lossy`: bir kütüphanenin `Vec`'e eklediği fonksiyon).
-pub(crate) fn unknown_assoc(
-    segs: &[String],
-    library: &HashSet<String>,
-    own: &HashSet<String>,
-    external: &HashSet<String>,
-) -> Option<String> {
+pub(crate) fn unknown_assoc(segs: &[String], library: &HashSet<String>, own: &HashSet<String>, external: &HashSet<String>) -> Option<String> {
     let [.., ty, f] = segs else { return None };
     let std_ty = ty.starts_with(|c: char| c.is_uppercase())
-        || [
-            "f32", "f64", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize",
-            "str", "char", "mem", "ptr", "cmp", "iter", "array",
-        ]
-        .contains(&ty.as_str());
-    (std_ty
-        && !external.contains(&segs[0])
-        && !library.is_empty()
-        && !library.contains(f)
-        && !own.contains(f)
-        && f.starts_with(|c: char| c.is_lowercase()))
-    .then(|| format!("`{ty}::{f}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"))
+        || ["f32", "f64", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "str", "char", "mem", "ptr", "cmp", "iter", "array"].contains(&ty.as_str());
+    (std_ty && !external.contains(&segs[0]) && !library.is_empty() && !library.contains(f) && !own.contains(f) && f.starts_with(|c: char| c.is_lowercase()))
+        .then(|| format!("`{ty}::{f}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok"))
 }
 
 /// Dosyada std'nin boyutsuz tiplerinin yolu geçiyor mu.
 pub(crate) fn names_std_unsized(text: &str) -> bool {
     // Dosya aynı adı kendisi tanımlıyorsa (clap_builder'ın `struct OsStr`'i) `impl .. for OsStr` onunkidir.
-    if text.lines().any(|l| !l.trim_start().starts_with("//") && ["OsStr", "CStr", "Path"].iter().any(|n| l.contains(&format!("struct {n} ")) || l.contains(&format!("struct {n}(")))) {
+    if text
+        .lines()
+        .any(|l| !l.trim_start().starts_with("//") && ["OsStr", "CStr", "Path"].iter().any(|n| l.contains(&format!("struct {n} ")) || l.contains(&format!("struct {n}("))))
+    {
         return false;
     }
     let t = text.replace(' ', "");
@@ -735,11 +589,7 @@ pub(crate) fn names_std_unsized(text: &str) -> bool {
 /// Crate'in kendi tanımladığı `Path`/`OsStr`/`CStr` (makro içinde de: syn `ast_struct! { pub struct Path .. }`).
 pub(crate) fn own_unsized_names(text: &str) -> Vec<String> {
     let words: Vec<&str> = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
-    words
-        .windows(2)
-        .filter(|w| matches!(w[0], "struct" | "enum") && matches!(w[1], "OsStr" | "CStr" | "Path"))
-        .map(|w| w[1].to_string())
-        .collect()
+    words.windows(2).filter(|w| matches!(w[0], "struct" | "enum") && matches!(w[1], "OsStr" | "CStr" | "Path")).map(|w| w[1].to_string()).collect()
 }
 
 pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
@@ -775,11 +625,7 @@ pub(crate) fn defined(ast: &syn::File) -> HashSet<String> {
         struct U<'m>(&'m HashSet<String>, HashSet<String>);
         impl<'ast> Visit<'ast> for U<'_> {
             fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-                if mac
-                    .path
-                    .get_ident()
-                    .is_some_and(|i| self.0.contains(&i.to_string()))
-                {
+                if mac.path.get_ident().is_some_and(|i| self.0.contains(&i.to_string())) {
                     idents(mac.tokens.clone(), &mut self.1);
                 }
                 visit::visit_macro(self, mac);
@@ -838,18 +684,12 @@ fn imported(t: &syn::UseTree, inside: bool, external: &HashSet<String>, out: &mu
 }
 
 /// Bir crate'in kabuk olmayan dosyalarını tarar.
-pub(crate) fn check(
-    c: &Crate,
-    files: &[(String, syn::File)],
-    library: &HashSet<String>,
-    own: &HashSet<String>,
-) -> Findings {
+pub(crate) fn check(c: &Crate, files: &[(String, syn::File)], library: &HashSet<String>, own: &HashSet<String>) -> Findings {
     let mut out = Findings::default();
     let (enabled, _, _) = crate::port::default_features(&c.dir);
     let deps = dependency_names(&c.dir);
     if c.dir.join("build.rs").exists() && !crate::betik::pinned(&c.dir) {
-        out.blockers
-            .push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
+        out.blockers.push(("build.rs".into(), "derleme betiği: Rattle'da yok".into()));
     }
     for (rel, ast) in files.iter().filter(|(rel, _)| !is_shell(rel)) {
         // Bütünü kapalı dosya: başında `#![cfg(feature = "x86")]`, özellik kapalı (zune-jpeg'in işlemciye özel yolları).
@@ -878,16 +718,9 @@ pub(crate) fn report(results: &[(String, Findings)]) -> String {
         "# Rattle uyum raporu\n\nKabuk dosyaları hariç. **Engel**: Rattle'ın Rust lehçesi bunu reddeder. **Not**: derlenir, ama dikkat.\n\n| Crate | Engel | Not |\n|---|---:|---:|\n",
     );
     for (name, f) in results {
-        s.push_str(&format!(
-            "| {name} | {} | {} |\n",
-            f.blockers.len(),
-            f.notes.len()
-        ));
+        s.push_str(&format!("| {name} | {} | {} |\n", f.blockers.len(), f.notes.len()));
     }
-    for (name, f) in results
-        .iter()
-        .filter(|(_, f)| !f.blockers.is_empty() || !f.notes.is_empty())
-    {
+    for (name, f) in results.iter().filter(|(_, f)| !f.blockers.is_empty() || !f.notes.is_empty()) {
         s.push_str(&format!("\n## {name}\n"));
         if !f.blockers.is_empty() {
             s.push_str("\n### Engel\n\n");
@@ -903,11 +736,7 @@ pub(crate) fn report(results: &[(String, Findings)]) -> String {
             }
             s.push_str("\n### Not\n\n");
             for (what, ats) in by {
-                s.push_str(&format!(
-                    "- {what} — {} yerde: {}\n",
-                    ats.len(),
-                    ats.iter().take(4).cloned().collect::<Vec<_>>().join(", ")
-                ));
+                s.push_str(&format!("- {what} — {} yerde: {}\n", ats.len(), ats.iter().take(4).cloned().collect::<Vec<_>>().join(", ")));
             }
         }
     }
@@ -940,7 +769,9 @@ pub(crate) fn non_ascii_ident(text: &str) -> Option<String> {
 mod tests {
     #[test]
     fn makroyla_uretilen_yontem_adlari() {
-        let n = super::macro_fn_names("macro_rules! g { ($a:tt, $t:ty) => { impl R { pub fn $a(&self) -> $t { 0 } } } }\nmacro_rules! h { ($a:tt) => {} }\ng!(get_u16_be_err, u16);\nh!(baska);\n");
+        let n = super::macro_fn_names(
+            "macro_rules! g { ($a:tt, $t:ty) => { impl R { pub fn $a(&self) -> $t { 0 } } } }\nmacro_rules! h { ($a:tt) => {} }\ng!(get_u16_be_err, u16);\nh!(baska);\n",
+        );
         assert_eq!(n, ["get_u16_be_err", "u16"]);
     }
 }

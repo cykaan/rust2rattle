@@ -84,7 +84,12 @@ fn dyn_writers(text: &str) -> Vec<Edit> {
     let writers: Vec<String> = items
         .iter()
         .filter_map(|i| if let syn::Item::Trait(t) = i { Some(t) } else { None })
-        .filter(|t| t.supertraits.iter().any(|b| ["Write", "Read", "Iterator"].iter().any(|n| toks(b).ends_with(n))) || t.items.iter().any(|x| matches!(x, syn::TraitItem::Fn(f) if matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_some()))))
+        .filter(|t| {
+            t.supertraits.iter().any(|b| ["Write", "Read", "Iterator"].iter().any(|n| toks(b).ends_with(n)))
+                || t.items
+                    .iter()
+                    .any(|x| matches!(x, syn::TraitItem::Fn(f) if matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_some())))
+        })
         .map(|t| t.ident.to_string())
         .collect();
     items
@@ -102,15 +107,13 @@ fn parse(text: &str) -> Option<syn::File> {
 /// Boşluklu sözcük metninde bir adı değiştirir.
 fn swap_word(s: &str, name: &str, new: &str) -> String {
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
-    s.match_indices(name)
-        .filter(|(i, _)| !s[..*i].ends_with(word) && !s[i + name.len()..].starts_with(word))
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .fold(s.to_string(), |mut t, (i, _)| {
+    s.match_indices(name).filter(|(i, _)| !s[..*i].ends_with(word) && !s[i + name.len()..].starts_with(word)).collect::<Vec<_>>().into_iter().rev().fold(
+        s.to_string(),
+        |mut t, (i, _)| {
             t.replace_range(i..i + name.len(), new);
             t
-        })
+        },
+    )
 }
 
 fn dir_of(before: &Texts) -> Option<PathBuf> {
@@ -168,7 +171,8 @@ fn default_hashers(text: &str) -> Vec<Edit> {
     impl V<'_> {
         fn body(&mut self, sig: &syn::Signature, b: &syn::Block) {
             if plain_map(&sig.output) {
-                let mut c = Calls(self.0, |c: &syn::ExprCall, _: &str| toks(c).ends_with("RandomState :: new ()").then(|| (c.span().byte_range(), "Default::default()".into())), vec![]);
+                let mut c =
+                    Calls(self.0, |c: &syn::ExprCall, _: &str| toks(c).ends_with("RandomState :: new ()").then(|| (c.span().byte_range(), "Default::default()".into())), vec![]);
                 c.visit_block(b);
                 self.1.extend(c.2);
             }
@@ -289,7 +293,12 @@ fn chosen_by_target(text: &str) -> Vec<Edit> {
             let n = p.ident.to_string();
             elem != n && swap_word(&args, &n, "") != args
         });
-        if !free || im.items.iter().any(|x| matches!(x, syn::ImplItem::Fn(f) if !matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_none()))) {
+        if !free
+            || im
+                .items
+                .iter()
+                .any(|x| matches!(x, syn::ImplItem::Fn(f) if !matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some() && r.mutability.is_none())))
+        {
             continue;
         }
         let mut twin = im.clone();
@@ -403,7 +412,13 @@ fn foreign_spans(text: &str) -> Vec<Edit> {
 /// `cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))` (aho-corasick ve regex-automata'nın testleri): "burada
 /// vektörlü arama olmalı" demek. Rattle biçiminde o arama kapalı; testler vektörsüz makinedeki yolu izler.
 fn simd_probes(text: &str) -> Vec<Edit> {
-    let from = if text.contains("mod tests {") { text.find("mod tests {").unwrap_or(0) } else if text.contains("#[test]") { 0 } else { return vec![] };
+    let from = if text.contains("mod tests {") {
+        text.find("mod tests {").unwrap_or(0)
+    } else if text.contains("#[test]") {
+        0
+    } else {
+        return vec![];
+    };
     text.match_indices("cfg!(")
         .filter(|(i, _)| *i >= from)
         .filter_map(|(i, _)| {
@@ -428,7 +443,9 @@ fn simd_probes(text: &str) -> Vec<Edit> {
 /// sabitlerden kurulan diziyi kendiliğinden kalıcı yapar, Rattle yapmaz. `const { .. }` ikisinde de kalıcıdır (ayraç:
 /// 2021 makrolarının `$e:expr`'i `const` ile başlayamaz).
 fn promoted_consts(text: &str) -> Vec<Edit> {
-    let constant = |w: &str| w.trim().len() > 1 && w.trim().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && w.trim().starts_with(|c: char| c.is_ascii_uppercase());
+    let constant = |w: &str| {
+        w.trim().len() > 1 && w.trim().chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') && w.trim().starts_with(|c: char| c.is_ascii_uppercase())
+    };
     text.match_indices("&[")
         .filter_map(|(i, _)| {
             let end = i + text[i..].find(']')? + 1;
@@ -558,7 +575,7 @@ pub mod __r2r_basvuru {
             let mut bounds: Vec<String> = p.bounds.iter().map(toks).collect();
             for w in g.where_clause.iter().flat_map(|w| &w.predicates) {
                 if let syn::WherePredicate::Type(t) = w
-                    && toks(&t.bounded_ty) == p.ident.to_string()
+                    && p.ident == toks(&t.bounded_ty)
                 {
                     bounds.extend(t.bounds.iter().map(toks));
                 }
@@ -569,7 +586,13 @@ pub mod __r2r_basvuru {
                 return None;
             }
             let n = p.ident.to_string();
-            if has("AsRef<[u8]>") { Some((n, "Bytes", "[u8]")) } else if has("AsRef<str>") { Some((n, "Text", "str")) } else { None }
+            if has("AsRef<[u8]>") {
+                Some((n, "Bytes", "[u8]"))
+            } else if has("AsRef<str>") {
+                Some((n, "Text", "str"))
+            } else {
+                None
+            }
         })
     }
     fn twin(f: &syn::ItemFn, vis: &str) -> Option<String> {
@@ -613,7 +636,11 @@ pub mod __r2r_basvuru {
         }
         let attrs: String = f.attrs.iter().filter(|a| !a.path().is_ident("doc")).map(|a| toks(a) + "\n    ").collect();
         let stmts: String = f.block.stmts.iter().map(|s| toks(s) + "\n        ").collect();
-        Some(format!("#[allow(missing_docs)]\n    {attrs}{vis} {} {{\n        let {arg}: &{} {out} = {arg}.r2r_ref();\n        {stmts}}}", toks(&sig), if l == "'__r2r" { "" } else { &l }))
+        Some(format!(
+            "#[allow(missing_docs)]\n    {attrs}{vis} {} {{\n        let {arg}: &{} {out} = {arg}.r2r_ref();\n        {stmts}}}",
+            toks(&sig),
+            if l == "'__r2r" { "" } else { &l }
+        ))
     }
     let found = |text: &str| -> Vec<Edit> {
         if !text.contains("AsRef<") {
@@ -1003,7 +1030,9 @@ fn quick_overrides(text: &str) -> Vec<Edit> {
                         out.push((at..at, format!("#[cfg(not(feature = \"{}\"))]\n    ", crate::soyut::PROOF_FEATURE)));
                     }
                 }
-                T::Group(g) if g.delimiter() == Delimiter::Brace && matches!(k.checked_sub(1).and_then(|k| v.get(k)), Some(T::Punct(p)) if p.as_char() == '!') => body(g.stream(), of, out),
+                T::Group(g) if g.delimiter() == Delimiter::Brace && matches!(k.checked_sub(1).and_then(|k| v.get(k)), Some(T::Punct(p)) if p.as_char() == '!') => {
+                    body(g.stream(), of, out)
+                }
                 _ => {}
             }
         }
@@ -1125,7 +1154,10 @@ fn enums_from_bits_in_macros(text: &str) -> Vec<Edit> {
                 continue;
             }
             let from = src[..at].rfind(|c: char| !c.is_alphanumeric() && c != ':' && c != '_').map_or(0, |i| i + 1);
-            here.push((r.start + from..r.start + end, format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ Self::__r2r_from_bits({arg}) }} }}", &src[from..end])));
+            here.push((
+                r.start + from..r.start + end,
+                format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ Self::__r2r_from_bits({arg}) }} }}", &src[from..end]),
+            ));
         }
         if here.is_empty() {
             continue;
@@ -1176,7 +1208,10 @@ fn enums_from_bits(text: &str) -> Vec<Edit> {
             let name = f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1;
             let arms: String = enums.get(name)?.iter().map(|(n, v)| format!("{n} => {name}::{v}, ")).collect();
             let r = c.span().byte_range();
-            Some((r.clone(), format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ match {} {{ {arms}_ => unreachable!() }} }} }}", &src[r], toks(&c.args[0]))))
+            Some((
+                r.clone(),
+                format!("{{ #[cfg(not(feature = \"rattle\"))] {{ {} }} #[cfg(feature = \"rattle\")] {{ match {} {{ {arms}_ => unreachable!() }} }} }}", &src[r], toks(&c.args[0])),
+            ))
         },
         vec![],
     );
@@ -1394,7 +1429,10 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                         twin.generics.params.push(syn::parse_quote!('r2r));
                         let mut ok = true;
                         for x in &mut twin.items {
-                            let syn::TraitItem::Fn(f) = x else { ok = false; continue };
+                            let syn::TraitItem::Fn(f) = x else {
+                                ok = false;
+                                continue;
+                            };
                             f.attrs.retain(|a| !a.path().is_ident("doc"));
                             returns |= toks(&f.sig.output).contains('&') || toks(&f.sig.output).contains('\'');
                             ok &= f.default.is_none() && owned_self(&mut f.sig);
@@ -1402,7 +1440,19 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                         if ok {
                             traits += 1;
                             let r = start_of(&tr.attrs, tr.span())..tr.span().byte_range().end;
-                            edits.push((k, (r.clone(), format!("{}\n{}\n\n// rattle-tr: Rattle'da yalnız başvurusu olan tipin trait'i; sonuçlar o başvurunun ömrünü taşır\n{}\n#[allow(missing_docs)]\n{}", crate::kalici::RUST, &t[r], crate::kalici::RATTLE, toks(&twin)))));
+                            edits.push((
+                                k,
+                                (
+                                    r.clone(),
+                                    format!(
+                                        "{}\n{}\n\n// rattle-tr: Rattle'da yalnız başvurusu olan tipin trait'i; sonuçlar o başvurunun ömrünü taşır\n{}\n#[allow(missing_docs)]\n{}",
+                                        crate::kalici::RUST,
+                                        &t[r],
+                                        crate::kalici::RATTLE,
+                                        toks(&twin)
+                                    ),
+                                ),
+                            ));
                         }
                     }
                     syn::Item::Impl(im) if rattle_only(&im.attrs) && im.trait_.as_ref().is_some_and(|x| x.1.is_ident(name.as_str())) => {
@@ -1420,7 +1470,9 @@ fn borrowed_text_traits(before: &Texts, _li: usize, attempt: Attempt) -> Outcome
                 }
             }
         }
-        let bound = before.iter().any(|(_, t)| t.contains(&format!(": {name}")) || t.contains(&format!("+ {name}")) || t.contains(&format!("impl {name} ")) && !t.contains(&format!("impl {name} for")));
+        let bound = before
+            .iter()
+            .any(|(_, t)| t.contains(&format!(": {name}")) || t.contains(&format!("+ {name}")) || t.contains(&format!("impl {name} ")) && !t.contains(&format!("impl {name} for")));
         if traits != 1 || twins != 1 || !returns || bound {
             continue;
         }
@@ -1528,7 +1580,10 @@ pub mod __r2r_dizin {
             if !matches!(out, syn::Type::Slice(_)) && toks(out) != "str" {
                 continue;
             }
-            let (syn::PathArguments::AngleBracketed(a), Some(f)) = (&last.arguments, im.items.iter().find_map(|x| if let syn::ImplItem::Fn(f) = x { Some(f) } else { None })) else { continue };
+            let (syn::PathArguments::AngleBracketed(a), Some(f)) = (&last.arguments, im.items.iter().find_map(|x| if let syn::ImplItem::Fn(f) = x { Some(f) } else { None }))
+            else {
+                continue;
+            };
             let (Some(by), Some(syn::FnArg::Typed(arg))) = (a.args.first(), f.sig.inputs.iter().nth(1)) else { continue };
             let mut g = im.generics.clone();
             g.params.insert(0, syn::parse_quote!('__r2r));
@@ -1538,7 +1593,11 @@ pub mod __r2r_dizin {
             let body = toks(&f.block).replace("Self :: Output", &toks(out));
             let twin = format!(
                 "\n\nimpl{gi} crate::__r2r_dizin::At<'__r2r, {}> for {of} {gw} {{\n    type Out = &'__r2r {};\n    #[inline]\n    fn r2r_at(&'__r2r self, {}: {}) -> &'__r2r {} {body}\n}}",
-                toks(by), toks(out), toks(&arg.pat), toks(by), toks(out)
+                toks(by),
+                toks(out),
+                toks(&arg.pat),
+                toks(by),
+                toks(out)
             );
             edits.push((start..start, "#[cfg(not(feature = \"rattle\"))] // rattle-tr: Rattle'da `Output` boyutlu olmalı\n".into()));
             edits.push((im.span().byte_range().end..im.span().byte_range().end, twin));
@@ -1590,7 +1649,12 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
             let Some(last) = im.trait_.as_ref().and_then(|t| t.1.segments.last()).filter(|s| s.ident == "Index") else { continue };
             let by = toks(&last.arguments).replace(' ', "");
             let by = by.trim_start_matches("::").trim_matches(['<', '>']).to_string();
-            let vec_index = im.generics.where_clause.as_ref().is_some_and(|w| w.predicates.iter().any(|p| { let p = toks(p).replace(' ', ""); p.starts_with("Vec<") && p.ends_with(&format!(":Index<{by}>")) }));
+            let vec_index = im.generics.where_clause.as_ref().is_some_and(|w| {
+                w.predicates.iter().any(|p| {
+                    let p = toks(p).replace(' ', "");
+                    p.starts_with("Vec<") && p.ends_with(&format!(":Index<{by}>"))
+                })
+            });
             if !vec_index || off_in_rattle(&im.attrs) {
                 continue;
             }
@@ -1599,7 +1663,9 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
                 let syn::ImplItem::Fn(f) = x else { return None };
                 let b = toks(&f.block).replace(' ', "");
                 b.strip_prefix("{self.")?.split_once(".index(").map(|(f, _)| f.to_string())
-            }) else { continue };
+            }) else {
+                continue;
+            };
             let mut one = im.clone();
             one.generics.params = one.generics.params.into_iter().filter(|p| !matches!(p, syn::GenericParam::Type(t) if t.ident == by)).collect();
             let narrow = swap_word(&toks(&one), &by, "usize");
@@ -1632,13 +1698,16 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
         Some((e.file.clone(), (base.end, base.end), format!(".{field}")))
     });
     let n = spots.borrow().len();
-    let after: Texts = before.iter().map(|(f, _)| {
-        let mut now = std::fs::read_to_string(f).unwrap_or_default();
-        for (narrow, orig) in &impls {
-            now = now.replace(narrow, orig);
-        }
-        (f.clone(), now)
-    }).collect();
+    let after: Texts = before
+        .iter()
+        .map(|(f, _)| {
+            let mut now = std::fs::read_to_string(f).unwrap_or_default();
+            for (narrow, orig) in &impls {
+                now = now.replace(narrow, orig);
+            }
+            (f.clone(), now)
+        })
+        .collect();
     crate::dilim::write_all(before);
     if n == 0 {
         return None;
@@ -1676,20 +1745,41 @@ mod tests {
     fn ninth_round() {
         let done = |f: fn(&str) -> Vec<Edit>, t: &str| apply(t, f(t));
         assert_eq!(done(byte_cows, "g(Cow::Borrowed(b\"a b\"), Cow::Borrowed(b));"), "g(Cow::Borrowed(&b\"a b\"[..]), Cow::Borrowed(b));");
-        let t = done(racy_reads, "fn f() { if let Some(stamp) = l.o() { let v = ptr::read_volatile(p); if l.v(stamp) { return v; } } l.w(); if let Some(stamp) = l.o() { return 1; } }");
+        let t = done(
+            racy_reads,
+            "fn f() { if let Some(stamp) = l.o() { let v = ptr::read_volatile(p); if l.v(stamp) { return v; } } l.w(); if let Some(stamp) = l.o() { return 1; } }",
+        );
         assert_eq!(t.matches("not(feature = \"rattle\")").count(), 1, "{t}");
         let t = done(projected_outlives, "enum D<'p, A: Array> { I(V<'p, A::Item>) } enum E<'p, A: Array + 'p> { I(V<'p, A::Item>) }");
         assert!(t.contains("D<'p, A: Array + 'p>") && !t.contains("'p + 'p"), "{t}");
-        let t = done(quick_overrides, "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }");
+        let t = done(
+            quick_overrides,
+            "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }",
+        );
         assert_eq!(t.matches("r2r_kanit").count(), 3, "{t}");
-        let t = done(enums_from_bits_in_macros, "enum A { X = 0, Y = 9 } macro_rules! m { ($b:ident) => { const unsafe fn n($b: u8) -> Self { unsafe { core::mem::transmute($b) } } }; } impl A { m!(b); }");
+        let t = done(
+            enums_from_bits_in_macros,
+            "enum A { X = 0, Y = 9 } macro_rules! m { ($b:ident) => { const unsafe fn n($b: u8) -> Self { unsafe { core::mem::transmute($b) } } }; } impl A { m!(b); }",
+        );
         assert!(t.contains("{ Self::__r2r_from_bits($b) }") && t.contains("9 => Self::Y"), "{t}");
-        assert_eq!(done(enums_from_bits_in_macros, "struct A; macro_rules! m { ($b:ident) => { fn n($b: u8) -> Self { transmute($b) } }; } impl A { m!(b); }").matches("cfg").count(), 0);
-        let t = done(unchecked_paths, "macro_rules! m { () => { char::from_u32_unchecked(1); NonZeroU16::new_unchecked(x) }; } fn f() { ::core::num::NonZeroU8::new_unchecked(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }");
-        assert_eq!(t, "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }");
+        assert_eq!(
+            done(enums_from_bits_in_macros, "struct A; macro_rules! m { ($b:ident) => { fn n($b: u8) -> Self { transmute($b) } }; } impl A { m!(b); }").matches("cfg").count(),
+            0
+        );
+        let t = done(
+            unchecked_paths,
+            "macro_rules! m { () => { char::from_u32_unchecked(1); NonZeroU16::new_unchecked(x) }; } fn f() { ::core::num::NonZeroU8::new_unchecked(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }",
+        );
+        assert_eq!(
+            t,
+            "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }"
+        );
         let t = done(enums_from_bits, "enum S { A = 0, B = 1 } const fn f(d: u8) -> S { unsafe { mem::transmute::<u8, S>(d & 1) } }");
         assert!(t.contains("match d & 1 { 0 => S::A, 1 => S::B, _ => unreachable!() }"), "{t}");
-        let t = done(transmute_asserts, "use core::{mem, fmt};\nmacro_rules! s { ($( $bool: expr, )+) => { fn _static_assert() { $( let _ = mem::transmute::<[u8; $bool as usize], u8>; )+\n } } }");
+        let t = done(
+            transmute_asserts,
+            "use core::{mem, fmt};\nmacro_rules! s { ($( $bool: expr, )+) => { fn _static_assert() { $( let _ = mem::transmute::<[u8; $bool as usize], u8>; )+\n } } }",
+        );
         assert!(t.contains("use core::{fmt}") && t.contains("const _: () = assert!($bool);") && !t.contains("transmute"), "{t}");
         let t = done(self_derefs, "impl Deref for X { fn f(&self) { self.deref()[1]; self.a.deref(); } }");
         assert!(t.contains("(&**self)[1]") && t.contains("self.a.deref()"), "{t}");

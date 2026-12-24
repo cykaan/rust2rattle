@@ -11,11 +11,7 @@ pub(crate) type Texts = Vec<(PathBuf, String)>;
 pub(crate) fn crate_texts(dir: &Path, crate_dirs: &HashSet<PathBuf>) -> Texts {
     let mut files = Vec::new();
     rust_files(&dir.join("src"), crate_dirs, &mut files);
-    files
-        .iter()
-        .filter(|f| !is_shell(&f.display().to_string()))
-        .filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t)))
-        .collect()
+    files.iter().filter(|f| !is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect()
 }
 
 pub(crate) fn write_all(texts: &Texts) {
@@ -109,11 +105,7 @@ fn with_defaults(
             continue;
         };
         let Some(fns) = defaults.get(&name) else { continue };
-        let have: HashSet<String> = im
-            .items
-            .iter()
-            .filter_map(|i| if let syn::ImplItem::Fn(f) = i { Some(f.sig.ident.to_string()) } else { None })
-            .collect();
+        let have: HashSet<String> = im.items.iter().filter_map(|i| if let syn::ImplItem::Fn(f) = i { Some(f.sig.ident.to_string()) } else { None }).collect();
         let mut s = String::new();
         for (f, body) in fns.iter().filter(|(f, _)| !have.contains(f)) {
             let key = format!("{name}::{f}");
@@ -173,11 +165,7 @@ pub(crate) fn defaults_into_unsized_impls(root: &Path) -> Vec<String> {
         let mut done = total;
         if !ok() {
             // Hepsi birden olmadı: tek tek (gövdesi trait'in modülündeki bir ada bağlı olan kalır).
-            let good: HashSet<String> = if total <= 16 {
-                used.into_iter().filter(|k| apply(Some(&HashSet::from([k.clone()]))).0 > 0 && ok()).collect()
-            } else {
-                HashSet::new()
-            };
+            let good: HashSet<String> = if total <= 16 { used.into_iter().filter(|k| apply(Some(&HashSet::from([k.clone()]))).0 > 0 && ok()).collect() } else { HashSet::new() };
             done = good.len();
             n = apply(Some(&good)).0;
             if done > 0 && !ok() {
@@ -229,10 +217,7 @@ fn size_of_val_calls(text: &str) -> Vec<(usize, usize)> {
         let start = text[..s].rfind(|c| !path(c)).map_or(0, |p| p + text[p..].chars().next().map_or(1, char::len_utf8));
         let head = &text[start..s];
         // Yalnız çıplak ad ya da `mem::` yolu; `fn size_of_val(`, `.size_of_val(`, `my_size_of_val(` değil.
-        if !(head.is_empty() || head == "mem::" || head.ends_with("::mem::"))
-            || text[..start].trim_end().ends_with("fn")
-            || text[..start].ends_with('.')
-        {
+        if !(head.is_empty() || head == "mem::" || head.ends_with("::mem::")) || text[..start].trim_end().ends_with("fn") || text[..start].ends_with('.') {
             continue;
         }
         let line = text[..s].rfind('\n').map_or(0, |p| p + 1);
@@ -253,11 +238,7 @@ pub(crate) fn slice_size_of_val(root: &Path) -> Vec<String> {
     let mut out = vec![];
     for c in &crates {
         let before = crate_texts(&c.dir, &dirs);
-        let calls: Vec<(usize, (usize, usize))> = before
-            .iter()
-            .enumerate()
-            .flat_map(|(i, (_, t))| size_of_val_calls(t).into_iter().map(move |r| (i, r)))
-            .collect();
+        let calls: Vec<(usize, (usize, usize))> = before.iter().enumerate().flat_map(|(i, (_, t))| size_of_val_calls(t).into_iter().map(move |r| (i, r))).collect();
         let lib = c.dir.join("src/lib.rs");
         let Some(li) = before.iter().position(|(f, _)| *f == lib) else { continue };
         // Araç ikinci kez çalıştırıldıysa eklenen modülün kendisi yeniden yazılmasın.
