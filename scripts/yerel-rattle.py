@@ -18,6 +18,7 @@ ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözle�
 ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
+ap.add_argument('--parca', help='`--kanit` ile, bellek yetmeyince: adı şöyle başlayan işlevler (a,b,c; modül adı olur) ayrı ayrı denenir; teorem yazılmaz')
 ap.add_argument('--cikar', default='', help='`--zorla` ile: kanıt hedefinde kapanacak seçenekler ve aynı adlı bağımlılıklar (ör. serde)')
 ap.add_argument('--sure', default='60')
 ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
@@ -63,7 +64,7 @@ def kosul(kw, d, test=False):
 
 yapilan = {}
 def kos(adim, w, cikti, d, kok, ek=()):
-    komut = [R, adim, *w, '--threads', '2', '--output', cikti, *ek, kok]
+    komut = [R, adim, *w, '--threads', os.environ.get('KOL', '2'), '--output', cikti, *ek, kok]
     p = subprocess.run(komut, cwd=d, capture_output=True, text=True, errors='replace')
     return p.returncode, p.stdout + p.stderr
 
@@ -201,7 +202,7 @@ K = os.path.join(A.derleyici, 'kanit')
 def kanit_adimi(adim, kw, d, b, alt_soz, cikti, ek):
     m = open(f'{K}/secenekler').read().split('\n')
     os.makedirs(os.path.dirname(cikti), exist_ok=True)
-    w = [*kosul(kw, d), '--threads', '2', '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
+    w = [*kosul(kw, d), '--threads', os.environ.get('KOL', '2'), '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
     if adim != 'typing': w += [*secenek(b), *[y for x in alt_soz for y in ('--contracts', x)], *ek, '--untracked', kw['root']]
     else: w += [*[y for x in alt_soz for y in ('--contracts', x)], *ek]
     p = subprocess.run([R, adim, *w], cwd=d, capture_output=True, text=True, errors='replace')
@@ -250,11 +251,20 @@ rattle_library(
     open(y, 'w').write(s); print(f'  hedef yazıldı: {y}')
 def kanitla(kw, d):
     b = bagimliliklar(kw, d); t = time.time(); o = arayuz(':' + kw['name'], d); c = sozlesme(o); alt_soz = altlar(kw, d)
+    if A.parca:
+        son = 0
+        for ad in A.parca.split(','):
+            t = time.time(); k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.deneme', ['--trial', '--no-callees', '--only', ad, *(antt(kw, d, 'proofs', '--antt') or otomatik())])
+            print(f"{ad}: {'eksik yok' if not k else 'DÜŞTÜ'} ({time.time()-t:.0f} sn)", flush=True); son |= k
+            if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
+            if k: yaz(m)
+        return son
     k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', antt(kw, d, 'proofs', '--antt') or otomatik())
     if not k:
         hepsi = list(dict.fromkeys([f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in b if not x.startswith(STD)] + [c]))
         k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem'])
     print(f"{kw['name']}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
+    if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
     if k: yaz(m)
     elif A.yaz: hedef_yaz(kw, d)
     # Her biri yüzlerce MB. Kayıtta başka bir crate'in kullandığı sözleşme kalır (onun altındakiler de bunu okur).

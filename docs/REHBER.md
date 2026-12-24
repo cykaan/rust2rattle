@@ -245,6 +245,32 @@ beşi: format, nav, package/open, anim ve players/common (14.925 satır, 196 sn,
 şey, tanımsız davranış (bellek hatası) olmadığıdır; programın doğru iş yaptığı ya da panik olmadığı değil. Rust'ta kalan
 kapıların ötesi ve bağımlılıkların kendi kanıtı ayrıdır (glam kayıtta kanıtlı). Sınama: format'a eklenen denetimsiz
 `*ptr.add(i)` reddedildi. kımıltı, fl0wers, brug ve factory serde_core'a bağlı: onun sözleşmesi 8 GB'a sığmıyor, bekliyor.
+
+**Beş uygulamanın kendi kodu (24 Aralık, DENEME; gerçek teorem değil).** Bağımlılıkların bir kısmı yerine aynı imzaları taşıyan,
+içi boş kütüphaneler kondu (`scripts/deneme-kayit`: serde_json, toml, earcutr) ve serde türetmeleri kopyadan çıkarıldı
+(`scripts/serdesiz.py`); çünkü serde_core'un sözleşmesi 18 GB'tan fazla bellek istiyor. Elle kanıt yazılmadı. Kasıtlı bellek
+hatası (`*ptr.add(i)`) aynı düzende reddedildi.
+
+| uygulama | sonuç |
+| --- | --- |
+| brug, Sculta-TR lang / cli / mcp, fl0wers-cli, fl0wers-mcp, Tellforge factory | bütün crate: teorem ve tip denetimi geçti |
+| kımıltı (27 bin satır), sculta-core (43 bin satır) | bütün modüller tek tek (`--parca`) eksiksiz; tek parça teorem 6 GB'a sığmıyor (sculta-core'da denenmedi) |
+| fl0wers-core | 44 modülün hepsi (`--parca`); `build_map` kendiliğinden bölünerek |
+
+**Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
+aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
+dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`
+`ControlFlow` ile dışarı taşınır. fl0wers `build_map` (28 bin parça) bölünmeden sınırı aşıyor, 3 parça ayrılınca geçiyor;
+13 haritanın çıktısı bayt bayt aynı. Sınırı yalnız boy belirlemez: kısa bir işlev takılırsa `R2R_BOL=4000 rust2rattle kural bol .`
+eşiği düşürür. Derlenmeyen parça bölünmez; `const`, `async` işlevlere ve makro içindeki çıkışlara dokunulmaz, uzun kalan
+işlevin adı yazılır.
+
+Kanıt için eklenen iki kural: kapanış içindeki `ptr::eq`, başka crate'in dizi sabiti. sculta-core'un SIMD yazımları Rattle'da
+kapalı (düz yazım derlenir), kanıt onları kapsamaz. Gerçek teorem için eksik kalanlar: clap_builder'da `OsStr` ve `Str`'nin
+`AsRef<Path>`'i `specs/Impls.antt` ister (denemede çıkarıldı); earcutr'ın kullandığı `tuples`, `tuple_windows`
+itertools'un kanıtlı hedefinde kapalı; anyhow, clap, clap_builder,
+anstream ve earcutr'ın kanıtlı hedefi yok (miniz_oxide, flate2 ve png 24 Aralık'ta kanıtlandı).
+
 Kanıt 10.000 parçadan uzun sabiti kabul etmez; `metin` 8.000 bayttan uzun gömülü metni Rattle'da parçalardan birleştirir.
 
 **Gerçek Rattle'da (23 Aralık 2026, kanıtsız):** dört uygulamanın on iki parçası da derleniyor ve testleri derleniyor.

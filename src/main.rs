@@ -27,6 +27,7 @@ mod beklenen;
 mod betik;
 mod bicim;
 mod birkez;
+mod bol;
 mod bosyer;
 mod denetimli;
 mod dilim;
@@ -255,6 +256,7 @@ fn main() {
             "soyut" => soyut::run(&root),
             "gercek" => gercek::run(&root),
             "yerel" => yerel::run(&root),
+            "bol" => bol::run(&root),
             "metinsi" => metinsi::run(&root),
             "kutu" => kutu::run(&root),
             "kapali" => kapali::run(&root),
