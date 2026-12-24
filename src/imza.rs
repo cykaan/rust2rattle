@@ -131,8 +131,7 @@ fn known_bounds(text: &str, known: &Known) -> Vec<Edit> {
         let syn::Type::Path(p) = &*i.self_ty else { return };
         let Some(last) = p.path.segments.last() else { return };
         let (Some(pairs), syn::PathArguments::AngleBracketed(a)) = (known.get(&last.ident.to_string()), &last.arguments) else { return };
-        let lives: Vec<String> = a.args.iter().filter_map(|x| if let syn::GenericArgument::Lifetime(l) = x { Some(l.to_string()) } else { None }).collect();
-        let types: Vec<String> = a.args.iter().filter_map(|x| if let syn::GenericArgument::Type(t) = x { Some(toks(t)) } else { None }).collect();
+        let (lives, types) = arguments(a);
         let said = |ty: &str, life: &syn::Lifetime| pairs.iter().any(|(t, l)| types.get(*t).is_some_and(|x| x == ty) && lives.get(*l).is_some_and(|x| *x == life.to_string()));
         for t in i.generics.type_params() {
             drop_from(text, &t.bounds, t.colon_token.map(|c| c.span().byte_range()), &|l| said(&t.ident.to_string(), l), &mut edits);
@@ -143,8 +142,52 @@ fn known_bounds(text: &str, known: &Known) -> Vec<Edit> {
                 drop_from(text, &t.bounds, None, &|l| said(&toks(&t.bounded_ty), l), &mut edits);
             }
         }
+        // Metodun içindeki yardımcı: `fn has_next<'de, 'a, R: Read<'de> + 'a>(seq: &mut Seq<'a, R>)`.
+        syn::visit::Visit::visit_item_impl(&mut Inner { text, known, edits: &mut edits }, i);
     });
     edits
+}
+
+struct Inner<'x> {
+    text: &'x str,
+    known: &'x Known,
+    edits: &'x mut Vec<Edit>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Inner<'_> {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let mut said = Said { known: self.known, pairs: vec![] };
+        for a in &f.sig.inputs {
+            syn::visit::Visit::visit_fn_arg(&mut said, a);
+        }
+        let is = |ty: &str, l: &syn::Lifetime| said.pairs.iter().any(|(t, x)| t == ty && *x == l.to_string());
+        for t in f.sig.generics.type_params() {
+            drop_from(self.text, &t.bounds, t.colon_token.map(|c| c.span().byte_range()), &|l| is(&t.ident.to_string(), l), self.edits);
+        }
+        syn::visit::visit_item_fn(self, f);
+    }
+}
+
+/// Bir tipin içindeki `Seq<'a, R>`'lerin söylediği `R: 'a`'lar.
+struct Said<'x> {
+    known: &'x Known,
+    pairs: Vec<(String, String)>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Said<'_> {
+    fn visit_path_segment(&mut self, s: &'ast syn::PathSegment) {
+        if let (Some(pairs), syn::PathArguments::AngleBracketed(a)) = (self.known.get(&s.ident.to_string()), &s.arguments) {
+            let (lives, types) = arguments(a);
+            self.pairs.extend(pairs.iter().filter_map(|(t, l)| Some((types.get(*t)?.clone(), lives.get(*l)?.clone()))));
+        }
+        syn::visit::visit_path_segment(self, s);
+    }
+}
+
+fn arguments(a: &syn::AngleBracketedGenericArguments) -> (Vec<String>, Vec<String>) {
+    let lives = a.args.iter().filter_map(|x| if let syn::GenericArgument::Lifetime(l) = x { Some(l.to_string()) } else { None }).collect();
+    let types = a.args.iter().filter_map(|x| if let syn::GenericArgument::Type(t) = x { Some(toks(t)) } else { None }).collect();
+    (lives, types)
 }
 
 fn drop_from(text: &str, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>, colon: Option<Range<usize>>, said: &dyn Fn(&syn::Lifetime) -> bool, edits: &mut Vec<Edit>) {
@@ -178,6 +221,8 @@ mod tests {
         assert!(go("impl<'de, 'a, R: Read<'de> + 'a> de::SeqAccess<'de> for Seq<'a, R> {}").starts_with("impl<'de, 'a, R: Read<'de>>"));
         assert!(go("impl<'de, 'a, R: 'a> SeqAccess<'de> for Seq<'a, R> {}").starts_with("impl<'de, 'a, R>"));
         assert!(go("impl<'de, 'a, R> SeqAccess<'de> for Seq<'a, R> where R: Read<'de> + 'a, {}").contains("where R: Read<'de>,"));
+        let inner = go("impl<'de, 'a, R: Read<'de>> SeqAccess<'de> for Seq<'a, R> { fn n(&mut self) { fn h<'de, 'a, R: Read<'de> + 'a>(s: &mut Seq<'a, R>) {} fn k<'a, R: 'a>(s: &'a R) {} } }");
+        assert!(inner.contains("fn h<'de, 'a, R: Read<'de>>(") && inner.contains("fn k<'a, R: 'a>("), "{inner}");
         for stays in ["impl<'de, 'a, R: Read<'de> + 'a> SeqAccess<'de> for Own<'a, R> {}", "impl<'de: 'a, 'a, R: Read<'de> + 'de> SeqAccess<'de> for Seq<'a, R> {}", "impl<'a, R: Read + 'a> Other for Seq<'a, R> {}"] {
             assert_eq!(go(stays), stays);
         }
