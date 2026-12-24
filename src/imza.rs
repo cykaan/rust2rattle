@@ -20,7 +20,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         change(before, li, attempt, "serde metodunun adları trait'teki gibi `&'static`", |t, _| static_names(t))
     });
     out.extend(each_crate(root, |before, li, attempt| {
-        change(before, li, attempt, "serde uygulamasında tipin zaten söylediği `R: 'a` kaldırıldı", |t, known| known_bounds(t, known))
+        change(before, li, attempt, "serde uygulamasında tipin zaten söylediği `R: 'a` kaldırıldı", known_bounds)
     }));
     out
 }
