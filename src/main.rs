@@ -37,6 +37,7 @@ mod duz;
 mod esit;
 mod gercek;
 mod guvenli;
+mod hata;
 mod hucre;
 mod igne;
 mod imza;
@@ -44,6 +45,7 @@ mod incelt;
 mod inek;
 mod kabukla;
 mod kalici;
+mod kalip;
 mod kapali;
 mod kapat;
 mod kapi;
@@ -257,6 +259,7 @@ fn main() {
             "gercek" => gercek::run(&root),
             "yerel" => yerel::run(&root),
             "bol" => bol::run(&root),
+            "kanit" => port::proof_twins(&root),
             "metinsi" => metinsi::run(&root),
             "kutu" => kutu::run(&root),
             "kapali" => kapali::run(&root),

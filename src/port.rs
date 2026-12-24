@@ -225,13 +225,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
     // Rattle özelliğiyle derlenir hâle geldikten sonra: `--kismi`'de öncesi derlenmez.
     gated.extend(crate::soyut::late(&root));
-    gated.extend(crate::vektor::run(&root));
-    gated.extend(crate::bayt::run(&root));
-    gated.extend(crate::hucre::run(&root));
-    gated.extend(crate::bosyer::run(&root));
-    gated.extend(crate::birkez::run(&root));
-    gated.extend(crate::ayrik::run(&root));
-    gated.extend(crate::denetimli::weak_thread_impls(&root));
+    gated.extend(proof_twins(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| {
@@ -768,6 +762,22 @@ fn has_open_test(text: &str) -> bool {
         let above = above.strip_suffix("__r2r_oge! {").unwrap_or(above).trim_end();
         !above.ends_with(closed)
     })
+}
+
+/// Yalnız kanıtlı hedefi değiştiren kurallar (`rust2rattle kural kanit .`).
+pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
+    let rules: [fn(&Path) -> Vec<String>; 9] = [
+        crate::vektor::run,
+        crate::bayt::run,
+        crate::hucre::run,
+        crate::bosyer::run,
+        crate::birkez::run,
+        crate::ayrik::run,
+        crate::denetimli::weak_thread_impls,
+        crate::hata::run,
+        crate::kalip::run,
+    ];
+    rules.iter().flat_map(|r| r(root)).collect()
 }
 
 #[cfg(test)]
