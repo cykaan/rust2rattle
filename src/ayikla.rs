@@ -882,7 +882,8 @@ fn external_tests(text: &str, which: &dyn Fn(&syn::ItemFn) -> bool) -> Vec<std::
     let mut out = vec![];
     for i in items {
         if let syn::Item::Fn(f) = i
-            && f.attrs.iter().any(|a| a.path().is_ident("test"))
+            // `#[cfg(test)]` yardımcısı da (flate2'nin `random_bytes`'ı): açık kalırsa test hedefi derlenmez.
+            && f.attrs.iter().any(|a| a.path().is_ident("test") || a.path().is_ident("cfg") && a.parse_args::<syn::Path>().is_ok_and(|p| p.is_ident("test")))
             && which(f)
         {
             out.push(syn::spanned::Spanned::span(f).byte_range());
@@ -903,7 +904,8 @@ fn blanked(text: &str, ranges: &[std::ops::Range<usize>]) -> String {
 fn gate_single_tests(file: &Path, dev: &HashSet<String>) -> usize {
     let Ok(text) = fs::read_to_string(file) else { return 0 };
     let found = external_tests(&text, &|f| !crate::uyum::off_in_rattle(&f.attrs) && dev.iter().any(|d| mentions_crate(&text[syn::spanned::Spanned::span(f).byte_range()], d)));
-    let rest = blanked(&text, &found);
+    // Belgedeki örnek (`//! use futures::..`) kullanım değildir.
+    let rest = code_only(&blanked(&text, &found));
     if found.is_empty() || dev.iter().any(|d| mentions_crate(&rest, d)) {
         return 0;
     }
@@ -2370,6 +2372,26 @@ pub(crate) fn drop_doc_includes(root: &Path) -> Vec<String> {
     out
 }
 
+/// `#![cfg_attr(test, deny(warnings))]` (flate2, http-body): Rattle derlemesinde kapanan testler geride "kullanılmıyor"
+/// uyarıları bırakır, bu satır onları hataya çevirir ve sonraki kuralların hepsi reddedilir. Yalnız orada kapanır.
+pub(crate) fn warnings_stay_warnings(root: &Path) -> Vec<String> {
+    const LINE: &str = "#![cfg_attr(test, deny(warnings))]";
+    let mut crates = Vec::new();
+    crate::find_crates(root, &mut crates);
+    let mut out = vec![];
+    for c in &crates {
+        let lib = c.dir.join("src/lib.rs");
+        let Ok(text) = fs::read_to_string(&lib) else { continue };
+        if !text.contains(LINE) {
+            continue;
+        }
+        crate::kapat::ensure_rattle_feature(&c.dir.join("Cargo.toml"));
+        fs::write(&lib, text.replace(LINE, "#![cfg_attr(all(test, not(feature = \"rattle\")), deny(warnings))]")).ok();
+        out.push(format!("{}: testlerde uyarıyı hata sayan `deny(warnings)` Rattle derlemesinde kapalı", c.name));
+    }
+    out
+}
+
 /// Fonksiyon içindeki `thread_local!`, aynı bloktaki `use std::cell::Cell;` gibi yerel içe aktarmayı göremiyor
 /// (Rattle makroyu modül düzeyinde açıyor; foldhash: "nothing named `Cell` is in scope"). Makronun içinde bu
 /// adlar tam yoluyla yazılır (`::std::cell::Cell`); Rust'ta anlam aynı.
@@ -3133,4 +3155,24 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tek_test_testleri {
+    #[test]
+    fn yalniz_anan_test_kapanir() {
+        let dir = std::env::temp_dir().join(format!("r2r_tek_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("lib.rs");
+        let dev = ["rand".to_string(), "futures".to_string()].into();
+        std::fs::write(&f, "//! use futures::Stream;\n#[cfg(test)]\nfn bytes() { rand::rng() }\n#[test]\nfn a() { rand::x() }\n#[test]\nfn b() {}\n").unwrap();
+        assert_eq!(super::gate_single_tests(&f, &dev), 2);
+        let t = std::fs::read_to_string(&f).unwrap();
+        assert!(!t.contains("rattle-tr: Rattle'da olmayan test bağımlılığı\n#[test]\nfn b"), "{t}");
+        // İkinci geçişte iş kalmaz; bağımlılığı başka kod da anıyorsa modül kuralına bırakılır.
+        assert_eq!(super::gate_single_tests(&f, &dev), 0);
+        std::fs::write(&f, "use rand::Rng;\n#[test]\nfn a() { rand::x() }\n").unwrap();
+        assert_eq!(super::gate_single_tests(&f, &dev), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

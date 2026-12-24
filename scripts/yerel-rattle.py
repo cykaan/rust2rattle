@@ -88,7 +88,9 @@ def arayuz(etiket, d):
         if k: print(f"BAĞIMLILIK {kw['name']} düştü:"); yaz(c); sys.exit(2)
     yapilan[dd, kw['name']] = o; alt[o] = b; nesne_kaynagi[o] = (kw, dd, b)
     return o
-def ozet(o): return hashlib.sha256(open(o + '.rti', 'rb').read()).hexdigest()
+def ozet(o):
+    # `.rtc`: gövdeler çağırana gömülebilir, yalnız onlar değişse de üsttekiler yeniden derlenir.
+    return hashlib.sha256(b''.join(open(o + x, 'rb').read() for x in ('.rti', '.rtc') if os.path.exists(o + x))).hexdigest()
 alt = {}
 def bagimliliklar(kw, d):
     """Doğrudan ve dolaylı bütün bağımlılıklar, alttakiler önce; std'nin altındakiler de."""
