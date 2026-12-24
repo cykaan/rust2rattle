@@ -1,0 +1,66 @@
+
+impl Yaz for serde_json::Value {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        use serde_json::Value;
+        match self {
+            Value::Null => o.push(0),
+            Value::Bool(b) => {
+                o.push(1);
+                b.yaz(o);
+            }
+            Value::Number(n) => {
+                if let Some(x) = n.as_u64() {
+                    o.push(2);
+                    x.yaz(o);
+                } else if let Some(x) = n.as_i64() {
+                    o.push(3);
+                    x.yaz(o);
+                } else {
+                    o.push(4);
+                    n.as_f64().unwrap_or(0.0).yaz(o);
+                }
+            }
+            Value::String(s) => {
+                o.push(5);
+                s.yaz(o);
+            }
+            Value::Array(v) => {
+                o.push(6);
+                v.yaz(o);
+            }
+            Value::Object(m) => {
+                o.push(7);
+                (m.len() as u64).yaz(o);
+                for (k, v) in m.iter() {
+                    k.yaz(o);
+                    v.yaz(o);
+                }
+            }
+        }
+    }
+}
+
+impl Oku for serde_json::Value {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        use serde_json::Value;
+        match bayt(b, i) {
+            0 => Value::Null,
+            1 => Value::Bool(bool::oku(b, i)),
+            2 => Value::from(u64::oku(b, i)),
+            3 => Value::from(i64::oku(b, i)),
+            4 => Value::from(f64::oku(b, i)),
+            5 => Value::String(String::oku(b, i)),
+            6 => Value::Array(<Vec<Value> as Oku>::oku(b, i)),
+            _ => {
+                let n = u64::oku(b, i);
+                let mut m = serde_json::Map::new();
+                for _ in 0..n {
+                    let k = String::oku(b, i);
+                    let v = <Value as Oku>::oku(b, i);
+                    m.insert(k, v);
+                }
+                Value::Object(m)
+            }
+        }
+    }
+}

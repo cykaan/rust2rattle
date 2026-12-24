@@ -218,6 +218,7 @@ pub(crate) fn run(
     gated.extend(crate::metinsi::run(&root));
     gated.extend(crate::kutu::run(&root));
     gated.extend(crate::kapali::run(&root));
+    gated.extend(crate::metin::split_long(&root));
     gated.extend(crate::inek::run(&root));
     gated.extend(crate::sistem::run(&root, &rattle));
     gated.extend(crate::ayikla::gate_unwind_tests(&root));
@@ -239,6 +240,8 @@ pub(crate) fn run(
     }
     // Programlar: kabuk ve ona bağlı olanlar Rattle'da kapanır, çekirdek köprüsüz girer.
     gated.extend(crate::kismi::core_only(&root, &rattle, available));
+    // Rattle özelliğiyle derlenir hâle geldikten sonra: `--kismi`'de öncesi derlenmez.
+    gated.extend(crate::soyut::late(&root));
     let findings: HashMap<String, usize> = check_results(&root, Some(&rattle), available)
         .into_iter()
         .map(|(n, f)| {
@@ -397,6 +400,7 @@ pub(crate) fn run(
             inside * 100 / total.max(1)
         ));
     }
+    gated.extend(crate::bagla::run(&root));
 
     eprintln!("6/6 Bazel dosyaları");
     let written = bazel(&root, &module_dir, &infos)?;
@@ -1341,9 +1345,21 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             );
         }
         if program {
+            let bag = crate::bagla::wired(&i.dir);
+            let (note, on, foreign, cc) = if bag {
+                // Dış kod (TLS, süreç açma) çağıranın yığınında çalışır; 100 KB yetmez.
+                (
+                    "programın Rust hâlinden (`_rust`) bağlanır.",
+                    format!("\"rattle\", \"{}\"", crate::bagla::FEATURE),
+                    "    foreign_stack = 2097152,\n",
+                    format!("    rust_deps = [\":{n}_rust\"],\n"),
+                )
+            } else {
+                ("burada bağlı değildir; onlara gelince program durur.", "\"rattle\"".to_string(), "", test_cc.to_string())
+            };
             let _ = write!(
                 b,
-                "\n# Programın kendisi, Rattle'da derlenmiş hâliyle: `bazel run -c opt //..:{n}_program -- ..`. Rust'ta kalan işler\n# (kapılar) burada bağlı değildir; onlara gelince program durur.\nrattle_binary(\n    name = \"{n}_program\",\n    crate_features = [\"rattle\"],\n    o3 = True,\n{test_cc}    proved = False,\n    root = \"src/main.rs\",\n    deps = {},\n)\n",
+                "\n# Programın kendisi, Rattle'da derlenmiş hâliyle: `bazel run -c opt //..:{n}_program -- ..`. Rust'ta kalan işler\n# (kapılar) {note}\nrattle_binary(\n    name = \"{n}_program\",\n    crate_features = [{on}],\n{foreign}    o3 = True,\n{cc}    proved = False,\n    root = \"src/main.rs\",\n    deps = {},\n)\n",
                 list(&["@rattle//library/std".to_string(), format!(":{n}")])
             );
         }
@@ -1424,7 +1440,10 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         let rust_features = if i.bridged {
             "    crate_features = [\"kopru\"],\n".to_string()
         } else {
-            let on: Vec<String> = rattle_feature_names(i, kutuphaneler.as_deref().unwrap_or(Path::new("/yok"))).into_iter().filter(|f| f != "rattle").collect();
+            let mut on: Vec<String> = rattle_feature_names(i, kutuphaneler.as_deref().unwrap_or(Path::new("/yok"))).into_iter().filter(|f| f != "rattle").collect();
+            if i.dir.join("src/r2r_bag.rs").exists() {
+                on.push(crate::bagla::FEATURE.into());
+            }
             if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
         let alias_text = if aliases.is_empty() {
@@ -1443,7 +1462,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             format!("    proc_macro_deps = {},\n", list(&pm_deps))
         };
         // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
-        if !infos.iter().any(|x| x.bridged) {
+        if !infos.iter().any(|x| x.bridged || x.dir.join("src/r2r_bag.rs").exists()) {
             write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
             continue;
         }

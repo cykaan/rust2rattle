@@ -191,6 +191,9 @@ def hedef_yaz(kw, d):
     y = os.path.join(d, 'BUILD.bazel'); s = open(y).read()
     if '.kanitli"' in s: return
     s = s.replace("\n# Kanıtlı hedef yok: crate'te `unsafe` kod var, Rattle'ın kanıtı elle kanıt (proofs/) ister.\n", '\n')
+    # Bağımlılığın kendi kanıt hedefi yoksa yazılan hedef Bazel'de var olmayan bir şeye bağlanırdı.
+    eksik = [x for x in kw.get('deps', []) if x.startswith('//') and f'name = "{x.split(":")[1]}"' not in open(os.path.join(KAYIT, x[2:].split(':')[0], 'BUILD.bazel')).read()]
+    if eksik: print(f"  hedef YAZILMADI: bağımlılıkların kanıt hedefi yok: {', '.join(eksik)}"); return
     L = lambda a, xs: f"    {a} = [\n" + ''.join(f'        "{x}",\n' for x in xs) + '    ],\n' if xs else ''
     ek = ''.join(f'    {a} = {kw[a]!r},\n'.replace("'", '"') for a in ('crate_edition', 'debug_assertions', 'crate_env') if a in kw)
     s = s.rstrip() + f"""\n\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez). yerel-rattle.py --kanit ile geçti.

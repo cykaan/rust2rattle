@@ -1,0 +1,22 @@
+
+/// Hatanın iletileri sırasıyla taşınır; içindeki asıl hata tipi (`downcast`) taşınmaz.
+impl Yaz for anyhow::Error {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        let mut v: Vec<String> = Vec::new();
+        for e in self.chain() {
+            v.push(e.to_string());
+        }
+        v.yaz(o);
+    }
+}
+
+impl Oku for anyhow::Error {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        let mut v = <Vec<String> as Oku>::oku(b, i);
+        let mut e = anyhow::Error::msg(v.pop().unwrap_or_default());
+        while let Some(m) = v.pop() {
+            e = e.context(m);
+        }
+        e
+    }
+}
