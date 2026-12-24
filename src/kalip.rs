@@ -468,6 +468,7 @@ fn moved_in_place(text: &str) -> Vec<Edit> {
 fn few_pins(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
     const MOST: usize = 3;
     if !before.iter().any(|(_, t)| t.contains("mod __r2r_pin {"))
+        || before.iter().any(|(_, t)| t.contains(crate::igne::SAFE))
         || before.iter().any(|(_, t)| syn::parse_file(t).is_ok_and(|f| f.items.iter().any(|i| matches!(i, syn::Item::Mod(m) if m.ident == "__r2r_pin" && gated(&m.attrs)))))
     {
         return None;

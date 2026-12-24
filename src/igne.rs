@@ -260,6 +260,129 @@ fn unchecked_pins(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -
     Some(Ok(format!("{} dosyada `Pin`'in denetimsiz yöntemleri Rattle'da `transmute` ile ({} dosya derlenmedi, dokunulmadı)", good.len(), total - good.len())))
 }
 
+/// Kanıtlı hedefte `Pin` dilin kendi güvenli yoluyla açılır: `&mut *pinned`, `T: Unpin` ister. `map_unchecked_mut` ile
+/// `get_unchecked_mut` kullanan impl'lerin ikizi tür parametrelerine `Unpin` koşulu alır (`impl<B: Body + Unpin> Body for Request<B>`).
+/// Kalan bir denetimsiz yer varsa dokunulmaz.
+pub(crate) fn proved_pins(root: &Path) -> Vec<String> {
+    each_crate(root, safe_pins)
+}
+
+pub(crate) const SAFE: &str = r#"    // Kanıtlı hedef: dilin kendi yolu.
+    #[cfg(all(feature = "rattle", feature = "r2r_kanit", not(r2r_rustc)))]
+    mod with {
+        use super::Pin;
+        #[inline(always)]
+        pub(crate) fn get_unpin<'a, T: Unpin>(mut pinned: Pin<&'a mut T>) -> &'a mut T {
+            &mut *pinned
+        }
+        #[inline(always)]
+        pub(crate) fn get_ref<'a, T>(pinned: Pin<&'a T>) -> &'a T {
+            &*pinned
+        }
+    }
+
+"#;
+
+fn safe_pins(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    if !before.iter().any(|(_, t)| t.contains("mod __r2r_pin {")) || before.iter().any(|(_, t)| t.contains(SAFE)) {
+        return None;
+    }
+    let mut texts = before.clone();
+    let mut n = 0;
+    let mut module = false;
+    for (_, t) in &mut texts {
+        let ast = syn::parse_file(t).ok()?;
+        let mut edits = vec![];
+        for i in &ast.items {
+            match i {
+                syn::Item::Mod(m) if m.ident == "__r2r_pin" => {
+                    let r = m.span().byte_range();
+                    edits.push((r.clone(), safe_module(&t[r])?));
+                    module = true;
+                }
+                _ => n += safe_item(t, i, &mut edits)?,
+            }
+        }
+        *t = apply(t, edits);
+    }
+    if !module {
+        return None;
+    }
+    crate::soyut::proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("`Pin` kanıtlı hedefte dilin güvenli yoluyla açılamadı"));
+    }
+    Some(Ok(format!("`Pin` kanıtlı hedefte dilin güvenli yoluyla açılıyor ({n} impl `Unpin` koşulu aldı)")))
+}
+
+fn safe_module(t: &str) -> Option<String> {
+    let old = "    #[cfg(all(feature = \"rattle\", not(r2r_rustc)))]\n    mod with {";
+    let uses = "    pub(crate) use with::{get_mut, get_ref, get_unpin, map, map_mut};";
+    if t.matches(old).count() != 1 || t.matches(uses).count() != 1 {
+        return None;
+    }
+    let raw = old.replace("not(r2r_rustc)", "not(feature = \"r2r_kanit\"), not(r2r_rustc)");
+    Some(t.replace(old, &format!("{SAFE}{raw}")).replace(
+        uses,
+        "    #[cfg(not(feature = \"r2r_kanit\"))]\n    pub(crate) use with::{get_mut, map, map_mut};\n    #[allow(unused_imports)]\n    pub(crate) use with::{get_ref, get_unpin};",
+    ))
+}
+
+/// `None`: öğede güvenli karşılığı olmayan bir çağrı var.
+fn safe_item(text: &str, item: &syn::Item, edits: &mut Vec<Edit>) -> Option<usize> {
+    if let syn::Item::Mod(m) = item {
+        return m.content.iter().flat_map(|(_, items)| items).try_fold(0, |n, i| Some(n + safe_item(text, i, edits)?));
+    }
+    let r = item.span().byte_range();
+    let raw = |t: &str| ["::get_mut(", "::map_mut(", "::map(", "::Make::"].iter().any(|f| t.contains(&format!("__r2r_pin{f}")));
+    if !raw(&toks(item).replace(' ', "")) {
+        return Some(0);
+    }
+    let syn::Item::Impl(im) = item else { return None };
+    let mut calls = Calls(vec![], text);
+    calls.visit_item_impl(im);
+    let mut own = calls.0;
+    for p in im.generics.type_params() {
+        let end = p.bounds.last().map_or(p.ident.span().byte_range().end, |b| b.span().byte_range().end);
+        own.push((end..end, if p.bounds.is_empty() { ": Unpin" } else { " + Unpin" }.into()));
+    }
+    let at = crate::sargi::start_of(&im.attrs, im.span());
+    let own = own.into_iter().map(|(e, s)| (e.start - at..e.end - at, s)).collect();
+    let twin = apply(&text[at..r.end], own);
+    let checked: syn::Item = syn::parse_str(&twin).ok()?;
+    if raw(&toks(&checked).replace(' ', "")) {
+        return None;
+    }
+    edits.push((at..at, "#[cfg(not(feature = \"r2r_kanit\"))]\n".into()));
+    edits.push((r.end..r.end, format!("\n\n#[cfg(feature = \"r2r_kanit\")]\n{twin}")));
+    Some(1)
+}
+
+struct Calls<'a>(Vec<Edit>, &'a str);
+
+impl<'v> Visit<'v> for Calls<'_> {
+    fn visit_expr_call(&mut self, c: &'v syn::ExprCall) {
+        let name = toks(&c.func).replace(' ', "");
+        let at = |s: proc_macro2::Span| &self.1[s.byte_range()];
+        let args: Vec<&syn::Expr> = c.args.iter().collect();
+        let new = match (name.as_str(), &args[..]) {
+            ("crate::__r2r_pin::get_mut", [it]) => format!("crate::__r2r_pin::get_unpin({})", at(it.span())),
+            ("crate::__r2r_pin::map_mut", [it, syn::Expr::Path(p)]) => format!("::core::pin::Pin::new({}(crate::__r2r_pin::get_unpin({})))", at(p.span()), at(it.span())),
+            ("crate::__r2r_pin::map_mut", [it, syn::Expr::Closure(f)]) => {
+                // `|x| &mut x.alan`
+                let (Some(syn::Pat::Ident(v)), syn::Expr::Reference(part)) = (f.inputs.first(), &*f.body) else { return };
+                let syn::Expr::Field(field) = &*part.expr else { return };
+                if v.ident != toks(&field.base) || part.mutability.is_none() {
+                    return;
+                }
+                format!("::core::pin::Pin::new(&mut crate::__r2r_pin::get_unpin({}).{})", at(it.span()), toks(&field.member))
+            }
+            _ => return visit::visit_expr_call(self, c),
+        };
+        self.0.push((c.span().byte_range(), new));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,5 +398,19 @@ mod tests {
         assert!(e.contains("= $crate::__r2r_pin::get_mut(self);"), "{e}");
         assert!(m.contains("map_both!(crate::__r2r_pin::get_ref(self), inner => crate::__r2r_pin::Make::make(inner))"), "{m}");
         assert!(t.contains("crate::__r2r_pin::map_mut(s, |x| &mut x.0)") && t.contains("v.get_unchecked_mut(3)"), "{t}");
+    }
+
+    #[test]
+    fn pins_open_safely_when_proved() {
+        let src = "impl<B: Body> Body for R<B> { fn p(self: Pin<&mut Self>) { unsafe { crate::__r2r_pin::map_mut(self, http::R::body_mut).p() } } }
+impl<S> Q for A<S> { fn p(self: Pin<&mut Self>) { unsafe { crate::__r2r_pin::map_mut(self, |x| &mut x.0) }.p() } }";
+        let ast = syn::parse_file(src).unwrap();
+        let mut e = vec![];
+        assert_eq!(ast.items.iter().map(|i| safe_item(src, i, &mut e).unwrap()).sum::<usize>(), 2);
+        let t = apply(src, e);
+        syn::parse_file(&t).unwrap();
+        assert!(t.contains("impl<B: Body + Unpin> Body") && t.contains("Pin::new(http::R::body_mut(crate::__r2r_pin::get_unpin(self)))"), "{t}");
+        assert!(t.contains("impl<S: Unpin> Q") && t.contains("Pin::new(&mut crate::__r2r_pin::get_unpin(self).0)"), "{t}");
+        assert!(safe_module(MODULE).is_some());
     }
 }
