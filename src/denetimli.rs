@@ -174,6 +174,69 @@ fn uninit_slices(text: &str) -> Vec<Edit> {
     out
 }
 
+/// `unsafe impl<T: Sync, F> Sync for G<T, F>` (scopeguard): alanlardan `F`'nin `Sync` olması istenmiyor, Rattle bunun kanıtını
+/// kurmuyor. Kanıtlı hedefte beyan kapanır, tür `Sync`'i alanlarından alır (yani `F: Sync` de ister).
+pub(crate) fn weak_thread_impls(root: &Path) -> Vec<String> {
+    crate::soyut::each_crate(root, |before, li, attempt| {
+        let mut texts = before.clone();
+        let mut n = 0;
+        for (_, t) in &mut texts {
+            let edits = weak_impls(t);
+            n += edits.len();
+            *t = apply(t, edits);
+        }
+        if n == 0 {
+            return None;
+        }
+        crate::soyut::proof_feature(before, li)?;
+        if !attempt(&texts) {
+            return Some(Err("eksik koşullu `Send`/`Sync` beyanı kanıtlı hedefte kapatılamadı"));
+        }
+        Some(Ok(format!("{n} eksik koşullu `Send`/`Sync` beyanı kanıtlı hedefte kapalı: tür bunu alanlarından alır")))
+    })
+}
+
+fn weak_impls(text: &str) -> Vec<Edit> {
+    if !text.contains("unsafe impl") || text.contains(crate::soyut::PROOF_FEATURE) {
+        return vec![];
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in &items {
+        let syn::Item::Impl(im) = i else { continue };
+        let Some(tr) = im.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).map(|s| s.ident.to_string()) else { continue };
+        if im.unsafety.is_none() || !matches!(tr.as_str(), "Send" | "Sync") {
+            continue;
+        }
+        let syn::Type::Path(ty) = &*im.self_ty else { continue };
+        let Some(ty) = ty.path.segments.last() else { continue };
+        let Some(s) = items.iter().find_map(|x| if let syn::Item::Struct(s) = x { (s.ident == ty.ident).then_some(s) } else { None }) else { continue };
+        let tys: Vec<String> = s.fields.iter().map(|f| squeeze(&f.ty)).filter(|t| !t.starts_with("PhantomData<")).collect();
+        // Ham gösterici ya da hücre taşıyan tür beyanı olmadan hiç paylaşılamaz: ona dokunulmaz.
+        if tys.iter().any(|t| ["*const", "*mut", "Cell<", "NonNull", "dyn"].iter().any(|w| t.contains(w))) {
+            continue;
+        }
+        let bounded = |p: &str| {
+            let has = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|x| x.ident == tr));
+            im.generics.type_params().any(|x| x.ident == p && x.bounds.iter().any(has))
+                || im
+                    .generics
+                    .where_clause
+                    .iter()
+                    .flat_map(|w| &w.predicates)
+                    .any(|w| matches!(w, syn::WherePredicate::Type(w) if squeeze(&w.bounded_ty) == p && w.bounds.iter().any(has)))
+        };
+        let word = |t: &str, p: &str| t.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == p);
+        if s.generics.type_params().map(|p| p.ident.to_string()).any(|p| tys.iter().any(|t| word(t, &p)) && !bounded(&p)) {
+            let at = im.span().byte_range().start;
+            out.push((at..at, format!("#[cfg(not(feature = \"{}\"))]\n", crate::soyut::PROOF_FEATURE)));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,5 +258,13 @@ mod tests {
         let t = apply(src, uninit_slices(src));
         assert!(t.contains("let mut s: [&[u8]; M] = [&[]; M];") && t.contains("*x = &self.r[i..];") && t.contains("p.d((&s[..n]))"), "{t}");
         assert!(uninit_slices(&src.replace("p.d(", "s[0].assume_init(); p.d(").replace("*x = MaybeUninit::new(&self.r[i..]);", "")).is_empty());
+    }
+
+    #[test]
+    fn weak_sync_is_closed() {
+        let src = "struct G<T, F> { v: ManuallyDrop<T>, f: ManuallyDrop<F>, s: PhantomData<fn(S)> } unsafe impl<T, F> Sync for G<T, F> where T: Sync, F: FnOnce(T) {}";
+        assert_eq!(weak_impls(src).len(), 1);
+        assert!(weak_impls(&src.replace("F: FnOnce(T)", "F: Sync")).is_empty());
+        assert!(weak_impls(&src.replace("ManuallyDrop<F>", "*mut F")).is_empty());
     }
 }

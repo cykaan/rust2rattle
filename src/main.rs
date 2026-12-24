@@ -20,11 +20,13 @@ use syn::visit::{self, Visit};
 
 mod acici;
 mod ayikla;
+mod ayrik;
 mod bagla;
 mod bayt;
 mod beklenen;
 mod betik;
 mod bicim;
+mod birkez;
 mod bosyer;
 mod denetimli;
 mod dilim;
