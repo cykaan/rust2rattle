@@ -159,7 +159,7 @@ def imge(ad, nesneler, dislar):
     oku = lambda y: tomllib.load(open(y, 'rb')) if os.path.exists(y) else {}
     k = os.path.join(ONB, 'imge_' + ad); shutil.rmtree(k + '/src', True); os.makedirs(k + '/src')
     calistir([R, 'imports', '--crate-name', ad, '--output', f'{k}/imports.o', *nesneler])
-    bag, mod, yama = '', '', ''
+    bag, mod, yama, ayar = '', '', '', {}
     for n, (kw, d, b, w) in enumerate(dislar):
         calistir([R, 'shims', *w, '--output', f'{k}/src/kopru{n}.rs', *secenek(b), kw['root']], cwd=d)
         mod += f'mod kopru{n};\n'
@@ -169,12 +169,14 @@ def imge(ad, nesneler, dislar):
         oz = oku(d + '/Cargo.toml').get('features', {})
         f = [x for x in (['r2r-bag'] if os.path.exists(d + '/src/r2r_bag.rs') else ['kopru']) if x in oz]
         bag += f"{kw['name'].split('.')[0]}_rust = {{ package = {json.dumps(oku(d + '/Cargo.toml')['package']['name'])}, path = {json.dumps(d)}, features = {json.dumps(f)} }}\n"
+        # Rust tarafı projenin kendi hız ayarıyla (en son programınki). `strip`: imgenin simgeleri gerekir; `panic`: Rattle'ın işi değil.
+        ayar = {a: v for a, v in oku(kok + '/Cargo.toml').get('profile', {}).get('release', {}).items() if a in ('opt-level', 'lto', 'codegen-units', 'overflow-checks', 'debug-assertions')} or ayar
         if not yama:
             for x, y in oku(kok + '/Cargo.toml').get('patch', {}).items():
                 yama += f'[patch.{json.dumps(x)}]\n'
                 for a, v in y.items(): yama += f"{a} = {{ {', '.join(f'{q} = {json.dumps(os.path.join(kok, z) if q == 'path' else z)}' for q, z in v.items())} }}\n"
             if os.path.exists(kok + '/Cargo.lock'): shutil.copy(kok + '/Cargo.lock', k + '/Cargo.lock')
-    open(k + '/Cargo.toml', 'w').write(f'[package]\nname = "imge"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\n{bag}[workspace]\n{yama}')
+    open(k + '/Cargo.toml', 'w').write(f'[package]\nname = "imge"\nversion = "0.0.0"\nedition = "2024"\n[dependencies]\n{bag}[workspace]\n{yama}[profile.release]\n' + ''.join(f'{a} = {json.dumps(v)}\n' for a, v in ayar.items()))
     open(k + '/build.rs', 'w').write(f'fn main() {{ println!("cargo:rustc-link-search=native={k}"); println!("cargo:rerun-if-changed={k}/imports.o"); }}\n')
     open(k + '/src/main.rs', 'w').write('#![no_main]\n#[link(name = "imports.o", kind = "static", modifiers = "+verbatim")]\nunsafe extern "C" {}\n' + mod)
     calistir(['cargo', 'build', '--release'], cwd=k)

@@ -7,10 +7,27 @@ use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 
 pub(crate) trait Yaz {
     fn yaz(&self, o: &mut Vec<u8>);
+    /// Dilimin öğeleri art arda; `u8` bunu tek kopyayla yapar.
+    fn yaz_hepsi(s: &[Self], o: &mut Vec<u8>)
+    where
+        Self: Sized,
+    {
+        for x in s.iter() {
+            x.yaz(o);
+        }
+    }
 }
 
 pub(crate) trait Oku: Sized {
     fn oku(b: &[u8], i: &mut usize) -> Self;
+    /// `n` öğe art arda.
+    fn oku_hepsi(b: &[u8], i: &mut usize, n: usize) -> Vec<Self> {
+        let mut v = Vec::new();
+        for _ in 0..n {
+            v.push(<Self as Oku>::oku(b, i));
+        }
+        v
+    }
 }
 
 #[cfg(feature = "rattle")]
@@ -97,7 +114,27 @@ macro_rules! sayi {
         }
     )* };
 }
-sayi! { u8 1, u16 2, u32 4, u64 8, i8 1, i16 2, i32 4, i64 8, }
+
+impl Yaz for u8 {
+    fn yaz(&self, o: &mut Vec<u8>) {
+        o.push(*self);
+    }
+    fn yaz_hepsi(s: &[u8], o: &mut Vec<u8>) {
+        o.extend_from_slice(s);
+    }
+}
+
+impl Oku for u8 {
+    fn oku(b: &[u8], i: &mut usize) -> Self {
+        bayt(b, i)
+    }
+    fn oku_hepsi(b: &[u8], i: &mut usize, n: usize) -> Vec<u8> {
+        let v = b[*i..*i + n].to_vec();
+        *i += n;
+        v
+    }
+}
+sayi! { u16 2, u32 4, u64 8, i8 1, i16 2, i32 4, i64 8, }
 
 macro_rules! ara {
     ($($t:ty, $w:ident, |$v:ident| $to:expr, |$r:ident| $from:expr;)*) => { $(
@@ -212,9 +249,7 @@ impl<T: Yaz> Yaz for &mut T {
 impl<T: Yaz> Yaz for &[T] {
     fn yaz(&self, o: &mut Vec<u8>) {
         (self.len() as u64).yaz(o);
-        for x in self.iter() {
-            x.yaz(o);
-        }
+        <T as Yaz>::yaz_hepsi(self, o);
     }
 }
 
@@ -226,12 +261,8 @@ impl<T: Yaz> Yaz for Vec<T> {
 
 impl<T: Oku> Oku for Vec<T> {
     fn oku(b: &[u8], i: &mut usize) -> Self {
-        let n = <u64 as Oku>::oku(b, i);
-        let mut v = Vec::new();
-        for _ in 0..n {
-            v.push(T::oku(b, i));
-        }
-        v
+        let n = <u64 as Oku>::oku(b, i) as usize;
+        <T as Oku>::oku_hepsi(b, i, n)
     }
 }
 

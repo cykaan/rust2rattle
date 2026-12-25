@@ -864,3 +864,22 @@ mod tests {
         fs::remove_dir_all(d).ok();
     }
 }
+
+#[cfg(test)]
+#[rustfmt::skip]
+#[allow(dead_code, unused_imports, unexpected_cfgs, clippy::all)]
+#[path = "bagla_bayt.txt"]
+mod codec;
+
+/// Baytlar tek kopyayla geçer; biçim öğe öğe yazılanla aynı kalmalı.
+#[test]
+fn dizi_bicimi() {
+    use codec::{Oku, Yaz};
+    let mut o = Vec::new();
+    (vec![7u8, 0, 255], vec![1u16, 515], Vec::<u8>::new(), [9u8, 8]).yaz(&mut o);
+    assert_eq!(o, [3, 0, 0, 0, 0, 0, 0, 0, 7, 0, 255, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 9, 8]);
+    let mut i = 0;
+    let g = <(Vec<u8>, Vec<u16>, Vec<u8>, [u8; 2]) as Oku>::oku(&o, &mut i);
+    assert_eq!(g, (vec![7, 0, 255], vec![1, 515], vec![], [9, 8]));
+    assert_eq!(i, o.len());
+}
