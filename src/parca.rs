@@ -11,7 +11,154 @@ use syn::spanned::Spanned;
 pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = each_crate(root, shared_parts);
     out.extend(each_crate(root, unbounded_loops));
+    out.extend(each_crate(root, short_text));
+    out.extend(each_crate(root, backward_fill));
     out
+}
+
+/// Kısa metni göstericinin baytlarına sıkıştıran tür (semver'in `Identifier`'ı): kanıtlı hedefte bir `String`.
+fn short_text(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let name = texts.iter_mut().find_map(|(_, t)| {
+        let (name, new) = short_text_twin(t)?;
+        *t = new;
+        Some(name)
+    })?;
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("metni göstericiye sıkıştıran tür kanıtlı hedef için `String` ile kurulamadı"));
+    }
+    Some(Ok(format!("metni göstericinin baytlarına sıkıştıran `{name}` kanıtlı hedefte `String`")))
+}
+
+fn short_text_twin(text: &str) -> Option<(String, String)> {
+    if text.contains(PROOF_FEATURE)
+        || !["NonNull<u8>", "unsafe fn new_unchecked(string: &str) -> Self", "fn as_str(&self) -> &str", "const fn empty() -> Self"].iter().all(|w| text.contains(w))
+    {
+        return None;
+    }
+    let ast = syn::parse_file(text).ok()?;
+    let structs: Vec<_> = ast.items.iter().filter_map(|i| if let syn::Item::Struct(s) = i { Some(s) } else { None }).collect();
+    let [s] = structs[..] else { return None };
+    let fields: Vec<String> = s.fields.iter().map(|f| squeeze(&f.ty)).collect();
+    if fields.len() != 2 || fields[0] != "NonNull<u8>" || !fields[1].starts_with("[u8;") {
+        return None;
+    }
+    // Yalnız bilinen yöntemler dışarıdan çağrılıyorsa.
+    let known = ["empty", "new_unchecked", "is_empty", "as_str", "ptr_eq"];
+    let mut out = vec![];
+    for i in &ast.items {
+        let attrs = match i {
+            syn::Item::Struct(x) => &x.attrs,
+            syn::Item::Const(x) => &x.attrs,
+            syn::Item::Fn(x) => &x.attrs,
+            syn::Item::Impl(im) => {
+                if im.trait_.is_none() && fns(im).any(|f| !matches!(f.vis, syn::Visibility::Inherited) && !known.contains(&f.sig.ident.to_string().as_str())) {
+                    return None;
+                }
+                &im.attrs
+            }
+            _ => continue,
+        };
+        gate(&mut out, attrs, i.span());
+    }
+    let (name, vis) = (s.ident.to_string(), toks(&s.vis));
+    Some((name.clone(), apply(text, out) + &SHORT_TEXT.replace("NAME", &name).replace("VIS", &vis)))
+}
+
+const SHORT_TEXT: &str = r#"
+
+// rust2rattle: kanıtlı hedefte metin göstericinin içinde değil, bir `String`'de.
+#[cfg(feature = "r2r_kanit")]
+#[derive(Clone, PartialEq)]
+VIS struct NAME {
+    text: ::std::string::String,
+}
+
+#[cfg(feature = "r2r_kanit")]
+impl NAME {
+    pub(crate) const fn empty() -> Self {
+        NAME { text: ::std::string::String::new() }
+    }
+
+    pub(crate) fn new_unchecked(string: &str) -> Self {
+        NAME { text: ::std::string::String::from(string) }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn ptr_eq(&self, rhs: &Self) -> bool {
+        self.text == rhs.text
+    }
+}
+"#;
+
+/// Kendini çağırıp `Vec`'i sondan başa dolduran işlev (semver'in `version_req`'i): öğe yerine ham göstericiyle yazılır, çağıran
+/// `set_len` der. Kanıtlı hedefte öğeler geldikleri sırayla eklenir, çağıran sonunda ters çevirir.
+fn backward_fill(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    let mut texts = before.clone();
+    let name = texts.iter_mut().find_map(|(_, t)| {
+        let (name, new) = backward_fill_twin(t)?;
+        *t = new;
+        Some(name)
+    })?;
+    proof_feature(before, li)?;
+    if !attempt(&texts) {
+        return Some(Err("sondan başa dolan `Vec` kanıtlı hedef için sırayla doldurulamadı"));
+    }
+    Some(Ok(format!("`{name}` kanıtlı hedefte `Vec`'i sırayla doldurup ters çeviriyor")))
+}
+
+fn backward_fill_twin(text: &str) -> Option<(String, String)> {
+    let ast = syn::parse_file(text).ok()?;
+    let fresh = |a: &[syn::Attribute]| !a.iter().any(|a| toks(a).contains(PROOF_FEATURE));
+    let (f, write) = ast.items.iter().find_map(|i| {
+        let syn::Item::Fn(f) = i else { return None };
+        // `fn f(.., out: &mut Vec<T>, d: usize)`
+        let args: Vec<(String, String)> = f.sig.inputs.iter().filter_map(|a| if let syn::FnArg::Typed(t) = a { Some((squeeze(&t.pat), squeeze(&t.ty))) } else { None }).collect();
+        let out = &args.iter().find(|(_, t)| t.starts_with("&mutVec<"))?.0;
+        let d = &args.last().filter(|(_, t)| t == "usize")?.0;
+        let body = squeeze(&f.block);
+        let head = format!("unsafe{{{out}.as_mut_ptr().add({d}).write(");
+        let item = body.split(&head).nth(1)?.split(')').next()?.to_string();
+        let write = format!("{head}{item})}}");
+        let last = format!("{out},{d}+1)?;{write}Ok(");
+        let base = format!("{out}.reserve_exact({d}+1);{write}returnOk({d}+1);");
+        let own = format!("{}(", f.sig.ident);
+        (fresh(&f.attrs)
+            && body.matches(&write).count() == 2
+            && body.contains(&base)
+            && body.contains(&last)
+            && body.matches(&own).count() == 1
+            && body.matches(out.as_str()).count() == 4)
+            .then(|| (f, format!("unsafe {{ {out}.as_mut_ptr().add({d}).write({item}) }}|{out}.push({item});")))
+    })?;
+    let (old, new) = write.split_once('|')?;
+    let name = f.sig.ident.to_string();
+    let r = f.block.span().byte_range();
+    let mut edits = vec![];
+    if text[r.clone()].matches(old).count() != 2 {
+        return None;
+    }
+    edits.push((r.clone(), both(&text[r.clone()], &text[r].replace(old, new))));
+    // Çağıran: `let len = f(.., &mut v, 0)?; unsafe { v.set_len(len) }`
+    let at = text.match_indices(&format!("= {name}(")).map(|(i, _)| i).find(|i| !f.block.span().byte_range().contains(i))?;
+    let rest = &text[at..];
+    let v = rest.split("&mut ").nth(1)?.split([',', ')']).next()?;
+    let len = text[..at].trim_end().rsplit(' ').next()?;
+    let set = format!("unsafe {{ {v}.set_len({len}) }}");
+    let s = at + rest.find(&set)?;
+    if text.matches(&format!("{name}(")).count() != 3 || rest[..s - at].matches(';').count() != 1 {
+        return None;
+    }
+    edits.push((s..s + set.len(), both(&set, &format!("let _ = {len};\n{v}.reverse();"))));
+    Some((name, apply(text, edits)))
 }
 
 /// `trait Buf { fn chain<U: Buf>(self, next: U) -> Chain<Self, U> }`: sınırı trait'in kendisine döndüğü için kanıtlı hedefte
@@ -617,6 +764,28 @@ fn read_arrays(text: &str) -> Vec<Edit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_text_is_a_string_when_proved() {
+        let src = "use core::ptr::NonNull;
+pub(crate) struct Id { head: NonNull<u8>, tail: [u8; 0] }
+impl Id { pub(crate) const fn empty() -> Self { a() } pub(crate) unsafe fn new_unchecked(string: &str) -> Self { b() } pub(crate) fn as_str(&self) -> &str { c() } }
+impl Drop for Id { fn drop(&mut self) {} }";
+        let (name, t) = short_text_twin(src).unwrap();
+        syn::parse_file(&t).unwrap();
+        assert!(name == "Id" && t.contains("pub (crate) struct Id") && t.matches("#[cfg(not(").count() == 3, "{t}");
+        assert!(short_text_twin(&t).is_none());
+    }
+
+    #[test]
+    fn backward_fill_pushes_when_proved() {
+        let src = "fn p(t: &str) -> R { let mut v = Vec::new(); let len = req(t, &mut v, 0)?; unsafe { v.set_len(len) } Ok(v) }
+fn req(i: &str, out: &mut Vec<C>, depth: usize) -> Result<usize, E> { let c = one(i); if last { out.reserve_exact(depth + 1); unsafe { out.as_mut_ptr().add(depth).write(c) } return Ok(depth + 1); } let len = req(i, out, depth + 1)?; unsafe { out.as_mut_ptr().add(depth).write(c) } Ok(len) }";
+        let (name, t) = backward_fill_twin(src).unwrap();
+        syn::parse_file(&t).unwrap();
+        assert!(name == "req" && t.matches("out.push(c);").count() == 2 && t.contains("v.reverse();"), "{t}");
+        assert!(backward_fill_twin(&t).is_none());
+    }
 
     #[test]
     fn templates_parse() {
