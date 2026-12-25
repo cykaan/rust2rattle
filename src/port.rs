@@ -941,8 +941,23 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
     {
         fs::write(root.join(".bazelversion"), v).map_err(|e| e.to_string())?;
     }
-    if !root.join("BUILD.bazel").exists() && ins.iter().all(|i| !i.rel.is_empty()) {
-        fs::write(root.join("BUILD.bazel"), format!("{MARK}.\n")).map_err(|e| e.to_string())?;
+    // Bazel yalnız adı verilen dosyayı derlemeye gösterir; crate dizininin dışındakini paketi açmalı.
+    let mut opened: HashMap<&str, BTreeSet<String>> = HashMap::new();
+    let mut embeds: HashMap<&str, Vec<String>> = HashMap::new();
+    for i in &ins {
+        for (rel, file) in embedded_files(&i.dir).iter().filter_map(|f| package_of(f, root, &ins)) {
+            let own = rel == i.rel;
+            embeds.entry(&i.rel).or_default().push(if own { file.clone() } else { format!("//{rel}:{file}") });
+            if !own {
+                opened.entry(rel).or_default().insert(file);
+            }
+        }
+    }
+    if ins.iter().all(|i| !i.rel.is_empty()) {
+        let top = root.join("BUILD.bazel");
+        if opened.contains_key("") || !top.exists() {
+            write_marked(&top, &format!("{MARK}.\n{}", exports(opened.get(""))), &mut written)?;
+        }
     }
 
     for i in &ins {
@@ -1144,6 +1159,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             }
             if on.is_empty() { String::new() } else { format!("    crate_features = {},\n", list(&on)) }
         };
+        let embedded = embeds.get(i.rel.as_str()).map_or(String::new(), |files| format!("    compile_data = {},\n", list(files)));
         let alias_text = if aliases.is_empty() { String::new() } else { format!("    aliases = {{\n{}    }},\n", aliases.concat()) };
         // Bazel proc-macro bağımlılığını `deps`'te istemez (thiserror'ın `thiserror-impl`'i): `proc_macro_deps`.
         let pms = crate::ayikla::proc_macro_deps(&i.dir);
@@ -1151,19 +1167,56 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
         let pm_text = if pm_deps.is_empty() { String::new() } else { format!("    proc_macro_deps = {},\n", list(&pm_deps)) };
         // Hiçbir crate köprülü değilse Rust hedefi kimseye gerekmez; yalnız `bazel test //...`'ı düşürebilir.
         if !infos.iter().any(|x| x.bridged || x.dir.join("src/r2r_bag.rs").exists()) {
+            b.push_str(&exports(opened.get(i.rel.as_str())));
             write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
             continue;
         }
         let _ = write!(
             b,
-            "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
+            "\n# Rust'ta: {}\nrust_library(\n    name = \"{n}_rust\",\n    srcs = glob([\"src/**/*.rs\"]),\n{alias_text}{embedded}{rust_features}    crate_root = \"src/lib.rs\",\n    edition = \"{}\",\n    visibility = [\"//visibility:public\"],\n{pm_text}    deps = {},\n)\n",
             if i.bridged { "gerçek kabuk ve Rattle'ın çağırdığı köprü." } else { "köprülü bir crate buna bağlıysa onun Rust tarafı için." },
             i.edition,
             list(&rdeps)
         );
+        b.push_str(&exports(opened.get(i.rel.as_str())));
         write_marked(&i.dir.join("BUILD.bazel"), &b, &mut written)?;
     }
     Ok(written)
+}
+
+/// `include_str!`/`include_bytes!` ile gömülen dosyaların tam yolları.
+fn embedded_files(dir: &Path) -> BTreeSet<PathBuf> {
+    let mut srcs = Vec::new();
+    crate::rust_files(&dir.join("src"), &HashSet::new(), &mut srcs);
+    let mut out = BTreeSet::new();
+    for f in srcs {
+        let Ok(text) = fs::read_to_string(&f) else { continue };
+        for (at, _) in text.match_indices("include_") {
+            let Some(rest) = ["include_str!", "include_bytes!"].iter().find_map(|m| text[at..].strip_prefix(m)) else { continue };
+            let arg = rest.trim_start().trim_start_matches(['(', '[', '{']).trim_start();
+            let (base, arg) = match arg.strip_prefix("concat!(env!(\"CARGO_MANIFEST_DIR\"),") {
+                Some(rest) => (dir, rest.trim_start()),
+                None => (f.parent().unwrap_or(dir), arg),
+            };
+            let Some((name, _)) = arg.strip_prefix('"').and_then(|a| a.split_once('"')) else { continue };
+            if let Ok(file) = base.join(name.trim_start_matches('/')).canonicalize() {
+                out.insert(file);
+            }
+        }
+    }
+    out
+}
+
+/// Dosyanın Bazel paketi (onu saran en içteki crate, yoksa kök) ve paket içindeki yolu. Kökün dışındaki dosyanın adı olmaz.
+fn package_of<'a>(file: &Path, root: &Path, crates: &'a [&Info]) -> Option<(&'a str, String)> {
+    let inside = file.strip_prefix(root.canonicalize().ok()?).ok()?;
+    let rel = crates.iter().map(|i| i.rel.as_str()).filter(|r| inside.starts_with(r)).max_by_key(|r| r.len()).unwrap_or("");
+    Some((rel, inside.strip_prefix(rel).ok()?.display().to_string()))
+}
+
+/// Başka paketin gömdüğü dosyalar, onları taşıyan paketin BUILD'ünde açılır.
+fn exports(files: Option<&BTreeSet<String>>) -> String {
+    files.map_or(String::new(), |f| format!("\n# Başka crate'lerin gömdüğü dosyalar.\nexports_files({})\n", list(&f.iter().cloned().collect::<Vec<_>>())))
 }
 
 fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
@@ -1214,6 +1267,27 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gomulu_dosyalar() {
+        let dir = std::env::temp_dir().join(format!("r2r_gomulu_{}", std::process::id()));
+        let put = |f: &str, t: &str| {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), t).unwrap();
+        };
+        put("a/src/demo/x.glb", "");
+        put("a/OKU.md", "");
+        put("a/v.txt", "");
+        put("dis.txt", "");
+        put(
+            "a/src/lib.rs",
+            "const A: &[u8] = include_bytes!(\"demo/x.glb\");\nconst V: &str = include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/v.txt\"));\nconst D: &str = include_str!(\"../../dis.txt\");",
+        );
+        put("a/src/m/b.rs", "const B: &str = include_str!(\n    \"../../OKU.md\"\n);\nconst Y: &str = include_str!(\"yok.txt\");");
+        let got: Vec<_> = embedded_files(&dir.join("a")).iter().map(|f| f.strip_prefix(dir.canonicalize().unwrap()).unwrap().display().to_string()).collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, ["a/OKU.md", "a/src/demo/x.glb", "a/v.txt", "dis.txt"]);
+    }
 
     #[test]
     fn dilim_dizini_sablonu() {

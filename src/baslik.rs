@@ -16,6 +16,9 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     }
     out.extend(each_crate(root, |b, li, a| one(b, li, a, &downcast_macro, "`Any` ile tür seçen makro kanıtlı hedefte `Option` yerine `Box` ile", "`Any` makrosu çevrilemedi")));
     out.extend(each_crate(root, |b, li, a| one(b, li, a, &scratch_bytes, "yazılmamış baytlı küçük tampon kanıtlı hedefte sıfırla başlıyor", "küçük tampon çevrilemedi")));
+    out.extend(each_crate(root, |b, li, a| {
+        one(b, li, a, &shared_downcasts, "`Arc<dyn Any>`'den sahiplenilen değer kanıtlı hedefte `downcast_ref` ve kopyayla", "`Arc::downcast` çevrilemedi")
+    }));
     out
 }
 
@@ -400,6 +403,65 @@ fn downcast_macro(text: &str) -> Option<String> {
     (!out.is_empty()).then(|| apply(text, out))
 }
 
+/// `Arc::downcast::<T>(x)` (`Rc` de): std bunu kanıtsız bırakır, ona ulaşan program karar alamaz. Değer aynı işlevde sahipleniliyorsa
+/// (`try_unwrap`, `unwrap_or_clone`) hangi `Arc`'ta durduğu görünmez; `downcast_ref`'in kopyası aynı sonucu verir. `T` kopyalanamıyorsa
+/// deneme derlenmez, kod olduğu gibi kalır.
+fn shared_downcasts(text: &str) -> Option<String> {
+    if !text.contains("::downcast::<") {
+        return None;
+    }
+    struct Calls<'t> {
+        text: &'t str,
+        owned: bool,
+        out: Vec<Edit>,
+    }
+    impl Calls<'_> {
+        fn body(&mut self, b: &syn::Block) {
+            let flat = toks(b);
+            let was = std::mem::replace(&mut self.owned, (flat.contains(":: try_unwrap (") || flat.contains(":: unwrap_or_clone (")) && !flat.contains(PROOF_FEATURE));
+            syn::visit::visit_block(self, b);
+            self.owned = was;
+        }
+    }
+    impl<'a> syn::visit::Visit<'a> for Calls<'_> {
+        fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+            self.body(&f.block);
+        }
+        fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+            self.body(&f.block);
+        }
+        fn visit_macro(&mut self, m: &'a syn::Macro) {
+            if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                args.iter().for_each(|e| self.visit_expr(e));
+            }
+        }
+        fn visit_expr_call(&mut self, c: &'a syn::ExprCall) {
+            syn::visit::visit_expr_call(self, c);
+            let (true, syn::Expr::Path(p), 1) = (self.owned, &*c.func, c.args.len()) else { return };
+            let segs: Vec<_> = p.path.segments.iter().collect();
+            let [.., owner, last] = segs[..] else { return };
+            let syn::PathArguments::AngleBracketed(g) = &last.arguments else { return };
+            if last.ident != "downcast" || !(owner.ident == "Arc" || owner.ident == "Rc") || !owner.arguments.is_none() || g.args.len() != 1 || p.qself.is_some() {
+                return;
+            }
+            let (call, arg, ty) = (&self.text[c.span().byte_range()], &self.text[c.args[0].span().byte_range()], &self.text[g.args[0].span().byte_range()]);
+            let head = &self.text[p.span().byte_range().start..last.span().byte_range().start];
+            let on = format!("#[cfg(feature = \"{PROOF_FEATURE}\")]");
+            self.out.push((
+                c.span().byte_range(),
+                format!(
+                    "{{ {} {{ {call} }} {on} {{ let shared = {arg}; match (*shared).downcast_ref::<{ty}>() {{ Some(value) => Ok({head}new(<{ty} as Clone>::clone(value))), None => Err(shared) }} }} }}",
+                    off()
+                ),
+            ));
+        }
+    }
+    let ast = syn::parse_file(text).ok()?;
+    let mut v = Calls { text, owned: false, out: vec![] };
+    syn::visit::Visit::visit_file(&mut v, &ast);
+    (!v.out.is_empty()).then(|| apply(text, v.out))
+}
+
 /// `[MaybeUninit<u8>; N]` tamponu: `uninit_u8_array()` ile başlar, `slice_assume_init` ile okunur.
 fn scratch_bytes(text: &str) -> Option<String> {
     if !text.contains("fn uninit_u8_array() -> [MaybeUninit<u8>;") || !text.contains("unsafe fn slice_assume_init<T>(") {
@@ -446,6 +508,21 @@ mod tests {
             syn::parse_str::<syn::Block>(&format!("{{{b}}}")).unwrap();
         }
         assert_eq!(through_buckets("raw_links[prev] = None; raw_links[i].as_mut()"), "raw_links[prev].links = None; raw_links[i].links.as_mut()");
+    }
+
+    #[test]
+    fn owned_shared_downcast() {
+        let clap = "fn into<T: Any + Clone + Send + Sync>(self) -> Result<T, Self> { let v = ok!(std::sync::Arc::downcast::<T>(self.inner).map_err(|inner| Self { inner })); Ok(std::sync::Arc::try_unwrap(v).unwrap_or_else(|a| (*a).clone())) }";
+        let src = format!("impl V {{ {clap} }}");
+        let new = shared_downcasts(&src).unwrap();
+        assert!(
+            new.contains("ok!({ #[cfg(not(feature = \"r2r_kanit\"))] { std::sync::Arc::downcast::<T>(self.inner) } #[cfg(feature = \"r2r_kanit\")] { let shared = self.inner;")
+        );
+        assert!(new.contains("Some(value) => Ok(std::sync::Arc::new(<T as Clone>::clone(value))), None => Err(shared) } } }.map_err(|inner| Self { inner })"));
+        syn::parse_file(&new).unwrap();
+        assert_eq!(shared_downcasts(&new), None);
+        // `Arc` olarak saklanan değerde kopya, paylaşımı bozar.
+        assert_eq!(shared_downcasts("fn f(x: Arc<dyn Any + Send + Sync>) -> Option<Arc<u8>> { Arc::downcast::<u8>(x).ok() }"), None);
     }
 
     #[test]

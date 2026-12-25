@@ -247,6 +247,7 @@ fn main() {
         program::find_parts(&root, &have.into_iter().flat_map(|c| c.external).collect());
         let lines = match args.get(1).map_or("", |s| s.as_str()) {
             "kiyas" => kiyas::run(&root),
+            "baslik" => baslik::run(&root),
             "beklenen" => beklenen::run(&root),
             "imza" => imza::run(&root),
             "yazici" => yazici::run(&root),
