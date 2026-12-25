@@ -264,6 +264,7 @@ fn main() {
             "gercek" => gercek::run(&root),
             "yerel" => yerel::run(&root),
             "bol" => bol::run(&root),
+            "uzunmetin" => metin::split_long(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

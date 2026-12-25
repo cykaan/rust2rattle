@@ -257,6 +257,13 @@ hatası (`*ptr.add(i)`) aynı düzende reddedildi.
 | kımıltı (27 bin satır), sculta-core (43 bin satır) | bütün modüller tek tek (`--parca`) eksiksiz; tek parça teorem 6 GB'a sığmıyor (sculta-core'da denenmedi) |
 | fl0wers-core | 44 modülün hepsi (`--parca`); `build_map` kendiliğinden bölünerek |
 
+**Uzun gömülü dosyalar (`src/metin.rs`).** Kanıt 10.000 parçadan uzun sabiti kabul etmez. `include_str!` gibi `include_bytes!` de
+Rattle'da 8.000'lik parçalardan bir kez birleşir; dosyayı değerinde taşıyan sabit (kımıltı `DEMO`) orada işlev olur, Rust yine
+dosyayı okur. Başka sabitte, desende ya da `use` ile geçen sabite dokunulmaz.
+
+**Testler de kanıtlanır.** Bazel `.kanitli`yi derlerken `.kanitli.tests`i de kanıtlar. `yerel-rattle.py --kanit --kuru` testleri
+de derler, `--kanit --testli` yalnız onları kanıtlar.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`

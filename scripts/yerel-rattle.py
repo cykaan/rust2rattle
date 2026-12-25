@@ -8,14 +8,15 @@ kaynağı, derleyiciyle aynı commit'ten (nesneleri bir kez üretilip önbelleğ
 teoremi denetlenir (yerel-mantik.py'nin çıktısıyla); testlerin ve programın kanıtı (verdict) yapılmaz. Kod en basit üreticiyle (`--baseline`) derlenir, yavaş çalışır; süre testleri yanıltır.
 Bir projenin (uygulama) paketi de verilebilir: `yerel-rattle.py proje/crates/x`.
 """
-import argparse, atexit, hashlib, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, glob, atexit, hashlib, os, re, shutil, subprocess, sys, tempfile, time
 # Varsayılan yerler betiğe göre: `<x>/src/rust2rattle/scripts`, `<x>/src/rattle-tr`, `<x>/derleyici`.
 BURA = os.path.dirname(os.path.realpath(__file__)); yan = lambda *p: os.path.normpath(os.path.join(BURA, *p))
 ap = argparse.ArgumentParser()
 ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', yan('..', '..', '..', 'derleyici')))
 ap.add_argument('--rattle', default=os.environ.get('RATTLE_KAYNAK', yan('..', '..', 'rattle-tr', 'rattle')))
 ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözleşme, teorem, tip denetimi (önce yerel-mantik.py)')
-ap.add_argument('--kuru', action='store_true', help='`--kanit` ile: kanıtlı hedef ve kanıtlı bağımlılıkları yalnız derlenir, kanıtlanmaz (sunucudan önce)')
+ap.add_argument('--kuru', action='store_true', help='`--kanit` ile: kanıtlı hedef ve kanıtlı bağımlılıkları testleriyle birlikte yalnız derlenir, kanıtlanmaz (sunucudan önce)')
+ap.add_argument('--testli', action='store_true', help='`--kanit` ile: yalnız testli hâli (Bazel\'in `.kanitli.tests`i) kanıtlanır')
 ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
@@ -203,7 +204,7 @@ K = os.path.join(A.derleyici, 'kanit')
 def kanit_adimi(adim, kw, d, b, alt_soz, cikti, ek):
     m = open(f'{K}/secenekler').read().split('\n')
     os.makedirs(os.path.dirname(cikti), exist_ok=True)
-    w = [*kosul(kw, d), '--threads', os.environ.get('KOL', '2'), '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
+    w = [*kosul(kw, d, kw.get('testli', False)), '--threads', os.environ.get('KOL', '2'), '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
     if adim != 'typing': w += [*secenek(b), *[y for x in alt_soz for y in ('--contracts', x)], *ek, '--untracked', kw['root']]
     else: w += [*[y for x in alt_soz for y in ('--contracts', x)], *ek]
     p = subprocess.run([R, adim, *w], cwd=d, capture_output=True, text=True, errors='replace')
@@ -250,9 +251,24 @@ rattle_library(
 {L('deps', kw.get('deps', []))})
 """
     open(y, 'w').write(s); print(f'  hedef yazıldı: {y}')
+def testli_kanit(kw, d):
+    """Bazel `.kanitli`yi derlerken `.kanitli.tests`i de kanıtlar: aynı crate, testleriyle; sözleşmesini de teorem adımı denetler."""
+    b = bagimliliklar(kw, d); alt_soz = altlar(kw, d); t = time.time(); y = dict(kw, testli=True); o = arayuz(':' + kw['name'], d) + '.tests'
+    k, m = kanit_adimi('theorem', y, d, b, alt_soz, o + '.theorem', [*(antt(kw, d, 'proofs', '--antt') or otomatik()), *antt(kw, d, 'specs', '--spec')])
+    print(f"{kw['name']}.tests: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
+    if k: yaz(m)
+    for x in glob.glob(glob.escape(o) + '.*'):
+        if os.path.isfile(x): os.remove(x)
+    return k
 def kanitla(kw, d):
+    if A.testli: return testli_kanit(kw, d)
     if A.kuru:
-        t = time.time(); nesne(arayuz(':' + kw['name'], d)); print(f"{kw['name']}: kanıtlı hedef derlendi ({time.time()-t:.0f} sn), kanıt denenmedi"); return 0
+        t = time.time(); nesne(arayuz(':' + kw['name'], d)); print(f"{kw['name']}: kanıtlı hedef derlendi ({time.time()-t:.0f} sn), kanıt denenmedi")
+        # Bazel `.kanitli`yi derlerken `.kanitli.tests`i de kanıtlar: testler de o özelliklerle derlenmeli.
+        o = os.path.join(GECICI, 'sinama'); k, c = kos('bodies', kosul(kw, d, True), o + '.rtb', d, kw['root'], [*secenek(bagimliliklar(kw, d)), '--export-output', o + '.rtg'])
+        print(f"{kw['name']}.tests: {'derlendi' if not k else 'derlenmedi'}")
+        if k: yaz(c)
+        return k
     b = bagimliliklar(kw, d); t = time.time(); o = arayuz(':' + kw['name'], d); c = sozlesme(o); alt_soz = altlar(kw, d)
     if A.parca:
         son = 0

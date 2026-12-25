@@ -162,9 +162,149 @@ const PART: usize = 8000;
 /// Uzun gömülü metin Rattle'da parçalardan bir kez birleştirilir: `__R2R_METIN_0` sabiti `__r2r_metin_0()` olur, onunla
 /// kurulan `static T: &str` ise `LazyLock<&'static str>`. Rust'ta fonksiyon yine dosyayı okur. Sabit bağlamda kullanılan kalır.
 pub(crate) fn split_long(root: &Path) -> Vec<String> {
-    crate::soyut::each_crate(root, |before, _, attempt| {
-        crate::esit::each_edit(before, attempt, long_texts, "uzun gömülü metin düzenlemesi: Rattle'da parçalardan birleşir (kanıt sınırı)")
-    })
+    let mut out = crate::soyut::each_crate(root, |before, _, attempt| {
+        let (texts, names) = carriers(before);
+        if names.is_empty() {
+            return None;
+        }
+        if !attempt(&texts) {
+            return Some(Err("uzun gömülü dosya taşıyan sabit işleve çevrilemedi (kanıt sınırı)"));
+        }
+        Some(Ok(format!("uzun gömülü dosya taşıyan sabit Rattle'da işlev: {}", names.join(", "))))
+    });
+    out.extend(crate::soyut::each_crate(root, |before, _, attempt| {
+        crate::esit::each_edit(before, attempt, long_texts, "uzun gömülü dosya düzenlemesi: Rattle'da parçalardan birleşir (kanıt sınırı)")
+    }));
+    out
+}
+
+/// Uzun gömülü dosyanın Rattle'daki değeri.
+fn long_value(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => s.value().len() > PART,
+        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::ByteStr(s), .. }) => s.value().len() > PART,
+        _ => false,
+    }
+}
+
+/// `pub const DEMO: (&[u8], &str) = (__R2R_METIN_1, __R2R_METIN_2);`: sabit, uzun dosyayı kendi değerinde taşır. Rattle'da
+/// `__r2r_demo()` işlevi olur; Rust'ta sabit dosyayı doğrudan okur, işlev onu döndürür. `use` ile getirilen, desende ya da
+/// başka bir sabitte geçen ad çevrilmez.
+fn carriers(before: &crate::dilim::Texts) -> (crate::dilim::Texts, Vec<String>) {
+    use quote::ToTokens;
+    fn words(t: &impl ToTokens) -> HashSet<String> {
+        t.to_token_stream().to_string().split(|c: char| !(c.is_alphanumeric() || c == '_')).map(str::to_string).collect()
+    }
+    struct Uses<'n>(&'n str, usize, Vec<std::ops::Range<usize>>, bool);
+    impl<'a> Visit<'a> for Uses<'_> {
+        fn visit_item_use(&mut self, u: &'a syn::ItemUse) {
+            self.3 |= words(u).contains(self.0);
+        }
+        fn visit_pat(&mut self, p: &'a syn::Pat) {
+            self.3 |= matches!(p, syn::Pat::Path(_) | syn::Pat::Ident(_)) && words(p).contains(self.0);
+            visit::visit_pat(self, p);
+        }
+        fn visit_item_const(&mut self, c: &'a syn::ItemConst) {
+            self.3 |= c.ident != self.0 && words(&c.expr).contains(self.0);
+        }
+        fn visit_item_static(&mut self, c: &'a syn::ItemStatic) {
+            self.3 |= words(&c.expr).contains(self.0);
+        }
+        fn visit_expr_path(&mut self, p: &'a syn::ExprPath) {
+            if let Some(s) = p.path.segments.last().filter(|s| s.ident == self.0) {
+                self.2.push(s.ident.span().byte_range());
+                self.1 += 1;
+            }
+        }
+        fn visit_macro(&mut self, m: &'a syn::Macro) {
+            if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                args.iter().for_each(|e| self.visit_expr(e));
+            } else {
+                self.3 |= words(m).contains(self.0);
+            }
+        }
+    }
+    struct Refs(Vec<usize>);
+    impl<'a> Visit<'a> for Refs {
+        fn visit_type_reference(&mut self, r: &'a syn::TypeReference) {
+            if r.lifetime.is_none() {
+                self.0.push(r.and_token.span().byte_range().end);
+            }
+            visit::visit_type_reference(self, r);
+        }
+    }
+    let (mut texts, mut names) = (before.clone(), vec![]);
+    for at in 0..before.len() {
+        let text = &before[at].1;
+        if !text.contains("__R2R_METIN_") {
+            continue;
+        }
+        let Ok(ast) = syn::parse_file(text) else { continue };
+        let consts = || ast.items.iter().filter_map(|i| if let syn::Item::Const(c) = i { Some(c) } else { None });
+        let long: HashSet<String> = consts().filter(|c| long_value(&c.expr)).map(|c| c.ident.to_string()).collect();
+        for c in consts().filter(|c| !c.ident.to_string().starts_with("__R2R_") && c.attrs.iter().all(|a| !a.path().is_ident("cfg"))) {
+            if words(&c.expr).is_disjoint(&long) {
+                continue;
+            }
+            let name = c.ident.to_string();
+            let asts: Vec<_> = texts.iter().map(|(_, t)| syn::parse_file(t).ok()).collect();
+            let mut edits: Vec<Vec<crate::soyut::Edit>> = vec![vec![]; texts.len()];
+            let mut blocked = false;
+            for (i, a) in asts.iter().enumerate() {
+                let Some(a) = a else { continue };
+                let mut u = Uses(&name, 0, vec![], false);
+                u.visit_file(a);
+                blocked |= u.3;
+                edits[i].extend(u.2.into_iter().map(|r| (r, format!("__r2r_{}()", name.to_lowercase()))));
+            }
+            // Önceki sabitin düzenlemesi yerleri kaydırmış olabilir: yeniden bulunur.
+            let Some(c) = asts[at].as_ref().and_then(|a| {
+                a.items.iter().find_map(|i| {
+                    if let syn::Item::Const(o) = i
+                        && o.ident == name
+                    {
+                        Some(o)
+                    } else {
+                        None
+                    }
+                })
+            }) else {
+                continue;
+            };
+            if blocked {
+                continue;
+            }
+            let here = &texts[at].1;
+            let of = |r: std::ops::Range<usize>| here[r].to_string();
+            let mut ty = of(c.ty.span().byte_range());
+            let mut refs = Refs(vec![]);
+            refs.visit_type(&c.ty);
+            for p in refs.0.iter().rev() {
+                ty.insert_str(p - c.ty.span().byte_range().start, "'static ");
+            }
+            let value = of(c.expr.span().byte_range());
+            let mut file = of(c.span().byte_range());
+            for o in asts[at].iter().flat_map(|a| &a.items) {
+                if let syn::Item::Const(o) = o
+                    && o.ident.to_string().starts_with("__R2R_METIN_")
+                    && o.attrs.iter().any(|a| quote_tokens(a).contains("not"))
+                {
+                    file = file.replace(&o.ident.to_string(), &of(o.expr.span().byte_range()));
+                }
+            }
+            let (vis, low) = (c.vis.to_token_stream(), name.to_lowercase());
+            let (on, off) = ("#[cfg(feature = \"rattle\")]", "#[cfg(not(feature = \"rattle\"))]");
+            edits[at].push((
+                c.span().byte_range(),
+                format!("{off}\n{file}\n#[doc(hidden)]\n{off}\n{vis} fn __r2r_{low}() -> {ty} {{\n    {name}\n}}\n#[doc(hidden)]\n{on}\n{vis} fn __r2r_{low}() -> {ty} {{\n    {value}\n}}"),
+            ));
+            for (i, e) in edits.into_iter().enumerate() {
+                texts[i].1 = crate::soyut::apply(&texts[i].1, e);
+            }
+            names.push(name);
+        }
+    }
+    (texts, names)
 }
 
 fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
@@ -248,9 +388,7 @@ fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
         }
         let low = n.to_lowercase();
         // Rust'taki ikiz (`not(feature = "rattle")`) dosyayı okur; uzunluk Rattle'dakinden bilinir.
-        let long = ast.items.iter().any(
-            |o| matches!(o, syn::Item::Const(o) if o.ident == c.ident && matches!(&*o.expr, syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if s.value().len() > PART)),
-        );
+        let long = ast.items.iter().any(|o| matches!(o, syn::Item::Const(o) if o.ident == c.ident && long_value(&o.expr)));
         if !long {
             continue;
         }
@@ -260,6 +398,16 @@ fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
                 format!(
                     "#[cfg(feature = \"rattle\")]\nfn {low}() -> &'static str {{\n    static BUTUN: std::sync::OnceLock<String> = std::sync::OnceLock::new();\n    BUTUN.get_or_init(|| {{\n        let mut s = String::new();\n{pushes}        s\n    }})\n}}"
                 )
+            }
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::ByteStr(s), .. }) => {
+                let literal = |p: &[u8]| p.iter().flat_map(|b| std::ascii::escape_default(*b)).map(char::from).collect::<String>();
+                let pushes: String = s.value().chunks(PART).map(|p| format!("        s.extend_from_slice(b\"{}\");\n", literal(p))).collect();
+                format!(
+                    "#[cfg(feature = \"rattle\")]\nfn {low}() -> &'static [u8] {{\n    static BUTUN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();\n    BUTUN.get_or_init(|| {{\n        let mut s: Vec<u8> = Vec::new();\n{pushes}        s\n    }})\n}}"
+                )
+            }
+            _ if quote::ToTokens::to_token_stream(&c.ty).to_string().contains("u8") => {
+                format!("#[cfg(not(feature = \"rattle\"))]\nfn {low}() -> &'static [u8] {{\n    {}\n}}", &text[e_range(c)])
             }
             e => format!("#[cfg(not(feature = \"rattle\"))]\nfn {low}() -> &'static str {{\n    {}\n}}", &text[e.span().byte_range().start..c.semi_token.span.byte_range().start]),
         };
@@ -279,6 +427,10 @@ fn long_texts(text: &str) -> Vec<crate::soyut::Edit> {
         }
     }
     out
+}
+
+fn e_range(c: &syn::ItemConst) -> std::ops::Range<usize> {
+    c.expr.span().byte_range().start..c.semi_token.span.byte_range().start
 }
 
 fn parts(text: &str) -> Vec<&str> {
@@ -335,5 +487,27 @@ mod tests {
         assert_eq!(new.matches("s.push_str(").count(), 3);
         assert_eq!(parts(&long).concat(), long);
         assert!(long_texts(&new).is_empty());
+    }
+
+    #[test]
+    fn uzun_ikili_dosyayi_tasiyan_sabit() {
+        let bytes = "\\x00a".repeat(9000);
+        let off = "#[cfg(not(feature = \"rattle\"))]";
+        let on = "#[cfg(feature = \"rattle\")]";
+        let lib = format!(
+            "/// Örnek.\npub const DEMO: (&[u8], &str) = (__R2R_METIN_0, \"a\");\nfn f() -> usize {{ DEMO.0.len() }}\n{off}\nconst __R2R_METIN_0: &[u8; 18000] = include_bytes!(\"a.glb\");\n{on}\nconst __R2R_METIN_0: &[u8; 18000] = b\"{bytes}\";\n"
+        );
+        let two = "fn g() { let (m, s) = kit::DEMO; h(m, s); }\n".to_string();
+        let (new, names) = carriers(&vec![("lib.rs".into(), lib.clone()), ("b.rs".into(), two)]);
+        assert_eq!(names, ["DEMO"]);
+        assert!(new[1].1.contains("= kit::__r2r_demo();"));
+        let t = crate::soyut::apply(&new[0].1, long_texts(&new[0].1));
+        assert!(syn::parse_file(&t).is_ok());
+        assert!(t.contains("pub const DEMO: (&[u8], &str) = (include_bytes!(\"a.glb\"), \"a\");"), "{}", &t[..900]);
+        assert!(t.contains("-> (&'static [u8], &'static str) {\n    (__r2r_metin_0(), \"a\")"), "{}", &t[..900]);
+        assert!(t.contains("{ __r2r_demo().0.len() }") && t.matches("s.extend_from_slice(b\"").count() == 3);
+        // Başka sabitte geçiyorsa dokunulmaz.
+        let used = format!("{lib}const N: usize = DEMO.1.len();\n");
+        assert!(carriers(&vec![("lib.rs".into(), used)]).1.is_empty());
     }
 }
