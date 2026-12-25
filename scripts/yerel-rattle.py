@@ -275,6 +275,8 @@ def kanitla(kw, d):
             if k: yaz(m)
         return son
     k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', antt(kw, d, 'proofs', '--antt') or otomatik())
+    if not k and kw.get('testli') and not os.path.getsize(f'{o}.theorem'):  # testi olmayan crate: derleyici boş dosya yazar
+        print(f"{kw['name']}: testi yok, eklenecek kanıt yok ({time.time()-t:.0f} sn)"); os.remove(f'{o}.theorem'); return 0
     if not k:
         hepsi = list(dict.fromkeys([f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in b if not x.startswith(STD)] + [c]))
         k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem'])
