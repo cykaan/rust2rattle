@@ -3,8 +3,9 @@
 #
 # Kullanım: kayit-dene.sh <rattle-tr dizini> <liste dosyası> <çıktı dizini> [std hedefi ...]
 #   liste: her satır "ad sürüm seçenek"; seçenek "-" (yok), "k" (--kismi), "s" (--serdesiz) ya da "a,b" (--ozellikler a,b).
-#          "git:sahip/depo commit seçenek": crates.io'da olmayan uygulama; yalnız kanıtsız hedefleri denenir (kanıt bu
-#          boyda belleğe sığmaz, sunucuyu düşürür).
+#          "git:sahip/depo commit seçenek": crates.io'da olmayan uygulama; yalnız kanıtsız hedefleri denenir.
+#          "kanit:sahip/depo commit seçenek": aynısı, ardından `.kanitli` hedefleri TEK TEK, küçükten büyüğe (en az 32 GB).
+#          Her hedefin süresi ve en az boş bellek `kanit.txt`'ye biter bitmez yazılır; biri düşerse öbürü yine koşar.
 #          '#' ile başlayan satırlar atlanır. "//paket/...": kayıttaki hedefin kendisi (kutuphaneler/ içinde).
 #   std hedefi: rattle/ içinden ayrıca denenecek Bazel hedefleri (ör. //tests/library/paths:boxed_text_test).
 # Çıktı dizini: simdi (şu an ne yapılıyor), adim ("bitti"), kurulum, <ad>.port, <ad>.bazel, <ad>.hatalar,
@@ -53,6 +54,33 @@ kanitsiz() {
   done
 }
 
+# Kanıtlı kütüphane hedefleri, kaynağı en kısa olandan başlayarak.
+kanitli() {
+  find "$1" -name BUILD.bazel -not -path '*/target/*' -not -path '*/bazel-*' | while read -r b; do
+    p=$(dirname "${b#"$1"/}"); [ "$p" = . ] && p=""
+    n=$(find "$(dirname "$b")/src" -name '*.rs' -print0 2>/dev/null | xargs -0 cat | wc -l)
+    grep -oE '^    name = "[^"]+\.kanitli"' "$b" | cut -d'"' -f2 | sed "s|^|$n //$p:|"
+  done | sort -n | cut -d' ' -f2
+}
+
+# kanit_kos <proje> <önek>: her hedef ayrı bazel çağrısı. Kütüphaneyi derlemek onu ve altındakileri kanıtlar.
+kanit_kos() {
+  kanitli "$1" > "$S/$2.kanitlar"
+  [ -s "$S/$2.kanitlar" ] || echo "$2: kanıtlı hedef yok (bağımlılıklardan birinin kanıtlı hedefi eksik)" >> "$S/kanit.txt"
+  while read -r h; do
+    g=$S/$2_kanit_$(echo "$h" | tr '/:.' '___' | sed 's/^_*//').log
+    echo "$2 $h" > "$S/simdi"
+    free -m | awk '/^Mem/{print $7}' > "$S/bos"
+    (while sleep 5; do free -m | awk '/^Mem/{print $7}' >> "$S/bos"; done) & izci=$!
+    t0=$(date +%s)
+    (cd "$1" && timeout "${KANIT_SURE:-10800}" bazel build --disk_cache="$ONB" --jobs="${KANIT_IS:-2}" --verbose_failures "$h") > "$g" 2>&1 < /dev/null
+    c=$?
+    kill "$izci" 2>/dev/null; wait "$izci" 2>/dev/null
+    echo "$2 $h: $([ $c = 0 ] && echo KANITLANDI || echo "DÜŞTÜ($c)") $(($(date +%s) - t0)) sn, en az boş bellek $(sort -n "$S/bos" | head -1) MB" >> "$S/kanit.txt"
+    hatalar "$g" >> "$S/$2.kanit-hatalar"
+  done < "$S/$2.kanitlar"
+}
+
 for hedef in "$@"; do
   ad=std_$(echo "$hedef" | tr '/:' '__' | sed 's/^_*//')
   echo "$hedef" > "$S/simdi"
@@ -82,8 +110,8 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     bash "$BURASI/scripts/derleyici-paketi.sh" "$kok" "$S/derleyici.tar.gz" > "$S/paket.log" 2>&1 < /dev/null
     continue
   fi
-  case "$ad" in git:*)
-    depo=${ad#git:}; k=uygulama_$(basename "$depo"); y=$D/$k
+  case "$ad" in git:*|kanit:*)
+    depo=${ad#*:}; k=uygulama_$(basename "$depo"); y=$D/$k
     rm -rf "${y:?}"
     if ! { git clone -q "https://github.com/$depo" "$y" && git -C "$y" checkout -q "$v"; }; then
       echo "indirilemedi" > "$S/$k.port"; continue
@@ -93,8 +121,9 @@ grep -v '^\s*#' "$L" | while read -r ad v oz; do
     (cd "$y" && timeout 5400 "$RUST2RATTLE" port --rattle "$R" $E .) > "$S/$k.port" 2>&1
     if [ -f "$y/MODULE.bazel" ]; then
       kanitsiz "$y" > "$S/$k.hedefler"
-      (cd "$y" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors $(cat "$S/$k.hedefler")) > "$S/$k.bazel" 2>&1
+      (cd "$y" && timeout 5400 bazel test --disk_cache="$ONB" --keep_going --test_output=errors $(cat "$S/$k.hedefler")) > "$S/$k.bazel" 2>&1 < /dev/null
       echo "bazel çıkış: $?" >> "$S/$k.bazel"
+      case "$ad" in kanit:*) kanit_kos "$y" "$k" ;; esac
     else
       echo "port Bazel dosyası üretmedi" > "$S/$k.bazel"
     fi

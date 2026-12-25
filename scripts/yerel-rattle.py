@@ -15,6 +15,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('crate'); ap.add_argument('--kayit', default=os.environ.get('KAYIT', '')); ap.add_argument('--derleyici', default=os.environ.get('RATTLE_DERLEYICI', yan('..', '..', '..', 'derleyici')))
 ap.add_argument('--rattle', default=os.environ.get('RATTLE_KAYNAK', yan('..', '..', 'rattle-tr', 'rattle')))
 ap.add_argument('--kanit', action='store_true', help='`.kanitli` hedefi: sözleşme, teorem, tip denetimi (önce yerel-mantik.py)')
+ap.add_argument('--kuru', action='store_true', help='`--kanit` ile: kanıtlı hedef ve kanıtlı bağımlılıkları yalnız derlenir, kanıtlanmaz (sunucudan önce)')
 ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hedefi yazılmamış crate (ve bağımlılıkları) için de dener')
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
@@ -250,6 +251,8 @@ rattle_library(
 """
     open(y, 'w').write(s); print(f'  hedef yazıldı: {y}')
 def kanitla(kw, d):
+    if A.kuru:
+        t = time.time(); nesne(arayuz(':' + kw['name'], d)); print(f"{kw['name']}: kanıtlı hedef derlendi ({time.time()-t:.0f} sn), kanıt denenmedi"); return 0
     b = bagimliliklar(kw, d); t = time.time(); o = arayuz(':' + kw['name'], d); c = sozlesme(o); alt_soz = altlar(kw, d)
     if A.parca:
         son = 0

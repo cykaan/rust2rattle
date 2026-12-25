@@ -1097,7 +1097,8 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 let mut fs_ = Vec::new();
                 crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
                 fs_.retain(|f| !crate::is_shell(&f.display().to_string()));
-                let on: Vec<String> = features.split('"').skip(1).step_by(2).map(str::to_string).collect();
+                let mut on: Vec<String> = features.split('"').skip(1).step_by(2).map(str::to_string).collect();
+                on.push(crate::soyut::PROOF_FEATURE.into());
                 crate::guvenli::crate_needs_proof(&fs_, &on)
             };
             if needs_hand_proof {

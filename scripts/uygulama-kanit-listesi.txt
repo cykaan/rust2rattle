@@ -1,0 +1,7 @@
+# Gerçek teoremi istenen uygulamalar (kayit-dene.sh, en az 32 GB): önce kanıtsız hedefler, sonra her `.kanitli` tek tek.
+# Kütüphanelerin çoğunu brug kanıtlatır (serde_core en uzunu); sonrakiler disk önbelleğinden alır.
+kanit:cykaan/brug 5378f5a54f6e30997a3be15d615c784654c0c203 -
+kanit:cykaan/fl0wers e6a6acbe2adb3d6e129f06de97668223cee914c6 -
+kanit:cykaan/tellforge dea1a6ff2e6f4f4aa737d7bf94509f8b74bec77d -
+kanit:cykaan/sculta-tr 85380f6af6ee15c792e71763a5be2edadba2cc4f -
+kanit:cykaan/kimilti 5b0607bab3271a95963a8d2d7e8d1316e17ede7c -

@@ -299,6 +299,28 @@ fn off(attrs: &[syn::Attribute], on: &[String]) -> bool {
     attrs.iter().filter(|a| a.path().is_ident("cfg")).any(|a| a.parse_args::<syn::Meta>().is_ok_and(|m| crate::cfg_value(&m, on) == Some(false)))
 }
 
+/// `unsafe { { #[cfg(not(kanıt))] { oku(p, n) } #[cfg(kanıt)] { oku(p) } } }`: açık yazımı yalnız bir ad ya da düz işlev çağrısı olan
+/// blok (`cyuz.rs`). Çağrılan `unsafe` işlev kendi yerinde ayrıca denetlenir.
+fn switched(b: &syn::Block, on: &[String]) -> bool {
+    fn open<'a>(b: &'a syn::Block, on: &[String], seen: &mut bool) -> Option<&'a syn::Expr> {
+        let mut left = b.stmts.iter().filter(|s| {
+            let closed = matches!(s, syn::Stmt::Expr(syn::Expr::Block(x), _) if off(&x.attrs, on));
+            *seen |= closed;
+            !closed
+        });
+        let (Some(syn::Stmt::Expr(e, None)), None) = (left.next(), left.next()) else { return None };
+        if let syn::Expr::Block(x) = e { open(&x.block, on, seen) } else { Some(e) }
+    }
+    let mut seen = false;
+    let empty = |e: &syn::Expr| matches!(e, syn::Expr::Reference(r) if matches!(&*r.expr, syn::Expr::Array(a) if a.elems.is_empty()));
+    let ok = match open(b, on, &mut seen) {
+        Some(syn::Expr::Path(_)) => true,
+        Some(syn::Expr::Call(c)) => matches!(&*c.func, syn::Expr::Path(p) if p.path.get_ident().is_some()) && c.args.iter().all(|a| plain(a) || empty(a)),
+        _ => false,
+    };
+    ok && seen
+}
+
 /// `on`: Rattle derlemesinde açık özellikler. Crate'in o derlemeye giren dosyalarında elle kanıt isteyen `unsafe` var mı.
 pub(crate) fn crate_needs_proof(files: &[PathBuf], on: &[String]) -> bool {
     let texts: Vec<(&PathBuf, String)> = files.iter().filter_map(|f| Some((f, fs::read_to_string(f).ok()?))).collect();
@@ -326,7 +348,7 @@ pub(crate) fn crate_needs_proof(files: &[PathBuf], on: &[String]) -> bool {
 /// Rattle derlemesinde açık kalan ve elle kanıt isteyen `unsafe` var mı. `cfg` ile Rattle'da kapalı kod ve yalnız
 /// denetimli UTF-8 yardımcısını çağıran blok sayılmaz.
 fn needs_proof(text: &str, on: &[String]) -> bool {
-    struct V<'o>(bool, &'o [String]);
+    struct V<'o>(bool, &'o [String], bool);
     impl<'a> Visit<'a> for V<'_> {
         fn visit_item(&mut self, i: &'a syn::Item) {
             let attrs = match i {
@@ -378,7 +400,9 @@ fn needs_proof(text: &str, on: &[String]) -> bool {
             syn::visit::visit_item_impl(self, i);
         }
         fn visit_signature(&mut self, s: &'a syn::Signature) {
-            self.0 |= s.unsafety.is_some();
+            // C'ye açılan ve ham adresi kanıtlı hedefte dilime dönen işlev (`cyuz.rs`): `unsafe` yalnız adında kaldı.
+            let edge = s.inputs.iter().any(|a| matches!(a, syn::FnArg::Typed(a) if off(&a.attrs, self.1)));
+            self.0 |= s.unsafety.is_some() && !edge && !(s.abi.is_some() && self.2);
             syn::visit::visit_signature(self, s);
         }
         fn visit_expr_unsafe(&mut self, e: &'a syn::ExprUnsafe) {
@@ -390,12 +414,17 @@ fn needs_proof(text: &str, on: &[String]) -> bool {
                     matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.iter().any(|s| s.ident == crate::ayikla::MOD)) && c.args.iter().all(plain)
                 }
                 _ => false,
-            };
+            } || switched(&e.block, self.1);
             self.0 |= !checked;
             syn::visit::visit_expr_unsafe(self, e);
         }
         fn visit_macro(&mut self, m: &'a syn::Macro) {
-            // Makronun içi çözümlenmez: `unsafe` geçiyorsa sayılır.
+            // `assert!(unsafe { .. })`: değerleri virgülle ayrılan makronun içi de okunur.
+            if let Ok(args) = m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                args.iter().for_each(|e| self.visit_expr(e));
+                return;
+            }
+            // Öbür makrolar çözümlenmez: `unsafe` geçiyorsa sayılır.
             fn has(ts: proc_macro2::TokenStream) -> bool {
                 ts.into_iter().any(|t| match t {
                     proc_macro2::TokenTree::Ident(i) => i == "unsafe",
@@ -411,7 +440,7 @@ fn needs_proof(text: &str, on: &[String]) -> bool {
     if off(&ast.attrs, on) {
         return false;
     }
-    let mut v = V(false, on);
+    let mut v = V(false, on, text.contains(crate::soyut::PROOF_FEATURE));
     v.visit_file(&ast);
     v.0
 }
@@ -442,5 +471,21 @@ mod tests {
         // Argümanı da `unsafe` isteyen çağrı güvenli sayılmaz.
         assert!(needs_proof("fn f(b: *const [u8]) -> &str { unsafe { crate::__r2r_utf8::str_(&*b) } }", &[]));
         assert!(!needs_proof("// unsafe {\nfn f() {}", &[]));
+    }
+
+    /// sculta-wasm: ham adres kanıtlı hedefte dilim; kalan `unsafe` yalnız ad. Aynı dosyada gerçek ham erişim varsa sayılır.
+    #[test]
+    fn switched_edges() {
+        let on = ["rattle".to_string(), "r2r_kanit".to_string()];
+        let t = r#"
+unsafe fn read(#[cfg(not(feature = "r2r_kanit"))] p: *const u8, #[cfg(not(feature = "r2r_kanit"))] n: usize, #[cfg(feature = "r2r_kanit")] p: &[u8]) -> &[u8] {
+    unsafe { { #[cfg(not(feature = "r2r_kanit"))] { std::slice::from_raw_parts(p, n) } #[cfg(feature = "r2r_kanit")] { p } } }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn put(p: *mut u8) { #[cfg(not(feature = "r2r_kanit"))] { unsafe { drop(Vec::from_raw_parts(p, 0, 1)) } } #[cfg(feature = "r2r_kanit")] { forget(p) } }
+"#;
+        assert!(!needs_proof(t, &on));
+        assert!(needs_proof(t, &on[..1]));
+        assert!(needs_proof(&format!("{t}\nfn g(p: *const u8) -> u8 {{ unsafe {{ *p }} }}"), &on));
     }
 }
