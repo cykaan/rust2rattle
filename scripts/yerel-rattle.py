@@ -5,7 +5,7 @@
 
 <derleyici>: scripts/derleyici-paketi.sh çıktısının açılmış hâli (rattle, std/). <rattle>: std ve test sürücüsünün
 kaynağı, derleyiciyle aynı commit'ten (nesneleri bir kez üretilip önbelleğe konur). `--kanit`: `.kanitli` hedefinin
-teoremi denetlenir (yerel-mantik.py'nin çıktısıyla); testlerin ve programın kanıtı (verdict) yapılmaz. Kod en basit üreticiyle (`--baseline`) derlenir, yavaş çalışır; süre testleri yanıltır.
+teoremi denetlenir (yerel-mantik.py'nin çıktısıyla); testlerin kanıtı yalnız `--testli` ile, programın kanıtı (verdict) hiç yapılmaz. Kod en basit üreticiyle (`--baseline`) derlenir, yavaş çalışır; süre testleri yanıltır.
 Bir projenin (uygulama) paketi de verilebilir: `yerel-rattle.py proje/crates/x`.
 """
 import argparse, atexit, hashlib, os, re, shutil, subprocess, sys, tempfile, time
@@ -20,6 +20,8 @@ ap.add_argument('--zorla', action='store_true', help='`--kanit` ile: kanıt hede
 ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ yoksa açık hedefleri Rattle`ın hazır taktiğine sordurur')
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
 ap.add_argument('--parca', help='`--kanit` ile, bellek yetmeyince: adı şöyle başlayan işlevler (a,b,c; modül adı olur) ayrı ayrı denenir; teorem yazılmaz')
+ap.add_argument('--testli', action='store_true', help='`--kanit` ile: testleriyle derlenmiş hâli de kanıtlanır (bazel`in `.kanitli.tests``i; resmî hedef bunu ister). `--yaz` bunu hep yapar')
+ap.add_argument('--test-ele', action='store_true', help='Rattle`da derlenmeyen testleri (derleyicinin gösterdiği yerlerden) yalnız Rattle`da kapatır; test dışındaki hataya dokunmaz')
 ap.add_argument('--cikar', default='', help='`--zorla` ile: kanıt hedefinde kapanacak seçenekler ve aynı adlı bağımlılıklar (ör. serde)')
 ap.add_argument('--sure', default='60')
 ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
@@ -43,6 +45,8 @@ def hedefler(d):
         if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
         kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]
         kws.append(kw)
+    # Bazel, kanıtlı kütüphanenin yanında onu bir de testleriyle kanıtlar.
+    kws += [dict(k, name=k['name'] + '.tests', testli=True) for k in kws if k['name'].endswith('.kanitli')]
     return kws
 
 def kaynak_ozeti(d):
@@ -61,7 +65,7 @@ def kosul(kw, d, test=False):
     if kw.get('debug_assertions') is False: w += ['--no-debug-assertions', ad]
     if kw.get('crate_edition'): w += ['--edition', f"{ad}/{kw['crate_edition']}"]
     for k, v in kw.get('crate_env', {}).items(): w += ['--env', f'{ad}/{k}={v}']
-    return w + (['--tests'] if test else [])
+    return w + (['--tests'] if test or kw.get('testli') else [])
 
 yapilan = {}
 def kos(adim, w, cikti, d, kok, ek=()):
@@ -269,18 +273,61 @@ def kanitla(kw, d):
     print(f"{kw['name']}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
     if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
     if k: yaz(m)
-    elif A.yaz: hedef_yaz(kw, d)
     # Her biri yüzlerce MB. Kayıtta başka bir crate'in kullandığı sözleşme kalır (onun altındakiler de bunu okur).
     ad = '//' + os.path.basename(d) + ':'; kullanan = KAYIT and any(ad in open(os.path.join(KAYIT, x, 'BUILD.bazel')).read() for x in os.listdir(KAYIT) if os.path.exists(os.path.join(KAYIT, x, 'BUILD.bazel')))
     for f in (f'{o}.theorem', f'{o}.typing') if kullanan else (f'{o}.theorem', f'{o}.typing', c, c + '.tamam', c + '.below', c + '.layouts', c + '.records'):
         if os.path.isfile(f): os.remove(f)
     return k
 
+KAPALI = '#[cfg(any(not(feature = "rattle"), r2r_rustc))] // rust2rattle: Rattle`da derlenmiyor'
+def test_ogesi(ls, n):
+    """`n`. satırı (0'dan) içeren öğenin (başı, sonu, girintisi), test kodundaysa. Biçimlenmiş kaynağa göre: girintiden."""
+    gir = lambda l: len(l) - len(l.lstrip())
+    test = lambda i: any(re.match(r'\s*#\[cfg\((all\()?test\b', x) for x in oznitelik(ls, i))
+    ust, i = [], n
+    oge = re.compile(r'\s*(pub(\([^)]*\))? )?((const|unsafe|async|extern "C") )*(fn|mod|impl|use|struct|enum|trait|type|const|static|macro_rules!)\b')
+    sinir = gir(ls[n]) + 1
+    while i >= 0:
+        if ls[i].strip() and gir(ls[i]) < sinir and oge.match(ls[i]): ust.append(i); sinir = gir(ls[i])
+        i -= 1
+    ic = next((k for k, i in enumerate(ust) if re.search(r'\bmod \w+ \{', ls[i]) and test(i)), None)
+    if ic is None:
+        # Dosyanın kendisi ya da tek başına duran `#[cfg(test)]` öğe.
+        return next(((basi(ls, i), i, gir(ls[i])) for i in ust if test(i) or any('#[test]' in x for x in oznitelik(ls, i))), None)
+    i = ust[ic - 1] if ic else ust[0]
+    return basi(ls, i), i, gir(ls[i])
+def basi(ls, i):
+    while i > 0 and re.match(r'\s*(#\[|///)', ls[i - 1]): i -= 1
+    return i
+def oznitelik(ls, i): return ls[basi(ls, i):i]
+def test_ele(d):
+    """Derleyicinin test kodunda bulduğu hataların öğelerini kapatır; hata kalmayana dek."""
+    kapanan = []
+    for kw in [h for h in hedefler(d) if not h.get('testli')]:
+        for _ in range(12):
+            o = os.path.join(GECICI, 'ele'); k, c = kos('bodies', kosul(kw, d, True), o + '.rtb', d, kw['root'], [*secenek(bagimliliklar(kw, d)), '--export-output', o + '.rtg'])
+            if not k: break
+            yer = {(m[1], int(m[2])) for m in re.finditer(r'(?m)^error[^\n]*\n(?:[^\n]*\n)?? *--> (\S+?):(\d+)', c)}; yeni = {}
+            for f, n in yer:
+                y = f if os.path.isabs(f) else os.path.join(d, f); r = test_ogesi(open(y).read().split('\n'), n - 1)
+                if r is None: print(f"{kw['name']}: {f}:{n} test kodunda değil, dokunulmadı"); return 1
+                yeni.setdefault(y, {})[r[0]] = r
+            if not yer or any('rust2rattle: Rattle`da derlenmiyor' in open(y).read().split('\n')[b] for y, x in yeni.items() for b in x): print(f"{kw['name']}: testler elenemedi"); yaz(c); return 1
+            for y, x in yeni.items():
+                ls = open(y).read().split('\n')
+                for b, i, g in sorted(x.values(), reverse=True): kapanan.append(f'{os.path.relpath(y, d)}: {ls[i].strip()[:60]}'); ls.insert(b, ' ' * g + KAPALI)
+                open(y, 'w').write('\n'.join(ls))
+    print(f'{len(kapanan)} test öğesi Rattle`da kapandı' if kapanan else 'testlerin hepsi derleniyor'); print('\n'.join('  ' + x for x in kapanan)); return 0
+
 d = os.path.abspath(A.crate); son = 0
+if A.test_ele: sys.exit(test_ele(d))
 if A.kanit:
     kw = next((h for h in hedefler(d) if h['name'].endswith('.kanitli')), None)
     if not kw: print(f'{os.path.basename(d)}: kanıt hedefi yok'); sys.exit(0)
-    sys.exit(1 if kanitla(kw, d) else 0)
+    son = kanitla(kw, d)
+    if not son and (A.testli or A.yaz): son = kanitla(next(h for h in hedefler(d) if h['name'] == kw['name'] + '.tests'), d)
+    if not son and A.yaz: hedef_yaz(kw, d)
+    sys.exit(1 if son else 0)
 kw = next(h for h in hedefler(d) if not h['name'].endswith('.kanitli'))
 b = bagimliliklar(kw, d)
 for test in ([False, True] if A.test else [False]):
