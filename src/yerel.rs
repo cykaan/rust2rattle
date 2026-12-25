@@ -53,6 +53,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(same_in_closure, "kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)");
     rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
+    rule(crate::olu::two_ways, "`Self: Iterator`'a iki yoldan varan sınır açık yazıldı (kanıtı otomatik)");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
     rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");
     rule(byte_cows, "bayt metninden `Cow` dilim olarak yazıldı");
@@ -1591,18 +1592,35 @@ fn enums_from_bits_in_macros(text: &str) -> Vec<Edit> {
 /// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
 /// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
 fn enums_from_bits(text: &str) -> Vec<Edit> {
-    if !text.contains("transmute::<u8, ") {
+    let loaded = text.contains("transmute(") && text.contains(".load(");
+    if !loaded && !text.contains("transmute::<u8, ") {
         return vec![];
     }
     let Some(ast) = parse(text) else { return vec![] };
     let mut items = vec![];
     items_deep(&ast.items, &mut items);
     let enums = unit_enums(&items);
+    // `fn max_level() -> LevelFilter { unsafe { mem::transmute(MAX.load(Relaxed)) } }` (log): tür dönüş tipinden bellidir.
+    let mut tails = std::collections::HashMap::new();
+    for i in items.iter().filter(|_| loaded) {
+        let syn::Item::Fn(f) = i else { continue };
+        if let syn::ReturnType::Type(_, t) = &f.sig.output
+            && let [.., syn::Stmt::Expr(syn::Expr::Unsafe(u), None)] = &f.block.stmts[..]
+            && let [syn::Stmt::Expr(syn::Expr::Call(c), None)] = &u.block.stmts[..]
+            && toks(&c.func).replace(' ', "").rsplit("::").next() == Some("transmute")
+            && matches!(c.args.first(), Some(syn::Expr::MethodCall(m)) if m.method == "load")
+        {
+            tails.insert(c.span().byte_range().start, toks(t));
+        }
+    }
     let mut v = Calls(
         text,
         |c: &syn::ExprCall, src: &str| {
             let f = toks(&c.func).replace(' ', "");
-            let name = f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1;
+            let name = match tails.get(&c.span().byte_range().start) {
+                Some(t) => t,
+                None => f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1,
+            };
             let arms: String = enums.get(name)?.iter().map(|(n, v)| format!("{n} => {name}::{v}, ")).collect();
             let r = c.span().byte_range();
             Some((
@@ -2171,6 +2189,11 @@ mod tests {
             t,
             "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }"
         );
+        let t = done(
+            enums_from_bits,
+            "#[repr(usize)] enum L { Off, On } fn f() -> L { unsafe { mem::transmute(X.load(Relaxed)) } } fn g() -> u8 { unsafe { mem::transmute(X.load(Relaxed)) } }",
+        );
+        assert!(t.contains("match X . load (Relaxed) { 0 => L::Off, 1 => L::On, _ => unreachable!() }") && t.matches("cfg").count() == 2, "{t}");
         let t = done(enums_from_bits, "enum S { A = 0, B = 1 } const fn f(d: u8) -> S { unsafe { mem::transmute::<u8, S>(d & 1) } }");
         assert!(t.contains("match d & 1 { 0 => S::A, 1 => S::B, _ => unreachable!() }"), "{t}");
         let t = done(
