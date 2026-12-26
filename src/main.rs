@@ -72,6 +72,7 @@ mod sabit;
 mod sargi;
 mod sistem;
 mod soyut;
+mod sozdizim;
 mod surec;
 mod surum;
 mod tablo;
