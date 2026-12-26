@@ -213,6 +213,9 @@ ve her crate için `BUILD.bazel`: `rattle_library` (kanıtsız) ve testi, kabuğ
 Rust'ta kalan parçanın (`_rust`) `include_str!`/`include_bytes!` ile gömdüğü dosyalar `compile_data`'ya yazılır; crate dizininin dışındakiler kök (ya da onları saran crate'in) `BUILD.bazel`'inde `exports_files` ile açılır. Projenin kökünün dışındaki dosya adlandırılamaz.
 
 **Program kararı ve std'nin kanıtsız işlevleri.** std'nin birkaç işlevi kanıtsızdır; ona ulaşan program, bütün kütüphanelerinin teoremi geçse de karar (`verdict`) alamaz. `Arc::downcast`/`Rc::downcast` ile alınıp aynı işlevde sahiplenilen değer (clap_builder) kanıtlı hedefte `downcast_ref` ve kopyayla alınır; Rust'ta kod değişmez.
+`Box<dyn Any>::downcast`'in kanıtlı karşılığı yoktur (`T` kopyalanamıyor olabilir); onu içeren kütüphaneye `sliced = True` yazılır: kütüphane yine bütünüyle kanıtlanır, karara yalnız programın ulaştığı parçaları girer. Bunun için altındaki bütün kütüphaneler dilimli olmalı ve dış kod çağırmamalıdır.
+
+**Kanıtlı program:** `bazel build -c opt //..:<ad>_program.kanitli`. İkili kanıttan derlenir; Rust'ta kalan kapıların sözleşmeleri varsayılır ve `<ad>_program.kanitli.verdict.axioms`'ta listelenir. Altındaki kütüphanelerin testlerini kanıtlamadan: `--norun_validations`.
 
 Çevrilmiş kütüphaneler (rattle-tr `kutuphaneler/`: memchr, num-traits, unicode-ident, glam) varsa `port` bunları kendisi bağlar: `MODULE.bazel`'e `rattle_kutuphaneler` modülü, `BUILD.bazel`'e `@rattle_kutuphaneler//<paket>:<crate>` girer. Kütüphanenin kanıtlı hedefi yoksa (memchr ve glam ham işaretçi kullandığı için elle kanıt ister) crate'in `.kanitli` hedefi de yazılmaz. Rattle'a giren bir crate'in klasörü `.bazelignore`'daysa oradan çıkarılır.
 

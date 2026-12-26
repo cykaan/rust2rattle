@@ -874,6 +874,34 @@ fn foreign_below(name: &str, by_name: &HashMap<&str, &Info>) -> bool {
     i.bridged || i.path_deps.iter().any(|d| foreign_below(d, by_name))
 }
 
+/// Kütüphane yine bütünüyle kanıtlanır; bir programın kararına yalnız programın ulaştığı parçaları girer.
+const SLICED: &str = "    # std'nin kanıtsız `Box<dyn Any>::downcast`'ini içerir: onu çağırmayan program karar alabilsin.\n    sliced = True,\n";
+
+/// `kutu.downcast::<T>()`: std'de kanıtsızdır (`T` kopyalanamıyorsa kanıtlı karşılığı yok). `downcast_ref`/`_mut` ve `Arc::downcast` değil.
+fn takes_boxed_value(text: &str) -> bool {
+    struct Find(bool);
+    impl<'a> syn::visit::Visit<'a> for Find {
+        fn visit_expr_method_call(&mut self, m: &'a syn::ExprMethodCall) {
+            self.0 |= m.method == "downcast" && m.args.is_empty();
+            syn::visit::visit_expr_method_call(self, m);
+        }
+    }
+    let mut find = Find(false);
+    if text.contains(".downcast")
+        && let Ok(ast) = syn::parse_file(text)
+    {
+        syn::visit::Visit::visit_file(&mut find, &ast);
+    }
+    find.0
+}
+
+/// `@rattle_kutuphaneler//<paket>:<ad>.kanitli` dilimli mi?
+fn is_sliced(registry: &Path, target: &str) -> bool {
+    let Some((package, name)) = target.strip_prefix("@rattle_kutuphaneler//").and_then(|t| t.split_once(':')) else { return false };
+    fs::read_to_string(registry.join(package).join("BUILD.bazel"))
+        .is_ok_and(|t| t.split_once(&format!("name = \"{name}\"")).is_some_and(|(_, rest)| rest.split("\n)\n").next().is_some_and(|r| r.contains("sliced = True"))))
+}
+
 /// Programın kanıtlı hedefi: `main` ve altındaki bütün crate'ler kanıtlanır, ikili o kanıttan derlenir. `outside`: Rust'ta kalan
 /// kapıları olan crate'ler; varsa karar koşulludur ve `<hedef>.verdict.axioms` neyin varsayıldığını listeler.
 fn proved_program(n: &str, bag: bool, outside: &[String]) -> String {
@@ -1200,9 +1228,16 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 let features = closed.iter().fold(features, |all, f| all.replace(&format!("\"{f}\", "), "").replace(&format!(", \"{f}\"]"), "]"));
                 // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
                 // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
+                // Dilimli kütüphane yalnız dilimlilere bağlanabilir ve dış kodu çağıramaz.
+                let registry = module_dir.parent().map(|r| r.join("kutuphaneler"));
+                let sliceable = !program
+                    && i.path_deps.is_empty()
+                    && !i.bridged
+                    && kdeps.iter().all(|d| d.starts_with("@rattle//library/") || registry.as_deref().is_some_and(|r| is_sliced(r, d)));
+                let sliced = if sliceable && srcs.iter().any(|f| fs::read_to_string(f).is_ok_and(|t| takes_boxed_value(&t))) { SLICED } else { "" };
                 let _ = write!(
                     b,
-                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
+                    "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}{sliced}    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
                     list(&kdeps)
                 );
                 if program {
@@ -1347,6 +1382,19 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dilimli_kutuphane() {
+        assert!(takes_boxed_value("fn f(b: Box<dyn Any>) -> Option<Box<u8>> { b.downcast::<u8>().ok() }"));
+        assert!(!takes_boxed_value("fn f(b: &dyn Any) -> Option<&u8> { b.downcast_ref::<u8>() } // b.downcast()"));
+        assert!(!takes_boxed_value("fn f(e: E) { e.downcast(1) }"));
+        let dir = std::env::temp_dir().join(format!("r2r_dilimli_{}", std::process::id()));
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::write(dir.join("a/BUILD.bazel"), "l(\n    name = \"a\",\n)\nl(\n    name = \"a.kanitli\",\n    sliced = True,\n)\nl(\n    name = \"b.kanitli\",\n)\n").unwrap();
+        let got = ["a", "a.kanitli", "b.kanitli"].map(|n| is_sliced(&dir, &format!("@rattle_kutuphaneler//a:{n}")));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, [false, true, false]);
+    }
 
     #[test]
     fn kanitli_program_hedefi() {
