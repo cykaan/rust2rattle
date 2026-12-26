@@ -426,10 +426,15 @@ fn needs_proof(text: &str, on: &[String]) -> bool {
             }
             // Öbür makrolar çözümlenmez: `unsafe` geçiyorsa sayılır.
             fn has(ts: proc_macro2::TokenStream) -> bool {
-                ts.into_iter().any(|t| match t {
-                    proc_macro2::TokenTree::Ident(i) => i == "unsafe",
-                    proc_macro2::TokenTree::Group(g) => has(g.stream()),
-                    _ => false,
+                // `$unsafe:tt` makronun değişkeninin adıdır (anyhow'un `ensure!`'i).
+                let mut named = false;
+                ts.into_iter().any(|t| {
+                    let after = std::mem::replace(&mut named, matches!(&t, proc_macro2::TokenTree::Punct(p) if p.as_char() == '$'));
+                    match t {
+                        proc_macro2::TokenTree::Ident(i) => i == "unsafe" && !after,
+                        proc_macro2::TokenTree::Group(g) => has(g.stream()),
+                        _ => false,
+                    }
                 })
             }
             self.0 |= has(m.tokens.clone());
@@ -464,6 +469,7 @@ mod tests {
         let gated = "fn f() { #[cfg(feature = \"unsafe\")] unsafe { x() } }";
         assert!(!needs_proof(gated, &[]) && needs_proof(gated, &["unsafe".to_string()]));
         assert!(needs_proof("macro_rules! m { () => { unsafe { x() } } }", &[]));
+        assert!(!needs_proof("macro_rules! m { ($unsafe:tt $b:block) => { m!($unsafe $b) } }", &[]));
         assert!(!needs_proof("#[cfg(not(feature = \"rattle\"))] unsafe fn f() {} fn g() {}", &[]));
         assert!(needs_proof("#[cfg(feature = \"rattle\")] unsafe fn f() {}", &[]));
         assert!(!needs_proof("fn f(b: &[u8]) -> &str { unsafe { crate::__r2r_utf8::str_(b) } }", &[]));
