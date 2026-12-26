@@ -1318,6 +1318,7 @@ pub(crate) mod __r2r_denetim {
         let mut v = V(text, vec![]);
         v.visit_file(&ast);
         v.1.extend(unchecked_paths(text));
+        v.1.extend(unchecked_in_macros(text));
         v.1
     };
     if before.iter().all(|(_, t)| found(t).is_empty()) || before.iter().any(|(_, t)| t.contains("mod __r2r_denetim")) {
@@ -1331,6 +1332,25 @@ pub(crate) mod __r2r_denetim {
         crate::dilim::write_all(before);
     }
     r
+}
+
+/// `macro_rules! next { ($at:expr) => {{ let b = *input.haystack().get_unchecked($at); .. }} }` (regex-automata): makronun
+/// gövdesi ifade ağacında görünmez, çağrı metninden bulunur.
+fn unchecked_in_macros(text: &str) -> Vec<Edit> {
+    text.match_indices(".get_unchecked($")
+        .filter_map(|(at, m)| {
+            let from = text[..at].rfind(|c: char| !(c.is_alphanumeric() || "_.()".contains(c)))? + 1;
+            let arg = at + m.len() - 1;
+            let end = arg + text[arg..].find(')')?;
+            let name = &text[arg + 1..end];
+            let recv = &text[from..at];
+            let ok = text[..from].ends_with('*')
+                && recv.starts_with(|c: char| c.is_alphabetic())
+                && recv.matches('(').count() == recv.matches(')').count()
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+            ok.then(|| (from..end + 1, format!("crate::__r2r_denetim::get(&{recv}, ${name})")))
+        })
+        .collect()
 }
 
 /// `NonZeroU16::new_unchecked(x)` için yalnız crate'in kullandığı genişlikler.
@@ -2137,6 +2157,13 @@ fn forwarded_ranges(before: &Texts, _li: usize, attempt: Attempt) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchecked_get_inside_a_macro() {
+        let src = "fn f() { macro_rules! n { ($s:expr, $at:expr) => {{ let b = *input.haystack().get_unchecked($at); g($s, b) }}; } }";
+        let t = crate::soyut::apply(src, unchecked_in_macros(src));
+        assert!(t.contains("let b = *crate::__r2r_denetim::get(&input.haystack(), $at); g("), "{t}");
+    }
 
     #[test]
     fn small_ones() {

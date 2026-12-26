@@ -48,11 +48,9 @@ fn dead(root: &Path, pkg: &str, dir: &Path) -> Option<Places> {
         let mut args = vec!["check", "-q", "--message-format=json", "--lib"];
         args.extend(extra);
         let spec = pkg_spec(root, pkg);
-        let chosen = port::chosen_feature_args(root, pkg);
         args.extend(["-p", &spec]);
-        args.extend(chosen.iter().map(String::as_str));
-        let features = format!("rattle,{PROOF_FEATURE}");
-        args.extend(["--features", &features]);
+        let features = port::proof_args(dir);
+        args.extend(features.iter().map(String::as_str));
         let out = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
             .args(args)
             .env("RUSTFLAGS", "--force-warn dead_code")

@@ -58,7 +58,10 @@ fn each_with_root(root: &Path, mains: &[&str], rule: impl Fn(&Texts, usize, &dyn
             crate::sabit::checks_ok(root, &c.pkg)
                 // Kanıtlı hedefte kapanan yöntemi crate'in kendisi çağırıyorsa o hedef derlenmez.
                 && (!texts.iter().any(|(_, t)| t.contains(PROOF_FEATURE))
-                    || crate::port::cargo_ok(root, &c.pkg, &["--features", &format!("rattle,{PROOF_FEATURE}")]))
+                    || {
+                        let args = crate::port::proof_args(&c.dir);
+                        crate::port::cargo_ok(root, &c.pkg, &args.iter().map(String::as_str).collect::<Vec<_>>())
+                    })
         };
         match rule(&before, li, &attempt) {
             Some(Ok(m)) => out.push(format!("{}: {m}", c.name)),

@@ -40,6 +40,7 @@ mod esit;
 mod gercek;
 mod guvenli;
 mod hata;
+mod havuz;
 mod hucre;
 mod igne;
 mod imza;
@@ -264,6 +265,7 @@ fn main() {
             "soyut" => soyut::run(&root),
             "gercek" => gercek::run(&root),
             "yerel" => yerel::run(&root),
+            "denetimli" => denetimli::run(&root),
             "bol" => bol::run(&root),
             "uzunmetin" => metin::split_long(&root),
             "kanit" => port::proof_twins(&root),
@@ -388,6 +390,7 @@ fn main() {
             }
             None => false,
         };
+        let closed = args.iter().position(|a| a == "--kanitta-kapali").map(|i| args.drain(i..(i + 2).min(args.len())).nth(1).unwrap_or_default());
         let extra: Vec<String> = match args.iter().position(|a| a == "--ozellikler") {
             Some(i) => {
                 let v = args.get(i + 1).cloned().unwrap_or_default();
@@ -413,10 +416,13 @@ fn main() {
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
             eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--serde <serde>] [--serdesiz] <project>"
+                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--kanitta-kapali a,b] [--serde <serde>] [--serdesiz] <project>"
             );
             std::process::exit(2);
         };
+        if let Some(f) = closed.filter(|f| !f.is_empty()) {
+            port::close_when_proved(Path::new(&root), &f);
+        }
         if (no_default || !extra.is_empty())
             && let Ok(r) = fs::canonicalize(&root)
         {
