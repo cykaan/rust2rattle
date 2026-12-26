@@ -66,6 +66,7 @@ mod olu;
 mod parca;
 mod port;
 mod program;
+mod rastgele;
 mod sabit;
 mod sargi;
 mod sistem;

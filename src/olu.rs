@@ -53,7 +53,8 @@ fn dead(root: &Path, pkg: &str, dir: &Path) -> Option<Places> {
         args.extend(features.iter().map(String::as_str));
         let out = std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
             .args(args)
-            .env("RUSTFLAGS", "--force-warn dead_code")
+            // Var olan bayraklar (`r2r_rustc`) kalır: Rattle'a özgü çağrılar rustc'de o işaretle derlenir.
+            .env("RUSTFLAGS", format!("{} --force-warn dead_code", std::env::var("RUSTFLAGS").unwrap_or_default()))
             .current_dir(root)
             .output()
             .ok()?;
@@ -140,6 +141,14 @@ fn close(before: &Texts, dead: &Places) -> Option<(Texts, usize)> {
                 types.insert(id.to_string());
             }
         });
+        let mut gone = HashSet::new();
+        each_item(&ast.items, &mut |i| {
+            if let syn::Item::Fn(f) = i
+                && lines.contains(&line(&f.sig.ident))
+            {
+                gone.insert(f.sig.ident.to_string());
+            }
+        });
         let mut edits: Vec<Edit> = vec![];
         let mut gate = |attrs: &[syn::Attribute], span: proc_macro2::Span, body: String| {
             let at = start_of(attrs, span);
@@ -148,6 +157,8 @@ fn close(before: &Texts, dead: &Places) -> Option<(Texts, usize)> {
         };
         each_item(&ast.items, &mut |i| match i {
             syn::Item::Fn(f) if lines.contains(&line(&f.sig.ident)) => gate(&f.attrs, f.span(), toks(f)),
+            // Ölü işlevin Rattle ikizi: rustc onu görmez, adı aynıdır.
+            syn::Item::Fn(f) if gone.contains(&f.sig.ident.to_string()) && f.attrs.iter().any(|a| toks(a).contains("r2r_rustc")) => gate(&f.attrs, f.span(), toks(f)),
             syn::Item::Trait(t) => {
                 for x in &t.items {
                     if let syn::TraitItem::Fn(f) = x

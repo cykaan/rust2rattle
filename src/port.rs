@@ -823,7 +823,7 @@ fn has_open_test(text: &str) -> bool {
 
 /// Yalnız kanıtlı hedefi değiştiren kurallar (`rust2rattle kural kanit .`).
 pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
-    let rules: [fn(&Path) -> Vec<String>; 15] = [
+    let rules: [fn(&Path) -> Vec<String>; 16] = [
         crate::vektor::run,
         crate::bayt::run,
         crate::hucre::run,
@@ -837,6 +837,7 @@ pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
         crate::igne::proved_pins,
         crate::kilit::run,
         crate::havuz::run,
+        crate::rastgele::run,
         crate::kalip::run,
         // Ötekiler ham kodu kapattıktan sonra geriye kalan ölü kod.
         crate::olu::run,

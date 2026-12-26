@@ -170,7 +170,7 @@ undefined behaviour, went through with no hand-written contracts.
 | grep_matcher (ripgrep) | yes | yes | yes | |
 | pathfinding | yes | yes | yes | 5 calls into a generic impl with a `for<'a>` bound are routed to concrete copies under `rattle` |
 | serde_core 1.0.230, serde 1.0.230, serde_json 1.0.157, serde_spanned 1.1.3, toml_datetime 1.1.3, toml 1.2.3 | yes | yes (serde_core, toml) | yes | ported with no hand edits from a serde whose reader and writer traits have no proof cycles (`--serde`); measured 24 Dec 2026 on a 32 GB machine. serde_core's theorem takes about 95 minutes, each of the others 1 to 6. A program that reads and writes JSON gives the same answers and error texts as with upstream serde_json |
-| rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type |
+| rand_core | yes | — | yes | ported with no hand edits; `SeedableRng::fork`/`try_fork` are left out of the proved build only: the prover can't yet pass on a bound that may outlive its type. There `TryRng::Error` is bound by `Debug + Display`, not `Error` |
 | rand_xoshiro | yes | yes | yes, without the `serde` feature (proof and its tests) | with `serde` it hasn't been tried since serde was proved |
 | hashbrown 0.17.2, rand 0.10.5 | yes | yes | not yet | ported with no hand edits; measured 22 Dec 2026. In hashbrown a lookup key can't have the type `str` under `rattle`: write `map[&"x"]`, not `map["x"]` |
 | heck 0.5.0 | yes | yes | yes | ported with no hand edits; measured 22 Dec 2026 |
@@ -198,7 +198,8 @@ undefined behaviour, went through with no hand-written contracts.
 | clap 4.6.10, clap_builder 4.6.10 | yes | yes (76) | yes | ported with no hand edits; proved 24 Dec 2026, with everything below them, with the `cargo`, `env` and `string` features. In the proved build `AsRef<Path>` for `Str` and `OsStr` is closed. `port` writes out `#[derive(Parser, Args, Subcommand, ValueEnum)]`, so a program's command line code runs in Rattle too: brug built as a Rattle program prints the same help, errors and suggestions as its Rust build, byte for byte, on 16 command lines |
 | lock_api, errno | no | | | lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
-| foldhash, getrandom | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
+| getrandom 0.4.4 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. The proved build fills the caller's slice through Rattle's checked `std::os::linux::getrandom` and has no `fill_uninit` |
+| foldhash | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
 
 The ported libraries, 102 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on
