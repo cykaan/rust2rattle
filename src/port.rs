@@ -874,6 +874,22 @@ fn foreign_below(name: &str, by_name: &HashMap<&str, &Info>) -> bool {
     i.bridged || i.path_deps.iter().any(|d| foreign_below(d, by_name))
 }
 
+/// Programın kanıtlı hedefi: `main` ve altındaki bütün crate'ler kanıtlanır, ikili o kanıttan derlenir. `outside`: Rust'ta kalan
+/// kapıları olan crate'ler; varsa karar koşulludur ve `<hedef>.verdict.axioms` neyin varsayıldığını listeler.
+fn proved_program(n: &str, bag: bool, outside: &[String]) -> String {
+    let features = if bag { format!("\"rattle\", \"{}\"", crate::bagla::FEATURE) } else { "\"rattle\"".to_string() };
+    let foreign = match (bag, outside.is_empty()) {
+        (true, _) => format!("    foreign_stack = 2097152,\n    rust_deps = [\":{n}_rust\"],\n    axioms = {},\n", list(outside)),
+        (false, false) => format!("    cc_deps = [],\n    axioms = {},\n", list(outside)),
+        (false, true) => String::new(),
+    };
+    let note = if outside.is_empty() { "Varsayım yok." } else { "Rust'ta kalan kapılar kanıtın dışındadır; varsayımlar `.verdict.axioms` dosyasında." };
+    format!(
+        "\n# Programın bütünü, kanıtlı: ikili kanıttan derlenir. {note}\nrattle_binary(\n    name = \"{n}_program.kanitli\",\n    crate_features = [{features}],\n    o3 = True,\n    whole_program = True,\n{foreign}    root = \"src/main.rs\",\n    deps = {},\n)\n",
+        list(&["@rattle//library/std".to_string(), format!(":{n}.kanitli")])
+    )
+}
+
 fn label(rel: &str, target: &str) -> String {
     format!("//{rel}:{target}")
 }
@@ -1189,6 +1205,16 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                     "\n# Rattle'da, kanıtlı: tanımsız davranış olmadığı kanıtlanır (sözleşme gerekmez).\n# Adı noktalı: Rattle crate adını noktadan önceki kısımdan alır, bağlı crate'ler aynı adla `use` eder.\nrattle_library(\n    name = \"{n}.kanitli\",\n    const_eval = True,\n{features}    root = \"src/lib.rs\",\n{rust_deps}    visibility = [\"//visibility:public\"],\n    deps = {},\n)\n",
                     list(&kdeps)
                 );
+                if program {
+                    // Kapıların arkasındaki Rust kodu kanıtın dışındadır: sözleşmeleri `axioms` ile açıkça varsayılır.
+                    let bag = crate::bagla::wired(&i.dir);
+                    let mut names = vec![];
+                    bridged_below(&i.name, &by_name, &mut names);
+                    if bag {
+                        names.push(format!("{n}_program"));
+                    }
+                    b.push_str(&proved_program(n, bag, &names));
+                }
                 if tests {
                     // Köprü çağıran crate'in kanıtlı testi, köprülerin (sözleşmesiz) dış fonksiyonlarını
                     // kanıtsız kabul eder: Rattle bunu `axioms` ile açıkça ister.
@@ -1321,6 +1347,16 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kanitli_program_hedefi() {
+        let kapili = proved_program("a", true, &["fizik".into(), "a_program".into()]);
+        assert!(kapili.contains("rust_deps = [\":a_rust\"],\n    axioms = [\n        \"fizik\",\n        \"a_program\",\n    ],"));
+        assert!(kapili.contains("\":a.kanitli\"") && !kapili.contains("proved = False"));
+        let duz = proved_program("a", false, &[]);
+        assert!(!duz.contains("axioms =") && !duz.contains("_deps") && duz.contains("whole_program = True"));
+        assert!(proved_program("a", false, &["fizik".into()]).contains("cc_deps = [],\n    axioms = ["));
+    }
 
     #[test]
     fn gomulu_dosyalar() {
