@@ -187,6 +187,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::dilimptr::run(&root));
     gated.extend(crate::kuresel::run(&root));
     gated.extend(crate::yuva::run(&root));
+    gated.extend(crate::tipsayi::run(&root));
     gated.extend(crate::sabit::run(&root));
     gated.extend(crate::sabit::materialize_trait_defaults(&root));
     gated.extend(crate::sabit::trait_consts_to_fns(&root));

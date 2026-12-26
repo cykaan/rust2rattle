@@ -77,6 +77,7 @@ mod surec;
 mod surum;
 mod tablo;
 mod tarayici;
+mod tipsayi;
 mod tipyaz;
 mod turet;
 mod uygulama;
@@ -273,6 +274,7 @@ fn main() {
             "denetimli" => denetimli::run(&root),
             "bol" => bol::run(&root),
             "uzunmetin" => metin::split_long(&root),
+            "tipsayi" => tipsayi::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),
