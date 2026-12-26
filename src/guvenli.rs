@@ -437,7 +437,15 @@ fn needs_proof(text: &str, on: &[String]) -> bool {
                     }
                 })
             }
-            self.0 |= has(m.tokens.clone());
+            // `macro_rules!`'da `=>`'nin solu yalnız aranan yazıdır; kod sağındadır.
+            let code: proc_macro2::TokenStream = if m.path.is_ident("macro_rules") {
+                let all: Vec<_> = m.tokens.clone().into_iter().collect();
+                let left = |i: usize| matches!(all.get(i + 1), Some(proc_macro2::TokenTree::Punct(p)) if p.as_char() == '=');
+                all.iter().enumerate().filter(|(i, _)| !left(*i)).map(|(_, t)| t.clone()).collect()
+            } else {
+                m.tokens.clone()
+            };
+            self.0 |= has(code);
         }
     }
     let Ok(ast) = syn::parse_file(text) else { return text.contains("unsafe") };
@@ -469,6 +477,8 @@ mod tests {
         let gated = "fn f() { #[cfg(feature = \"unsafe\")] unsafe { x() } }";
         assert!(!needs_proof(gated, &[]) && needs_proof(gated, &["unsafe".to_string()]));
         assert!(needs_proof("macro_rules! m { () => { unsafe { x() } } }", &[]));
+        assert!(!needs_proof("macro_rules! m { (unsafe $b:block) => { m!($b) }; (x) => {} }", &[]));
+        assert!(needs_proof("macro_rules! m { (a) => { b() }; (unsafe $b:block) => { unsafe $b } }", &[]));
         assert!(!needs_proof("macro_rules! m { ($unsafe:tt $b:block) => { m!($unsafe $b) } }", &[]));
         assert!(!needs_proof("#[cfg(not(feature = \"rattle\"))] unsafe fn f() {} fn g() {}", &[]));
         assert!(needs_proof("#[cfg(feature = \"rattle\")] unsafe fn f() {}", &[]));
