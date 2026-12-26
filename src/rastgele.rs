@@ -6,7 +6,7 @@
 //!
 //! Öbür hedeflerde kod değişmez.
 
-use crate::dilim::{Texts, items_deep};
+use crate::dilim::Texts;
 use crate::sargi::start_of;
 use crate::soyut::{Edit, PROOF_FEATURE, apply, each_crate, proof_feature, toks};
 use std::fs;
@@ -263,8 +263,33 @@ fn cell_edits(text: &str) -> Vec<Edit> {
     if opened == 0 || text.matches(".get() }").count() != opened {
         return vec![];
     }
-    let mut all = vec![];
-    items_deep(&ast.items, &mut all);
+    // İş parçacığına ait tutamak: kapanırken bırakılan başka crate'in tipi kanıt ister. Kanıtlı hedefte bırakılmaz (iş parçacığı
+    // başına bir üreteç kadar bellek geri verilmez), kullanımı aynıdır.
+    if let Some(at) = text.find("\nthread_local!(").map(|i| i + 1)
+        && let Some(end) = text[at..].find("\n);\n").map(|e| at + e + 3)
+        && let Some(own) = text[at..end].find("static ").map(|i| at + i)
+        && let (Some(eq), Some(colon)) = (text[own..end].find("> = {").map(|i| own + i + 1), text[own..end].find(": Rc<UnsafeCell<").map(|i| own + i + 2))
+        && let Some(name) = text[own..colon].strip_prefix("static ").and_then(|t| t.strip_suffix(": "))
+        && let Some(body) = text[eq + 3..end - 3].trim_end().strip_suffix('}')
+    {
+        let call = format!("{name}.with(|t| t.clone())");
+        let Some(clone) = text.find(&call) else { return vec![] };
+        let cell = |t: &str| t.replace("UnsafeCell", "__R2rCell");
+        // Yazımın içindeki ad değişiklikleri bu iki kopyayla birlikte yapılır.
+        out.retain(|(r, _)| r.end <= at || r.start >= end);
+        out.push((
+            at..end,
+            format!(
+                "{}\n{}\n{}\nthread_local!(\n    static {name}: ::core::mem::ManuallyDrop<{}> = ::core::mem::ManuallyDrop::new({} }});\n);",
+                off(),
+                cell(&text[at..end]),
+                on(),
+                cell(&text[colon..eq]),
+                cell(&text[eq + 3..eq + 3 + body.len()])
+            ),
+        ));
+        out.push((clone..clone + call.len(), format!("{name}.with(|t| Rc::clone(t))")));
+    }
     let Some(first) = ast.items.iter().find(|i| matches!(i, syn::Item::Use(u) if toks(u).contains("UnsafeCell"))) else { return vec![] };
     let at = first.span().byte_range().end;
     out.push((at..at, format!("\n{}\nuse ::core::cell::UnsafeCell as __R2rCell;\n{}\nuse ::core::cell::RefCell as __R2rCell;", off(), on())));
@@ -293,6 +318,15 @@ mod tests {
         assert!(new.contains("let mut r2r_rng = self.rng.borrow_mut();") && new.contains("Rc<__R2rCell<u8>>") && new.contains("__R2rCell::new(0)"), "{new}");
         assert!(cell_edits(&new).is_empty());
         assert!(cell_edits(&t.replace("&mut *self", "&*self")).is_empty());
+    }
+
+    #[test]
+    fn a_thread_local_generator_is_not_dropped() {
+        let t = "use core::cell::UnsafeCell;\nstruct R { rng: Rc<UnsafeCell<u8>> }\nimpl R { fn f(&mut self) {\n        let rng = unsafe { &mut *self.rng.get() };\n        *rng = 1;\n} }\nthread_local!(\n    // Belge\n    static K: Rc<UnsafeCell<u8>> = {\n        Rc::new(UnsafeCell::new(0))\n    }\n);\n\nfn r() -> R { let rng = K.with(|t| t.clone()); R { rng } }";
+        let new = apply(t, cell_edits(t));
+        syn::parse_file(&new).unwrap();
+        assert!(new.contains("static K: ::core::mem::ManuallyDrop<Rc<__R2rCell<u8>>> = ::core::mem::ManuallyDrop::new({") && new.contains("K.with(|t| Rc::clone(t))"), "{new}");
+        assert!(new.matches("thread_local!").count() == 2 && new.contains("static K: Rc<__R2rCell<u8>> = {"), "{new}");
     }
 
     #[test]
