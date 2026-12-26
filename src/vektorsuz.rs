@@ -4,7 +4,7 @@
 
 use crate::dilim::Texts;
 use crate::sargi::start_of;
-use crate::soyut::{Edit, apply, each_crate, toks, words};
+use crate::soyut::{apply, each_crate, toks, words};
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
@@ -37,43 +37,12 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         let (at, end) = (start_of(&m.attrs, m.span()), m.span().byte_range().end);
         let mut texts = before.clone();
         texts[li].1 = apply(text, vec![(at..at, format!("{OFF}\n")), (end..end, format!("\n{SCALAR}"))]);
-        for (_, t) in &mut texts {
-            let edits = unused_counters(t);
-            *t = apply(t, edits);
-        }
         Some(if attempt(&texts) {
             Ok("ChaCha çekirdeği Rattle'da vektör türleri yerine düz `u32`'lerle (üretilen sayılar aynı)".into())
         } else {
             Err("ChaCha çekirdeği düz `u32`'lerle yazılamadı")
         })
     })
-}
-
-/// `for _ in 0..16` → `0..16u32`: sayacın değeri hiç kullanılmaz, tur sayısı aynıdır. İşaretli aralıkta dönen `for`,
-/// başka crate'in yıkımlı genel türü (rand_core'un `BlockRng`'si) canlıyken Rattle'da denetimden geçmeyen bir kanıt üretiyor.
-fn unused_counters(text: &str) -> Vec<Edit> {
-    struct V(Vec<Edit>);
-    impl<'a> syn::visit::Visit<'a> for V {
-        fn visit_expr_for_loop(&mut self, f: &'a syn::ExprForLoop) {
-            let plain = |e: &Option<Box<syn::Expr>>| match e.as_deref() {
-                Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Int(n), .. })) if n.suffix().is_empty() && n.base10_parse::<u32>().is_ok_and(|n| n < u32::MAX) => {
-                    Some(n.span().byte_range().end)
-                }
-                _ => None,
-            };
-            if let (syn::Pat::Wild(_), syn::Expr::Range(r)) = (&*f.pat, &*f.expr)
-                && let (Some(_), Some(end)) = (plain(&r.start), plain(&r.end))
-            {
-                self.0.push((end..end, "u32".into()));
-            }
-            syn::visit::visit_expr_for_loop(self, f);
-        }
-    }
-    let mut v = V(vec![]);
-    if let Ok(ast) = syn::parse_file(text) {
-        syn::visit::Visit::visit_file(&mut v, &ast);
-    }
-    v.0
 }
 
 /// Kütüphane yalnız Rattle'da kapalı modül dosyalarında mı anılıyor? Öyleyse Rattle derlemesi ona bağlanmaz.
@@ -179,12 +148,6 @@ mod guts {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn counters_nobody_reads_become_unsigned() {
-        let t = "fn f() { for _ in 0..16 { for _ in 7..=9 {} } for i in 0..4 { g(i) } for _ in 0..n {} for _ in 0..3u8 {} for _ in -1..2 {} }";
-        assert_eq!(apply(t, unused_counters(t)), t.replace("0..16", "0..16u32").replace("7..=9", "7..=9u32"));
-    }
 
     #[test]
     fn a_library_named_only_in_a_closed_module_is_not_linked() {

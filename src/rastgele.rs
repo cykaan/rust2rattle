@@ -9,6 +9,7 @@
 use crate::dilim::Texts;
 use crate::sargi::start_of;
 use crate::soyut::{Edit, PROOF_FEATURE, apply, each_crate, proof_feature, toks};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use syn::spanned::Spanned;
@@ -324,38 +325,68 @@ fn cell_edits(text: &str) -> Vec<Edit> {
     if opened == 0 || text.matches(".get() }").count() != opened {
         return vec![];
     }
-    // İş parçacığına ait tutamak: kapanırken bırakılan başka crate'in tipi kanıt ister. Kanıtlı hedefte bırakılmaz (iş parçacığı
-    // başına bir üreteç kadar bellek geri verilmez), kullanımı aynıdır.
-    if let Some(at) = text.find("\nthread_local!(").map(|i| i + 1)
-        && let Some(end) = text[at..].find("\n);\n").map(|e| at + e + 3)
-        && let Some(own) = text[at..end].find("static ").map(|i| at + i)
-        && let (Some(eq), Some(colon)) = (text[own..end].find("> = {").map(|i| own + i + 1), text[own..end].find(": Rc<UnsafeCell<").map(|i| own + i + 2))
-        && let Some(name) = text[own..colon].strip_prefix("static ").and_then(|t| t.strip_suffix(": "))
-        && let Some(body) = text[eq + 3..end - 3].trim_end().strip_suffix('}')
+    // İş parçacığına ait tutamak: iş parçacığı kapanırken `Rc`'nin yıkımının biteceği kanıtlanamaz. Kanıtlı hedefte tutamak
+    // kalıcı bir başvurudur (iş parçacığı başına bir üreteç kadar bellek geri verilmez), kullanımı aynıdır.
+    let mut handle = String::new();
+    if let Some(at) = text.find("\nthread_local!(")
+        && let Some(end) = text[at..].find("\n);\n").map(|e| at + e)
     {
-        let call = format!("{name}.with(|t| t.clone())");
-        let Some(clone) = text.find(&call) else { return vec![] };
-        let cell = |t: &str| t.replace("UnsafeCell", "__R2rCell");
-        // Yazımın içindeki ad değişiklikleri bu iki kopyayla birlikte yapılır.
-        out.retain(|(r, _)| r.end <= at || r.start >= end);
-        out.push((
-            at..end,
-            format!(
-                "{}\n{}\n{}\nthread_local!(\n    static {name}: ::core::mem::ManuallyDrop<{}> = ::core::mem::ManuallyDrop::new({} }});\n);",
-                off(),
-                cell(&text[at..end]),
-                on(),
-                cell(&text[colon..eq]),
-                cell(&text[eq + 3..eq + 3 + body.len()])
-            ),
-        ));
-        out.push((clone..clone + call.len(), format!("{name}.with(|t| Rc::clone(t))")));
+        let code = |at: usize| !text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at].trim_start().starts_with("//");
+        let made: Vec<usize> = text.match_indices("Rc::new(").map(|(i, _)| i).filter(|i| code(*i)).collect();
+        // Başka yerde kurulan her tutamak bellek sızdırırdı.
+        if made.len() != 1 || !(at..end).contains(&made[0]) {
+            return vec![];
+        }
+        // Tutamak genel değil, tek somut tip: genel olsa kanıt içindekinin yıkımını da sorar.
+        let mut inner = HashSet::new();
+        for (i, _) in text.match_indices("Rc<UnsafeCell<").filter(|(i, _)| code(*i)) {
+            let from = i + "Rc<UnsafeCell<".len();
+            let mut depth = 2;
+            let Some(len) = text[from..].char_indices().find_map(|(k, c)| {
+                depth += i32::from(c == '<') - i32::from(c == '>');
+                (depth == 0).then_some(k)
+            }) else {
+                return vec![];
+            };
+            inner.insert(text[from..from + len - 1].trim().to_string());
+            out.retain(|(r, _)| r.start < i || r.end > from + len + 1);
+            out.push((i..from + len + 1, "__R2rRc".into()));
+        }
+        let [inner] = &inner.into_iter().collect::<Vec<_>>()[..] else { return vec![] };
+        out.push((made[0]..made[0] + 2, "__R2rRc".into()));
+        handle = HANDLE.replace("OFF", &off()).replace("ON", &on()).replace("INNER", inner);
     }
     let Some(first) = ast.items.iter().find(|i| matches!(i, syn::Item::Use(u) if toks(u).contains("UnsafeCell"))) else { return vec![] };
     let at = first.span().byte_range().end;
-    out.push((at..at, format!("\n{}\nuse ::core::cell::UnsafeCell as __R2rCell;\n{}\nuse ::core::cell::RefCell as __R2rCell;", off(), on())));
+    out.push((at..at, format!("\n{}\nuse ::core::cell::UnsafeCell as __R2rCell;\n{}\nuse ::core::cell::RefCell as __R2rCell;{handle}", off(), on())));
     out
 }
+
+const HANDLE: &str = r#"
+OFF
+type __R2rRc = Rc<__R2rCell<INNER>>;
+/// rust2rattle: kanıtlı hedefte iş parçacığının paylaşılan değeri; `Rc` gibi kopyalanır, hiç bırakılmaz.
+ON
+struct __R2rRc(&'static __R2rCell<INNER>);
+ON
+impl __R2rRc {
+    fn new(value: __R2rCell<INNER>) -> Self {
+        __R2rRc(::std::boxed::Box::leak(::std::boxed::Box::new(value)))
+    }
+}
+ON
+impl Clone for __R2rRc {
+    fn clone(&self) -> Self {
+        __R2rRc(self.0)
+    }
+}
+ON
+impl ::core::ops::Deref for __R2rRc {
+    type Target = __R2rCell<INNER>;
+    fn deref(&self) -> &Self::Target {
+        self.0
+    }
+}"#;
 
 #[cfg(test)]
 mod tests {
@@ -386,8 +417,9 @@ mod tests {
         let t = "use core::cell::UnsafeCell;\nstruct R { rng: Rc<UnsafeCell<u8>> }\nimpl R { fn f(&mut self) {\n        let rng = unsafe { &mut *self.rng.get() };\n        *rng = 1;\n} }\nthread_local!(\n    // Belge\n    static K: Rc<UnsafeCell<u8>> = {\n        Rc::new(UnsafeCell::new(0))\n    }\n);\n\nfn r() -> R { let rng = K.with(|t| t.clone()); R { rng } }";
         let new = apply(t, cell_edits(t));
         syn::parse_file(&new).unwrap();
-        assert!(new.contains("static K: ::core::mem::ManuallyDrop<Rc<__R2rCell<u8>>> = ::core::mem::ManuallyDrop::new({") && new.contains("K.with(|t| Rc::clone(t))"), "{new}");
-        assert!(new.matches("thread_local!").count() == 2 && new.contains("static K: Rc<__R2rCell<u8>> = {"), "{new}");
+        assert!(new.contains("static K: __R2rRc = {\n        __R2rRc::new(__R2rCell::new(0))") && new.contains("struct R { rng: __R2rRc }"), "{new}");
+        // İş parçacığı dışında kurulan bir tutamak daha varsa sızdırırdı: dokunulmaz.
+        assert!(cell_edits(&(t.to_string() + "\nfn m() -> R { R { rng: Rc::new(UnsafeCell::new(1)) } }")).is_empty());
     }
 
     #[test]
