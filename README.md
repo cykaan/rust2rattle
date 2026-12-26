@@ -199,7 +199,7 @@ undefined behaviour, went through with no hand-written contracts.
 | lock_api, errno | no | | | lock_api needs the address of a `?Sized` value, which Rattle doesn't have yet. errno is only calls into libc. rand_chacha: the version in the library compiles and passes its 13 tests, a fresh port does not yet |
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | getrandom 0.4.4 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. The proved build fills the caller's slice through Rattle's checked `std::os::linux::getrandom` and has no `fill_uninit` |
-| foldhash | yes | not yet | not yet | ported with no hand edits; measured 21–22 Dec 2026 |
+| foldhash 0.2.0 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. The proved build takes its seeds from Rattle's std `RandomState` instead of a stack address |
 
 The ported libraries, 102 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on

@@ -16,11 +16,12 @@ use syn::spanned::Spanned;
 type Find = fn(&str) -> Vec<Edit>;
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
-    let rules: [(Find, &str); 5] = [
+    let rules: [(Find, &str); 6] = [
         (system_edits, "işletim sisteminden gelen baytlar kanıtlı hedefte std'nin denetimli çağrısıyla (`fill_uninit` orada kapalı)"),
         (nonzero_edits, "takma adlı `NonZero`'nun `new_unchecked`'i kanıtlı hedefte denetimli"),
         (fill_edits, "sayı dizisi kanıtlı hedefte ayrı bir bayt dizisinden doldurulur"),
         (error_edits, "`type Error: Error` kanıtlı hedefte `Debug + Display`: `Error = Infallible` bağlı üst trait'te kanıtı üretilmiyor"),
+        (seed_edits, "karma tohumu kanıtlı hedefte yığın adresinden değil std'nin `RandomState`'inden, küresel tohum `OnceLock`'ta"),
         (cell_edits, "`Rc<UnsafeCell<..>>` kanıtlı hedefte `RefCell`"),
     ];
     let mut out = vec![];
@@ -218,6 +219,66 @@ fn error_edits(text: &str) -> Vec<Edit> {
     let old = "type Error: core::error::Error;";
     text.match_indices(old).map(|(at, _)| (at..at + old.len(), format!("{}\n    {old}\n    {}\n    type Error: ::core::fmt::Debug + ::core::fmt::Display;", off(), on()))).collect()
 }
+
+/// foldhash: tohum yığın adresinden, küresel tohum elle kurulmuş bir hücreden. Std'nin tohumu çekirdekten gelir, yani adresten
+/// daha az tahmin edilir; üretmesi biraz daha yavaştır.
+fn seed_edits(text: &str) -> Vec<Edit> {
+    let stack = "let stack_ptr = core::ptr::addr_of!(per_hasher_seed) as u64;";
+    if !text.contains("static GLOBAL_SEED_STORAGE: GlobalSeedStorage") || text.contains(PROOF_FEATURE) || text.matches(stack).count() != 1 {
+        return vec![];
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mods: Vec<_> = ast.items.iter().filter_map(|i| if let syn::Item::Mod(m) = i { Some(m) } else { None }).filter(|m| m.ident == "global").collect();
+    let Some(at) = text.find(stack) else { return vec![] };
+    let mut out = vec![(at..at + stack.len(), format!("{}\n    {stack}\n    {}\n    let stack_ptr = r2r_random();", off(), on()))];
+    for m in &mods {
+        let at = start_of(&m.attrs, m.span());
+        out.push((at..at, format!("{}\n", off())));
+    }
+    if mods.len() != 2 {
+        return vec![];
+    }
+    out.push((text.len()..text.len(), SEED.replace("ON\n", &(on() + "\n"))));
+    out
+}
+
+const SEED: &str = r#"
+/// rust2rattle: kanıtlı hedefte rastgelelik std'nin her seferinde farklı tohumundan.
+ON
+fn r2r_random() -> u64 {
+    use ::std::hash::{BuildHasher, Hasher};
+    ::std::collections::hash_map::RandomState::new().build_hasher().finish()
+}
+
+ON
+mod global {
+    use super::*;
+
+    static GLOBAL_SEED: ::std::sync::OnceLock<SharedSeed> = ::std::sync::OnceLock::new();
+
+    /// An object representing an initialized global seed.
+    #[derive(Copy, Clone, Debug)]
+    pub struct GlobalSeed {
+        // So we can't accidentally type GlobalSeed { } within this crate.
+        _no_accidental_unsafe_init: (),
+    }
+
+    impl GlobalSeed {
+        pub fn new() -> Self {
+            GLOBAL_SEED.get_or_init(first);
+            Self { _no_accidental_unsafe_init: () }
+        }
+
+        pub fn get(self) -> &'static SharedSeed {
+            GLOBAL_SEED.get_or_init(first)
+        }
+    }
+
+    fn first() -> SharedSeed {
+        SharedSeed::from_u64(r2r_random())
+    }
+}
+"#;
 
 /// `Rc<UnsafeCell<T>>` alanı yalnız `let r = unsafe { &mut *self.x.get() };` diye açılıyorsa.
 fn cell_edits(text: &str) -> Vec<Edit> {
