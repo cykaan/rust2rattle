@@ -19,6 +19,7 @@ fn function_of(constant: &str) -> String {
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = numbers(root);
+    out.extend(users(root));
     out.extend(each_crate(root, |before: &Texts, _, attempt| {
         let methods = by_value_methods(before);
         let mut texts = before.clone();
@@ -37,6 +38,141 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
             Err("sınırın verdiği yöntemler açık yazılamadı")
         })
     }));
+    out
+}
+
+const WIDTHS: [&str; 12] = ["U8", "U16", "U32", "U64", "U128", "USIZE", "I8", "I16", "I32", "I64", "I128", "ISIZE"];
+
+/// typenum'a dayanan crate'lerde genel sayının sabiti (`BS::USIZE`): Rattle'daki typenum'da yoktur, `BS::to_usize()` vardır.
+/// Somut sayının sabiti (`U32::USIZE`) orada da durur. Bir `const fn` bunu çağıramaz: Rattle'da `const`'suz ikizi olur.
+fn users(root: &Path) -> Vec<String> {
+    each_crate(root, |before: &Texts, li, attempt| {
+        let names = ["typenum", "hybrid_array", "crypto_common", "block_buffer", "digest"];
+        let deps = crate::uyum::dependency_names(before[li].0.parent()?.parent()?);
+        if before.iter().any(|(_, t)| t.contains("pub struct UInt<U, B> {")) || !names.iter().any(|n| deps.contains(*n)) {
+            return None;
+        }
+        // `const`'u kalkanı çağıranın da `const`'u kalkar.
+        let mut plain = HashSet::new();
+        loop {
+            let n = plain.len();
+            for (_, t) in before {
+                const_fns(t, &mut plain);
+            }
+            if plain.len() == n {
+                break;
+            }
+        }
+        let mut texts = before.clone();
+        let mut n = 0;
+        for (_, t) in &mut texts {
+            let edits = user_edits(t, &plain);
+            n += edits.len();
+            *t = apply(t, edits);
+        }
+        if n == 0 {
+            return None;
+        }
+        Some(if attempt(&texts) {
+            Ok("tip düzeyindeki sayının değeri sabitten değil işlevden (`N::USIZE` → `N::to_usize()`)".into())
+        } else {
+            Err("tip düzeyindeki sayıların değeri işleve çevrilemedi")
+        })
+    })
+}
+
+/// `N::USIZE`'ların yeri ve yenisi; dizi boyunda (`[T; N::USIZE]`) ve somut sayıda (`U32::USIZE`, `$n::USIZE`) dokunulmaz.
+fn values(tokens: proc_macro2::TokenStream, out: &mut Vec<Edit>) {
+    use proc_macro2::{Delimiter, TokenTree};
+    let t: Vec<TokenTree> = tokens.into_iter().collect();
+    let punct = |i: usize, c: char| matches!(t.get(i), Some(TokenTree::Punct(p)) if p.as_char() == c);
+    for (i, x) in t.iter().enumerate() {
+        match x {
+            TokenTree::Group(g) => {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                let semi = inner.iter().position(|x| matches!(x, TokenTree::Punct(p) if p.as_char() == ';'));
+                match semi {
+                    Some(at) if g.delimiter() == Delimiter::Bracket => values(inner[..at].iter().cloned().collect(), out),
+                    _ => values(g.stream(), out),
+                }
+            }
+            TokenTree::Ident(w) if i >= 3 && punct(i - 1, ':') && punct(i - 2, ':') && WIDTHS.iter().any(|n| w == n) => {
+                let concrete = match &t[i - 3] {
+                    TokenTree::Ident(b) => {
+                        let b = b.to_string();
+                        i >= 4 && punct(i - 4, '$') || b.strip_prefix(['U', 'P', 'N']).is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+                    }
+                    TokenTree::Punct(p) => p.as_char() != '>',
+                    _ => true,
+                };
+                if !concrete && !matches!(t.get(i + 1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis) {
+                    out.push((w.span().byte_range(), format!("{}()", function_of(&w.to_string()))));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn value_edits(text: &str) -> Vec<Edit> {
+    let mut out = vec![];
+    if let Ok(t) = text.parse() {
+        values(t, &mut out);
+    }
+    out
+}
+
+struct Fns<'a>(Vec<(&'a [syn::Attribute], &'a syn::Signature, std::ops::Range<usize>)>);
+impl<'ast> Visit<'ast> for Fns<'ast> {
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        self.0.push((&f.attrs, &f.sig, f.span().byte_range()));
+    }
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        self.0.push((&f.attrs, &f.sig, f.span().byte_range()));
+    }
+}
+
+/// Rattle'da `const` kalamayacak işlevlerin adları.
+fn const_fns(text: &str, plain: &mut HashSet<String>) {
+    let Ok(ast) = syn::parse_file(text) else { return };
+    let mut v = Fns(vec![]);
+    v.visit_file(&ast);
+    for (attrs, sig, r) in v.0 {
+        let body = &text[r];
+        let calls = |n: &String| body.contains(&format!(".{n}(")) || body.contains(&format!("::{n}("));
+        if sig.constness.is_some() && !crate::uyum::off_in_rattle(attrs) && (!value_edits(body).is_empty() || plain.iter().any(calls)) {
+            plain.insert(sig.ident.to_string());
+        }
+    }
+}
+
+fn user_edits(text: &str, plain: &HashSet<String>) -> Vec<Edit> {
+    let mut out = value_edits(text);
+    let Ok(ast) = syn::parse_file(text) else { return out };
+    let mut v = Fns(vec![]);
+    v.visit_file(&ast);
+    for (attrs, sig, r) in v.0 {
+        // Yalnız Rust'ta duran işlev (`const`'suz ikizi zaten var) olduğu gibi kalır.
+        if crate::uyum::off_in_rattle(attrs) {
+            out.retain(|(x, _)| x.start < r.start || x.end > r.end);
+            continue;
+        }
+        let Some(c) = sig.constness.filter(|_| plain.contains(&sig.ident.to_string())) else { continue };
+        let at = attrs.first().map_or(r.start, |_| start_of(attrs, sig.span())).min(r.start);
+        let word = c.span().byte_range();
+        let word = word.start..word.end + 1;
+        if attrs.iter().any(|a| toks(a).replace(' ', "") == ON.replace(' ', "")) {
+            out.push((word, String::new()));
+            continue;
+        }
+        // Rust'ta aynen kalır.
+        let (inside, rest): (Vec<Edit>, Vec<Edit>) = out.into_iter().partition(|(x, _)| x.start >= r.start && x.end <= r.end);
+        out = rest;
+        let moved = inside.into_iter().chain([(word, String::new())]).map(|(x, n)| (x.start - at..x.end - at, n)).collect();
+        let twin = apply(&text[at..r.end], moved);
+        out.push((at..at, format!("{OFF}\n    ")));
+        out.push((r.end..r.end, format!("\n\n    {ON}\n    {twin}")));
+    }
     out
 }
 
@@ -170,6 +306,19 @@ fn numbers(root: &Path) -> Vec<String> {
         for (_, t) in &mut texts {
             let edits = edits(t, &traits, &names);
             *t = apply(t, edits);
+        }
+        // Adı olan somut sayıların `USIZE`'ı durur: dizi boyu olarak yazılır (`[u8; U32::USIZE]`).
+        let mut named: Vec<u64> = vec![];
+        for (_, t) in before {
+            named.extend(t.lines().filter_map(|l| l.trim().strip_prefix("pub type U")?.split_once([' ', '='])?.0.parse::<u64>().ok()));
+        }
+        named.sort_unstable();
+        named.dedup();
+        if !named.is_empty() && before.iter().any(|(_, t)| t.contains("pub struct UInt<U, B> {")) {
+            let rows: String = named.iter().map(|n| format!("    U{n} = {n};\n")).collect();
+            texts[li].1 += &format!(
+                "\n/// rust2rattle: somut sayıların sabitleri; genel sayınınki `to_usize()`.\n{ON}\nmod concrete {{\n    macro_rules! named {{\n        ($($name:ident = $value:literal;)*) => {{ $(impl crate::consts::$name {{\n            /// Sayının değeri.\n            pub const USIZE: usize = $value;\n        }})* }};\n    }}\n    named! {{\n{rows}    }}\n}}\n"
+            );
         }
         // Başka yerlerdeki `T::USIZE`: yerlerini rustc söyler.
         crate::kapat::ensure_rattle_feature(&before[li].0.parent()?.parent()?.join("Cargo.toml"));
@@ -356,6 +505,27 @@ impl<U: Unsigned, B: Bit> Unsigned for UInt<U, B> {
         assert!(t.contains("#[cfg(feature = \"rattle\")]\n    #[inline]\n    fn to_u8() -> u8 {\n        B::U8 | U::to_u8() << 1\n    }"), "{t}");
         assert_eq!(t.matches(OFF).count(), 3, "{t}");
         assert!(paired_traits(&vec![("a.rs".into(), t)]).is_empty());
+    }
+
+    #[test]
+    fn generic_values_come_from_functions() {
+        let t = "impl<N: Unsigned> A<N> {
+    /// Uzunluk.
+    pub const fn len(&self) -> usize { N::USIZE }
+    pub const fn twice(&self) -> usize { self.len() * 2 }
+    fn plain(&self) -> usize { let _ = [0; sizes::U4::USIZE]; let _: [u8; U8::USIZE] = [0; M::USIZE]; Quot::<N, M>::USIZE + Self::BlockSize::U64 as usize }
+}";
+        let mut plain = HashSet::new();
+        const_fns(t, &mut plain);
+        const_fns(t, &mut plain);
+        assert_eq!(plain, HashSet::from(["len".to_string(), "twice".to_string()]));
+        let new = apply(t, user_edits(t, &plain));
+        assert!(new.contains("pub const fn len(&self) -> usize { N::USIZE }"), "{new}");
+        assert!(new.contains("#[cfg(feature = \"rattle\")]\n    /// Uzunluk.\n    pub fn len(&self) -> usize { N::to_usize() }"), "{new}");
+        assert!(new.contains("pub fn twice(&self) -> usize { self.len() * 2 }"), "{new}");
+        assert!(new.contains("let _ = [0; sizes::U4::USIZE]; let _: [u8; U8::USIZE] = [0; M::USIZE]; Quot::<N, M>::to_usize() + Self::BlockSize::to_u64() as usize"), "{new}");
+        syn::parse_file(&new).unwrap();
+        assert!(value_edits("macro_rules! m { ($n:ident) => { [0u8; sizes::$n::USIZE]; sizes::$n::USIZE } }").is_empty());
     }
 
     #[test]
