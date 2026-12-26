@@ -53,6 +53,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(same_in_closure, "kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)");
     rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
+    rule(crate::olu::closure_defaults, "kapanışa uygulanan trait'in hazır yöntemleri impl'e açık yazıldı (kanıtı otomatik)");
     rule(crate::olu::two_ways, "`Self: Iterator`'a iki yoldan varan sınır açık yazıldı (kanıtı otomatik)");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
     rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");

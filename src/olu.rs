@@ -282,6 +282,55 @@ pub(crate) fn two_ways(text: &str) -> Vec<Edit> {
     out
 }
 
+/// `trait R { fn a(&mut self, c: &C<'_>); fn b(&mut self) -> .. { None } }`, `impl<F, T> R for F where F: FnMut(&C<'_>) -> T` (regex):
+/// hazır yöntem `F` için çağrılırken gereken ömür sınırı trait'te yok, kanıt üretilmiyor. Hazır gövde impl'e olduğu gibi
+/// yazılır; Rust'ta anlamı değişmez.
+pub(crate) fn closure_defaults(text: &str) -> Vec<Edit> {
+    if !text.contains(": Fn") {
+        return vec![];
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut traits = HashMap::new();
+    each_item(&ast.items, &mut |i| {
+        if let syn::Item::Trait(t) = i {
+            traits.insert(t.ident.to_string(), t);
+        }
+    });
+    let mut out = vec![];
+    each_item(&ast.items, &mut |i| {
+        let syn::Item::Impl(im) = i else { return };
+        let Some(t) = im.trait_.as_ref().and_then(|(_, p, _)| p.get_ident()).and_then(|p| traits.get(&p.to_string())) else { return };
+        let of = toks(&im.self_ty);
+        // Yalnız parametrenin kendisine, o da başvuru alan bir kapanışsa.
+        let closure = im.generics.type_params().any(|p| p.ident == of)
+            && im.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|w| {
+                let syn::WherePredicate::Type(w) = w else { return false };
+                let b = toks(&w.bounds);
+                toks(&w.bounded_ty) == of && b.starts_with("Fn") && b.contains("(&")
+            });
+        if !closure {
+            return;
+        }
+        let have: Vec<String> = im.items.iter().filter_map(|x| if let syn::ImplItem::Fn(f) = x { Some(f.sig.ident.to_string()) } else { None }).collect();
+        let mut new = String::new();
+        for f in t.items.iter().filter_map(|x| if let syn::TraitItem::Fn(f) = x { Some(f) } else { None }) {
+            let Some(body) = &f.default else { continue };
+            if have.contains(&f.sig.ident.to_string()) {
+                continue;
+            }
+            for a in f.attrs.iter().filter(|a| !a.path().is_ident("doc")) {
+                new += &format!("\n    {}", &text[a.span().byte_range()]);
+            }
+            new += &format!("\n    {} {}\n", &text[f.sig.span().byte_range()], &text[body.span().byte_range()]);
+        }
+        if !new.is_empty() {
+            let end = im.brace_token.span.close().byte_range().start;
+            out.push((end..end, new));
+        }
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +357,14 @@ mod tests {
         let t = "trait X: Iterator { fn f(self) where Self: Sized + ExactSizeIterator; fn g(self) where Self: Sized; }";
         assert_eq!(apply(t, two_ways(t)), t.replacen("Self: Sized +", "Self: Iterator + Sized +", 1));
         assert!(two_ways(&apply(t, two_ways(t))).is_empty());
+    }
+
+    #[test]
+    fn closures_get_the_default_methods() {
+        let t = "trait R { fn a(&mut self, c: &C<'_>);\n    /// Belge.\n    fn b<'r>(&'r mut self) -> Option<&'r u8> { None } }\nimpl<F, T> R for F where F: FnMut(&C<'_>) -> T { fn a(&mut self, c: &C<'_>) {} }\nimpl R for u8 { fn a(&mut self, c: &C<'_>) {} }";
+        let new = apply(t, closure_defaults(t));
+        assert!(new.matches("fn b<'r>(&'r mut self) -> Option<&'r u8> { None }").count() == 2 && new.matches("Belge").count() == 1, "{new}");
+        assert!(closure_defaults(&new).is_empty());
     }
 
     #[test]
