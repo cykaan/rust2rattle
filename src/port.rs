@@ -137,6 +137,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::igne::run(&root));
+    gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));
     gated.extend(crate::gercek::before_shelling(&root));
     eprintln!("1/6 kabuklama");
@@ -1053,7 +1054,11 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 continue;
             }
             // Rattle'a çevrilmiş kütüphane (rattle-tr `kutuphaneler/`): Rattle tarafı onu kullanır.
-            if (!i.bridged || rattle_text.contains(e.key.as_str())) && module_dir.parent().is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists()) {
+            let unused = crate::vektorsuz::only_in_closed_modules(&i.dir, &e.key);
+            if !unused
+                && (!i.bridged || rattle_text.contains(e.key.as_str()))
+                && module_dir.parent().is_some_and(|r| r.join("kutuphaneler").join(&e.package).join("BUILD.bazel").exists())
+            {
                 let d = format!("@rattle_kutuphaneler//{}:{}", e.package, e.package.replace('-', "_"));
                 if !deps.contains(&d) {
                     deps.push(d);
@@ -1532,6 +1537,9 @@ fn library_feature_gaps(dir: &Path, on: &[String], kutuphaneler: &Path) -> Vec<S
     let mut out = vec![];
     for (name, feature) in want {
         let pkg = deps.get(&name).and_then(|d| d.get("package")).and_then(|p| p.as_str()).unwrap_or(&name).to_string();
+        if crate::vektorsuz::only_in_closed_modules(dir, &name.replace('-', "_")) {
+            continue;
+        }
         let lib = [pkg.clone(), pkg.replace('-', "_")].into_iter().map(|p| kutuphaneler.join(p)).find(|p| p.join("BUILD.bazel").exists());
         let Some(lib) = lib else { continue };
         let build = read(lib.join("BUILD.bazel")).unwrap_or_default();

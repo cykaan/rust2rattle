@@ -27,7 +27,7 @@ pub(crate) fn apply(text: &str, mut edits: Vec<Edit>) -> String {
     t
 }
 
-fn words(s: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty())
 }
 

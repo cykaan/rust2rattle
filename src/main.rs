@@ -81,6 +81,7 @@ mod turet;
 mod uygulama;
 mod uyum;
 mod vektor;
+mod vektorsuz;
 mod yazici;
 mod yerel;
 mod yuva;
