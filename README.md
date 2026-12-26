@@ -200,6 +200,7 @@ undefined behaviour, went through with no hand-written contracts.
 | rand_chacha | yes | yes | not yet | measured 22 Dec 2026 |
 | getrandom 0.4.4 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. The proved build fills the caller's slice through Rattle's checked `std::os::linux::getrandom` and has no `fill_uninit` |
 | foldhash 0.2.0 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. The proved build takes its seeds from Rattle's std `RandomState` instead of a stack address |
+| crossbeam-utils 0.8.23 | yes | — | yes | ported with no hand edits; proved 26 Dec 2026. In the proved build `AtomicCell` is a `Mutex` (`is_lock_free` says `false`, no `as_ptr`, `into_inner` is not `const`), `ShardedLock` is one `RwLock`, and `thread::scope` and the raw-pointer conversions of `Parker` are absent; the crate's own tests for the rest pass (atomic_cell 18 of 20: the two others assert `is_lock_free`) |
 
 The ported libraries, 102 crates so far, live in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler); each has a short note on

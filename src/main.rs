@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
 mod acici;
+mod atomik;
 mod ayikla;
 mod ayrik;
 mod bagla;

@@ -195,7 +195,8 @@ fn each_item<'a>(items: &'a [syn::Item], f: &mut dyn FnMut(&'a syn::Item)) {
     for i in items {
         if let syn::Item::Mod(m) = i {
             if let Some((_, inner)) = &m.content
-                && !m.ident.to_string().starts_with("__r2r")
+                // `__r2r_bakis`'in tek işlevi hamdır ve her derlemede aynı yerden çağrılır; öbürlerinin yalnız Rattle'da kullanılanı olur.
+                && (!m.ident.to_string().starts_with("__r2r") || m.ident == "__r2r_bakis")
             {
                 each_item(inner, f);
             }
