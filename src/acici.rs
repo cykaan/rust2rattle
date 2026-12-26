@@ -210,6 +210,11 @@ fn frag_lens(frag: &str, t: &[TokenTree]) -> Vec<usize> {
         }
         _ => {
             let mut v = vec![];
+            // rustc gibi: parça okunabildiği kadar okunur. Kısa girdide kısa eşleşmeler de denenir; uzun listede
+            // (hybrid-array'in 500 satırlık boy tablosu) her öğe için bütün listeyi denemek bitmez.
+            if t.len() > 64 {
+                return longest(frag, t).into_iter().chain((frag == "vis").then_some(0)).collect();
+            }
             for n in (1..=t.len()).rev() {
                 let s: TokenStream = t[..n].iter().cloned().collect();
                 let ok = match frag {
@@ -233,6 +238,32 @@ fn frag_lens(frag: &str, t: &[TokenTree]) -> Vec<usize> {
             }
             v
         }
+    }
+}
+
+/// Parçanın dizinin başından okunabilen uzunluğu.
+fn longest(frag: &str, t: &[TokenTree]) -> Option<usize> {
+    use syn::parse::{ParseStream, Parser};
+    fn read<T>(t: &[TokenTree], parse: impl FnOnce(ParseStream) -> syn::Result<T>) -> Option<usize> {
+        let left = (|i: ParseStream| {
+            parse(i)?;
+            Ok(i.parse::<TokenStream>()?.into_iter().count())
+        })
+        .parse2(t.iter().cloned().collect())
+        .ok()?;
+        Some(t.len() - left).filter(|n| *n > 0)
+    }
+    match frag {
+        "ty" => read(t, |i| i.parse::<syn::Type>()),
+        "path" => read(t, |i| i.parse::<syn::Path>()),
+        "expr" => read(t, |i| i.parse::<syn::Expr>()),
+        "meta" => read(t, |i| i.parse::<syn::Meta>()),
+        "vis" => read(t, |i| i.parse::<syn::Visibility>()),
+        "item" => read(t, |i| i.parse::<syn::Item>()),
+        "block" => read(t, |i| i.parse::<syn::Block>()),
+        "pat" | "pat_param" => read(t, syn::Pat::parse_single),
+        "stmt" => read(t, |i| i.parse::<syn::Stmt>()),
+        _ => None,
     }
 }
 
@@ -279,7 +310,13 @@ fn rep(inner: &[Pat], sep: Option<&TokenTree>, op: char, rest: &[Pat], t: &[Toke
     if op != '?' || done.is_empty() {
         let start = if !done.is_empty() && sep.is_some() { if t.first().is_some_and(|x| same(x, sep.unwrap())) { Some(1) } else { None } } else { Some(0) };
         if let Some(s) = start {
-            for end in (s + 1..=t.len()).rev() {
+            // Uzun listede yineleme ayraçta biter: önce en yakın ayraçlar, sonra öbür yerler.
+            let near: Vec<usize> = match sep {
+                Some(x) if t.len() > 64 => (s + 1..=t.len()).filter(|&e| e == t.len() || same(x, &t[e])).collect(),
+                _ => vec![],
+            };
+            let others: Vec<usize> = (s + 1..=t.len()).rev().filter(|e| !near.contains(e)).collect();
+            for end in near.into_iter().chain(others) {
                 let mut one = HashMap::new();
                 if m(inner, &t[s..end], &mut one, budget) {
                     let mut d = done.clone();
@@ -436,6 +473,23 @@ impl Macro {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_table_opens_at_once() {
+        let mac = crate_macros_of("macro_rules! sizes { ($name:ident, $($len:expr => $ty:ident),+ $(,)?) => { $(impl Size for $ty { type A = [u8; $len]; })+ mod $name {} } }");
+        let rows: String = (0..600).map(|n| format!("{n} => U{n}, ")).collect();
+        let t = std::time::Instant::now();
+        let out = mac.expand(format!("base, {rows}").parse().unwrap()).unwrap().to_string();
+        assert_eq!(out.matches("impl Size").count(), 600);
+        assert!(out.contains("for U599 { type A = [u8 ; 599] ; }"), "{}", &out[out.len() - 200..]);
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+    }
+
+    fn crate_macros_of(text: &str) -> Macro {
+        let ast = syn::parse_file(text).unwrap();
+        let syn::Item::Macro(m) = &ast.items[0] else { panic!() };
+        parse_macro(m.mac.tokens.clone()).unwrap()
+    }
 
     #[test]
     fn serde_deref_impl() {
