@@ -40,6 +40,54 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out
 }
 
+/// Testlerdeki çok derin sayı tipleri (`U2147483648` 32 kat iç içe `UInt`) yalnız kanıtlı test hedefinde kapanır: kanıtın
+/// boyu iç içelikle hızla büyür (16 kat bir satır 5 dakika, 32 kat 30 GB'ı aştı). Kanıtsız Rattle testlerinde dururlar.
+pub(crate) fn deep_in_tests(root: &Path) -> Vec<String> {
+    each_crate(root, |before: &Texts, li, attempt| {
+        before.iter().any(|(_, t)| t.contains("pub struct UInt<U, B> {")).then_some(())?;
+        let mut texts = before.clone();
+        let mut n = 0;
+        for (_, t) in &mut texts {
+            let edits = deep_statements(t);
+            n += edits.len();
+            *t = apply(t, edits);
+        }
+        if n == 0 {
+            return None;
+        }
+        crate::soyut::proof_feature(before, li)?;
+        Some(if attempt(&texts) {
+            Ok(format!("testlerde {n} satır (12 bitten derin sayı tipi) kanıtlı test hedefinde kapalı"))
+        } else {
+            Err("derin sayı tipli test satırları kapatılamadı")
+        })
+    })
+}
+
+fn deep_statements(text: &str) -> Vec<Edit> {
+    struct V(Vec<Edit>);
+    impl<'ast> Visit<'ast> for V {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            if !f.attrs.iter().any(|a| a.path().is_ident("test")) {
+                return;
+            }
+            for s in &f.block.stmts {
+                let t = toks(s);
+                let deep = |w: &str| w.strip_prefix(['U', 'P', 'N']).and_then(|n| n.parse::<u128>().ok()).is_some_and(|n| n >= 1 << 12);
+                if matches!(s, syn::Stmt::Macro(_) | syn::Stmt::Expr(_, Some(_))) && !t.contains("cfg") && crate::soyut::words(&t).any(deep) {
+                    let at = s.span().byte_range().start;
+                    self.0.push((at..at, format!("#[cfg(not(feature = \"{}\"))]\n        ", crate::soyut::PROOF_FEATURE)));
+                }
+            }
+        }
+    }
+    let mut v = V(vec![]);
+    if let Ok(ast) = syn::parse_file(text) {
+        v.visit_file(&ast);
+    }
+    v.0
+}
+
 /// Crate'in genel trait'lerinin `self`'i değerle alan yöntemleri: (trait, yöntem).
 fn by_value_methods(texts: &Texts) -> HashSet<(String, String)> {
     let mut out = HashSet::new();
@@ -308,6 +356,14 @@ impl<U: Unsigned, B: Bit> Unsigned for UInt<U, B> {
         assert!(t.contains("#[cfg(feature = \"rattle\")]\n    #[inline]\n    fn to_u8() -> u8 {\n        B::U8 | U::to_u8() << 1\n    }"), "{t}");
         assert_eq!(t.matches(OFF).count(), 3, "{t}");
         assert!(paired_traits(&vec![("a.rs".into(), t)]).is_empty());
+    }
+
+    #[test]
+    fn only_deep_numbers_leave_the_proved_tests() {
+        let t = "#[test] fn a() { assert_eq!(N128::to_i8(), 1); assert_eq!(N32768::to_i16(), 1); f::<U2147483648>(\"1\"); let u = U4096::new(); } fn b() { f::<U4096>(); }";
+        let new = apply(t, deep_statements(t));
+        assert_eq!(new.matches("r2r_kanit").count(), 2, "{new}");
+        assert!(deep_statements(&new).is_empty());
     }
 
     #[test]
