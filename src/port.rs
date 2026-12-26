@@ -746,6 +746,54 @@ pub(crate) fn default_features(dir: &Path) -> (Vec<String>, HashSet<String>, Has
     (features, deps, optional.into_values().collect())
 }
 
+/// `[package.metadata.rust2rattle] kanitta-kapali = [..]`: kanıtlı hedefte açılmayan özellikler, onları açanlarla birlikte
+/// (regex-automata'nın baştan kurulan DFA'sı: yalnız hızlandırır, tablosunu ham baytlardan okur).
+pub(crate) fn closed_when_proved(dir: &Path) -> HashSet<String> {
+    let Some(doc) = fs::read_to_string(dir.join("Cargo.toml")).ok().and_then(|m| m.parse::<toml::Table>().ok()) else { return HashSet::new() };
+    let mut closed: HashSet<String> = (|| doc.get("package")?.get("metadata")?.get("rust2rattle")?.get("kanitta-kapali")?.as_array())()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect();
+    let table = doc.get("features").and_then(|f| f.as_table());
+    while !closed.is_empty() {
+        let more: Vec<String> = table
+            .into_iter()
+            .flatten()
+            .filter(|(k, v)| !closed.contains(*k) && v.as_array().into_iter().flatten().any(|x| x.as_str().is_some_and(|x| closed.contains(x))))
+            .map(|(k, _)| k.clone())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        closed.extend(more);
+    }
+    closed
+}
+
+/// Kanıtlı hedefin özellikleriyle `cargo` argümanları.
+pub(crate) fn proof_args(dir: &Path) -> Vec<String> {
+    let proof = format!("rattle,{}", crate::soyut::PROOF_FEATURE);
+    let closed = closed_when_proved(dir);
+    if closed.is_empty() {
+        return vec!["--features".into(), proof];
+    }
+    let mut on: Vec<String> = default_features(dir).0.into_iter().filter(|f| !closed.contains(f)).collect();
+    on.push(proof);
+    vec!["--no-default-features".into(), "--features".into(), on.join(",")]
+}
+
+/// `port --kanitta-kapali a,b`: seçimi crate'in `Cargo.toml`'una yazar.
+pub(crate) fn close_when_proved(root: &Path, features: &str) {
+    let toml = root.join("Cargo.toml");
+    if let Ok(m) = fs::read_to_string(&toml)
+        && !m.contains("kanitta-kapali")
+    {
+        let list = features.split(',').map(|f| format!("\"{}\"", f.trim())).collect::<Vec<_>>().join(", ");
+        fs::write(&toml, format!("{}\n\n[package.metadata.rust2rattle]\nkanitta-kapali = [{list}]\n", m.trim_end())).ok();
+    }
+}
+
 /// `cargo check -q -p <ad@sürüm> <ekler>` geçti mi.
 pub(crate) fn cargo_ok(root: &Path, pkg: &str, extra: &[&str]) -> bool {
     std::process::Command::new(std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -775,7 +823,7 @@ fn has_open_test(text: &str) -> bool {
 
 /// Yalnız kanıtlı hedefi değiştiren kurallar (`rust2rattle kural kanit .`).
 pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
-    let rules: [fn(&Path) -> Vec<String>; 13] = [
+    let rules: [fn(&Path) -> Vec<String>; 15] = [
         crate::vektor::run,
         crate::bayt::run,
         crate::hucre::run,
@@ -788,7 +836,10 @@ pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
         crate::baslik::run,
         crate::igne::proved_pins,
         crate::kilit::run,
+        crate::havuz::run,
         crate::kalip::run,
+        // Ötekiler ham kodu kapattıktan sonra geriye kalan ölü kod.
+        crate::olu::run,
     ];
     rules.iter().flat_map(|r| r(root)).collect()
 }
@@ -1108,11 +1159,13 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
             });
             // `unsafe` kod (ham işaretçi, `unsafe impl Send/Sync`) kanıtlı derlemede elle kanıt (proofs/) ister; yoksa
             // kanıtlı hedef yazılmaz (temel ölçüm 21 Ara: lazy_static, scopeguard "no rule proves this statement").
+            let closed = closed_when_proved(&i.dir);
             let needs_hand_proof = !i.dir.join("proofs").is_dir() && {
                 let mut fs_ = Vec::new();
                 crate::rust_files(&i.dir.join("src"), &HashSet::new(), &mut fs_);
                 fs_.retain(|f| !crate::is_shell(&f.display().to_string()));
                 let mut on: Vec<String> = features.split('"').skip(1).step_by(2).map(str::to_string).collect();
+                on.retain(|f| !closed.contains(f));
                 on.push(crate::soyut::PROOF_FEATURE.into());
                 crate::guvenli::crate_needs_proof(&fs_, &on)
             };
@@ -1128,6 +1181,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 } else {
                     features.clone()
                 };
+                let features = closed.iter().fold(features, |all, f| all.replace(&format!("\"{f}\", "), "").replace(&format!(", \"{f}\"]"), "]"));
                 // const_eval: kanıtlı derleme sabitleri (ör. `size_of::<T>()` ile dizi boyu) başka crate'in
                 // düzenini bilerek hesaplar; kanıtsız derleme bunu istemiyor.
                 let _ = write!(

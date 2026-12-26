@@ -70,7 +70,10 @@ pub(crate) mod __r2r_yer {
     #[cfg(all(feature = "rattle", not(r2r_rustc)))]
     use ::__r2r_std::{boxed::Box, collections::BTreeMap, panic::Location, string::{String, ToString}, sync::Mutex};
     #[cfg(all(feature = "rattle", not(r2r_rustc)))]
-    static YERLER: Mutex<Option<BTreeMap<String, &'static Location<'static>>>> = Mutex::new(None);
+    #[derive(Clone, Copy)]
+    struct Yer(&'static Location<'static>); // çıplak yazınca Rattle bu küreselin kanıtını yanlış kuruyor
+    #[cfg(all(feature = "rattle", not(r2r_rustc)))]
+    static YERLER: Mutex<Option<BTreeMap<String, Yer>>> = Mutex::new(None);
     // Tablo, kaynaktaki çağrı yeri sayısı kadar büyür; her çağrıda bellek ayrılıp bırakılmaz.
     #[cfg(all(feature = "rattle", not(r2r_rustc)))]
     #[track_caller]
@@ -84,10 +87,10 @@ pub(crate) mod __r2r_yer {
         let mut yerler = kilit.take().unwrap_or_default();
         let bulunan = yerler.get(&ad).copied();
         let sonuc = match bulunan {
-            Some(y) => y,
+            Some(Yer(y)) => y,
             None => {
                 let y: &'static Location<'static> = Box::leak(Box::new(yer));
-                yerler.insert(ad, y);
+                yerler.insert(ad, Yer(y));
                 y
             }
         };
@@ -180,7 +183,7 @@ mod tests {
     /// Rattle'a yazılan `caller()`'ın kendisi, Rust'ta (orada `Location::caller()` başvuru: `*` ile değere iner).
     #[test]
     fn yer_tablosu_ayni_basvuruyu_verir() {
-        let i = super::LOCATION_MOD.find("static YERLER").unwrap();
+        let i = super::LOCATION_MOD.find("#[derive(Clone, Copy)]").unwrap();
         let body = super::LOCATION_MOD[i..].trim_end().trim_end_matches('}').replace(super::RATTLE, "").replace("let yer = Location::caller()", "let yer = *Location::caller()");
         let src = format!(
             "use std::{{collections::BTreeMap, panic::Location, sync::Mutex}};\n{body}\n\

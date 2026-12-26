@@ -32,6 +32,13 @@ R = os.path.join(A.derleyici, 'rattle'); STD = os.path.join(A.derleyici, 'std/ex
 ONB = os.path.join(A.derleyici, 'onbellek'); os.makedirs(ONB, exist_ok=True)
 GECICI = tempfile.mkdtemp(prefix='yerel_'); atexit.register(shutil.rmtree, GECICI, True)
 
+def kanitta_kapali(d):
+    """Cargo.toml'daki `[package.metadata.rust2rattle] kanitta-kapali` ve o özellikleri açan özellikler."""
+    import tomllib
+    c = tomllib.load(open(os.path.join(d, 'Cargo.toml'), 'rb')); k = set(c.get('package', {}).get('metadata', {}).get('rust2rattle', {}).get('kanitta-kapali', []))
+    while k and (y := {a for a, v in c.get('features', {}).items() if a not in k and k & set(v)}): k |= y
+    return sorted(k)
+
 def hedefler(d):
     """BUILD.bazel'deki rattle_library'ler."""
     out = []
@@ -41,7 +48,7 @@ def hedefler(d):
     exec(open(os.path.join(d, 'BUILD.bazel')).read(), G(glob=lambda *a, **k: [], load=lambda *a: None, package=lambda **k: None, True_=True))
     kws = [kw for k, kw in out if k == 'rattle_library']
     if A.zorla and kws and not any(k['name'].endswith('.kanitli') for k in kws):
-        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', [])); cik = [x for x in A.cikar.split(',') if x]
+        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', [])); cik = [x for x in A.cikar.split(',') if x] + kanitta_kapali(d)
         f = [x for x in f if x not in cik]; kw['deps'] = [x for x in kw.get('deps', []) if x.startswith('@rattle//') or x.rsplit('/', 1)[-1].split(':')[0] not in cik]
         if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
         kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]

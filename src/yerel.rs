@@ -53,6 +53,8 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
     rule(same_in_closure, "kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)");
     rule(resumed_panics, "yakalanan paniğin sürdürülmesi Rattle'da düz panik");
     rule(transmute_asserts, "`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile");
+    rule(crate::olu::closure_defaults, "kapanışa uygulanan trait'in hazır yöntemleri impl'e açık yazıldı (kanıtı otomatik)");
+    rule(crate::olu::two_ways, "`Self: Iterator`'a iki yoldan varan sınır açık yazıldı (kanıtı otomatik)");
     rule(enums_from_bits, "bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)");
     rule(enums_from_bits_in_macros, "makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)");
     rule(byte_cows, "bayt metninden `Cow` dilim olarak yazıldı");
@@ -1317,6 +1319,7 @@ pub(crate) mod __r2r_denetim {
         let mut v = V(text, vec![]);
         v.visit_file(&ast);
         v.1.extend(unchecked_paths(text));
+        v.1.extend(unchecked_in_macros(text));
         v.1
     };
     if before.iter().all(|(_, t)| found(t).is_empty()) || before.iter().any(|(_, t)| t.contains("mod __r2r_denetim")) {
@@ -1330,6 +1333,25 @@ pub(crate) mod __r2r_denetim {
         crate::dilim::write_all(before);
     }
     r
+}
+
+/// `macro_rules! next { ($at:expr) => {{ let b = *input.haystack().get_unchecked($at); .. }} }` (regex-automata): makronun
+/// gövdesi ifade ağacında görünmez, çağrı metninden bulunur.
+fn unchecked_in_macros(text: &str) -> Vec<Edit> {
+    text.match_indices(".get_unchecked($")
+        .filter_map(|(at, m)| {
+            let from = text[..at].rfind(|c: char| !(c.is_alphanumeric() || "_.()".contains(c)))? + 1;
+            let arg = at + m.len() - 1;
+            let end = arg + text[arg..].find(')')?;
+            let name = &text[arg + 1..end];
+            let recv = &text[from..at];
+            let ok = text[..from].ends_with('*')
+                && recv.starts_with(|c: char| c.is_alphabetic())
+                && recv.matches('(').count() == recv.matches(')').count()
+                && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+            ok.then(|| (from..end + 1, format!("crate::__r2r_denetim::get(&{recv}, ${name})")))
+        })
+        .collect()
 }
 
 /// `NonZeroU16::new_unchecked(x)` için yalnız crate'in kullandığı genişlikler.
@@ -1591,18 +1613,35 @@ fn enums_from_bits_in_macros(text: &str) -> Vec<Edit> {
 /// `mem::transmute::<u8, State>(delta & 0x0f)`, `#[repr(u8)] enum State { A = 0, .. }` (anstyle-parse): Rattle'da elle kanıt
 /// ister. Orada aynı sayıları tek tek eşleyen `match`; tanımsız sayı Rust'ta tanımsız davranıştır, Rattle'da panik.
 fn enums_from_bits(text: &str) -> Vec<Edit> {
-    if !text.contains("transmute::<u8, ") {
+    let loaded = text.contains("transmute(") && text.contains(".load(");
+    if !loaded && !text.contains("transmute::<u8, ") {
         return vec![];
     }
     let Some(ast) = parse(text) else { return vec![] };
     let mut items = vec![];
     items_deep(&ast.items, &mut items);
     let enums = unit_enums(&items);
+    // `fn max_level() -> LevelFilter { unsafe { mem::transmute(MAX.load(Relaxed)) } }` (log): tür dönüş tipinden bellidir.
+    let mut tails = std::collections::HashMap::new();
+    for i in items.iter().filter(|_| loaded) {
+        let syn::Item::Fn(f) = i else { continue };
+        if let syn::ReturnType::Type(_, t) = &f.sig.output
+            && let [.., syn::Stmt::Expr(syn::Expr::Unsafe(u), None)] = &f.block.stmts[..]
+            && let [syn::Stmt::Expr(syn::Expr::Call(c), None)] = &u.block.stmts[..]
+            && toks(&c.func).replace(' ', "").rsplit("::").next() == Some("transmute")
+            && matches!(c.args.first(), Some(syn::Expr::MethodCall(m)) if m.method == "load")
+        {
+            tails.insert(c.span().byte_range().start, toks(t));
+        }
+    }
     let mut v = Calls(
         text,
         |c: &syn::ExprCall, src: &str| {
             let f = toks(&c.func).replace(' ', "");
-            let name = f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1;
+            let name = match tails.get(&c.span().byte_range().start) {
+                Some(t) => t,
+                None => f.strip_suffix('>')?.rsplit_once("transmute::<u8,")?.1,
+            };
             let arms: String = enums.get(name)?.iter().map(|(n, v)| format!("{n} => {name}::{v}, ")).collect();
             let r = c.span().byte_range();
             Some((
@@ -2121,6 +2160,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unchecked_get_inside_a_macro() {
+        let src = "fn f() { macro_rules! n { ($s:expr, $at:expr) => {{ let b = *input.haystack().get_unchecked($at); g($s, b) }}; } }";
+        let t = crate::soyut::apply(src, unchecked_in_macros(src));
+        assert!(t.contains("let b = *crate::__r2r_denetim::get(&input.haystack(), $at); g("), "{t}");
+    }
+
+    #[test]
     fn small_ones() {
         let done = |f: fn(&str) -> Vec<Edit>, t: &str| apply(t, f(t));
         let t = done(default_hashers, "fn f() -> HashMap<K, V> { g(1, RandomState::new()) } fn h() -> HashMap<K, V, S> { g(1, RandomState::new()) }");
@@ -2171,6 +2217,11 @@ mod tests {
             t,
             "macro_rules! m { () => { $crate::__r2r_denetim::char_of(1); $crate::__r2r_denetim::nonzero_u16(x) }; } fn f() { crate::__r2r_denetim::nonzero_u8(2); char::from_u32_unchecked(1); Own::new_unchecked(3); }"
         );
+        let t = done(
+            enums_from_bits,
+            "#[repr(usize)] enum L { Off, On } fn f() -> L { unsafe { mem::transmute(X.load(Relaxed)) } } fn g() -> u8 { unsafe { mem::transmute(X.load(Relaxed)) } }",
+        );
+        assert!(t.contains("match X . load (Relaxed) { 0 => L::Off, 1 => L::On, _ => unreachable!() }") && t.matches("cfg").count() == 2, "{t}");
         let t = done(enums_from_bits, "enum S { A = 0, B = 1 } const fn f(d: u8) -> S { unsafe { mem::transmute::<u8, S>(d & 1) } }");
         assert!(t.contains("match d & 1 { 0 => S::A, 1 => S::B, _ => unreachable!() }"), "{t}");
         let t = done(

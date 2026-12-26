@@ -1,7 +1,7 @@
 //! `static mut` → kilitli küresel (`rust2rattle port`): Rattle'da `static mut` yok. Her `static mut X: T = e;`
 //! Rust'ta aynen kalır; Rattle derlemesinde yerine `static X__R2R: Mutex<T> = Mutex::new(e);` gelir. Kullanımlar
 //! (atama, okuma, `+=`, metot çağrısı) `__r2r_X!()` makrosuna yönlenir: Rust'ta `X`'in kendisine, Rattle'da
-//! `(*X__R2R.lock().unwrap())`'e açılır; yani aynı yere yazılır, aynı değer okunur. Kilit, `static mut`'ın
+//! `(*X__R2R.lock().unwrap())`'e açılır (`T` göstericiyse `Mutex<Option<T>>`, ilk değer ilk kullanımda); yani aynı yere yazılır, aynı değer okunur. Kilit, `static mut`'ın
 //! kendisinin vermediği eşzamanlılık güvencesini de ekler (doğru bir programda davranış aynı).
 //!
 //! Dokunulmayanlar: aynı ifadede iki kez kullanılan (kilit kendini bekler), başka dosyadan kullanılan, satır içi
@@ -154,15 +154,20 @@ fn rewrite(text: &str, _ast: &syn::File, s: &syn::ItemStatic, name: &str, modpat
     let indent: String = original.chars().take_while(|c| c.is_whitespace()).collect();
     let ty = quote::ToTokens::to_token_stream(&*s.ty).to_string();
     let init = quote::ToTokens::to_token_stream(&*s.expr).to_string();
+    // Başka bir yeri gösteren ilk değerin (`&NopLogger`) kanıtı üretilemiyor: küresel boş başlar, değeri ilk kullanımda konur.
+    let (ty, first, open) = match &*s.ty {
+        syn::Type::Reference(_) => (format!("::core::option::Option<{ty}>"), "::core::option::Option::None".to_string(), format!(".get_or_insert({init})")),
+        _ => (ty, init, String::new()),
+    };
     let decl = format!(
         "{indent}#[cfg(not(feature = \"rattle\"))]\n{orig}\
          {indent}// rattle-tr: Rattle'da `static mut` yok; aynı değer kilitli bir küreselde (rust2rattle).\n\
          {indent}#[cfg(feature = \"rattle\")]\n\
-         {indent}static {name}__R2R: ::__r2r_std::sync::Mutex<{ty}> = ::__r2r_std::sync::Mutex::new({init});\n\
+         {indent}static {name}__R2R: ::__r2r_std::sync::Mutex<{ty}> = ::__r2r_std::sync::Mutex::new({first});\n\
          {indent}#[cfg(not(feature = \"rattle\"))]\n\
          {indent}macro_rules! {mac} {{\n{indent}    () => {{\n{indent}        {modpath}::{name}\n{indent}    }};\n{indent}}}\n\
          {indent}#[cfg(feature = \"rattle\")]\n\
-         {indent}macro_rules! {mac} {{\n{indent}    () => {{\n{indent}        (*{modpath}::{name}__R2R.lock().unwrap())\n{indent}    }};\n{indent}}}\n",
+         {indent}macro_rules! {mac} {{\n{indent}    () => {{\n{indent}        (*{modpath}::{name}__R2R.lock().unwrap(){open})\n{indent}    }};\n{indent}}}\n",
         orig = if original.ends_with('\n') { original.to_string() } else { format!("{original}\n") }
     );
     // Makrolar kullanımdan önce tanımlı olmalı (`macro_rules` metin sırasıyla görünür): bildirim dosyanın başına,
