@@ -731,13 +731,19 @@ pub(crate) type Fix = (PathBuf, (usize, usize), String);
 
 /// `--features rattle` derlemesinin hatalarını `fix`'e sorup düzeltme kalmayana kadar uygular.
 pub(crate) fn follow(dir: &Path, fix: &dyn Fn(&serde_json::Value) -> Option<Fix>) -> usize {
+    follow_with(dir, &["--features".into(), "rattle".into()], fix)
+}
+
+/// `follow`, verilen özelliklerle (ör. `port::proof_args`: kanıtlı hedefin derlemesi).
+pub(crate) fn follow_with(dir: &Path, features: &[String], fix: &dyn Fn(&serde_json::Value) -> Option<Fix>) -> usize {
     let mut fixed = 0;
     for _ in 0..12 {
         let cargo = std::env::var("RUST2RATTLE_CARGO").unwrap_or_else(|_| "cargo".into());
         let mut edits: BTreeMap<PathBuf, BTreeMap<(usize, usize), String>> = BTreeMap::new();
         for extra in [&["--lib"][..], &["--lib", "--profile", "test"][..]] {
             let Ok(out) = std::process::Command::new(&cargo)
-                .args(["check", "-q", "--message-format=json", "--features", "rattle"])
+                .args(["check", "-q", "--message-format=json"])
+                .args(features)
                 .args(extra)
                 .current_dir(dir)
                 .stderr(std::process::Stdio::null())
