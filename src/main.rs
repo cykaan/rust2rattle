@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 
 mod acici;
+mod aile;
 mod atomik;
 mod ayikla;
 mod ayrik;
@@ -275,6 +276,7 @@ fn main() {
             "bol" => bol::run(&root),
             "uzunmetin" => metin::split_long(&root),
             "tipsayi" => tipsayi::run(&root),
+            "aile" => aile::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),
