@@ -1,0 +1,668 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from RattleOwnership.Setting {𝓁} use
+    Setting, the_base, the_declarations, the_lifetimes, the_machine, the_notes
+use Rattle.@CRATE.crate.goals {𝓁} as goals
+use Rattle.@CRATE.crate.src
+use Rattle.@CRATE.contracts {𝓁} as contracts
+from RattleContracts.Steps use implementing
+from RattleContracts.Steps {𝓁, 𝓁} use leaving
+from RattleStatements.Proofs.Calls {𝓁} use goal_contract, known_by
+from RattleOwnership.Name {𝓁} use concrete_of
+from RattleSpecs.Contract {𝓁} use the_logic
+from RattleSpecs.Proofs.SepAssertion {𝓁} use alone, along, first, itself, mono, second, ◌⨾◌
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed, have, update, ◌>>=◌, ◌>>◌
+from RattleOwnership.Proofs.Lifetime use ⊑_trans
+from RattleTypes.Lifetime use meet_left
+from RattleOwnership.Model use Model, left_of, listed, model_at, unlisted
+from RattleOwnership.Values use
+    HasLayout, HasType, HasVariants, IsPlace, hides_niche, Represents, field_pointer, fields_for, first_value, offset_in, pointer_of,
+    layout_for, raw_pointer_type, shape_for, type_align, type_size
+from Prim.Native.Nat use ℕ, zero, ◌%◌, ◌+◌, ◌<◌
+from Rattle.core.specs.Lemmas.Objects.Tails.Structs use IsStruct, is_struct, only_field
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use naming_pointer, with_plain
+from Rattle.core.specs.Lemmas.Steps.Wrappers {𝓁} use known_start
+from Rattle.core.specs.Lemmas.Written use to_clause
+use Rattle.@CRATE.types {𝓁} as types
+use Rattle.@CRATE.mir as mir
+from RattleAssertions.Assertion {𝓁} use Resources, emp, ◌∗◌, ◌⊢◌
+from RattleAssertions.Quantifiers use exists, given, truth
+from RattleAssertions.Shares use whole
+from RattleDenotation.Coroutine use inside
+from RattleLanguage.Layout use Layout
+from RattleLanguage.Layout.Rules use round_up
+from RattleLanguage.Types use Concrete, GenericArgs, instance_of, no_args, next_arg, to_args
+from RattleLanguage.Value use Pointer, Value, ptr, uninit
+from RattleOwnership.Builtin {𝓁} use DataOf, HasBuiltins, Mut, name_at, variant_concretes
+from RattleOwnership.Lifetime use Lifetime, ◌⊑◌
+from RattleOwnership.Meaning {𝓁} use own, place
+from RattleOwnership.Name {𝓁} use Name, args, nothing
+from RattleOwnership.Place {𝓁} use covers, points, remainder
+from RattleOwnership.References use mut, mut_name, mut_now, variant, variant_number
+from RattleSep.Obtaining use learn
+from RattleSep.Places.Alignments use alignment_bounds, rounding
+from RattleSep.Places.Offsets {𝓁} use covered_covers, field_covered
+from RattleSep.Places.Runs {𝓁} use each_free
+from RattleSep.Places.Typing use alignment_of, declared_variants, field_found, is_layout_for, layout_is, regular_for, the_variant
+from RattleSep.Script {𝓁} use ◌▸◌
+from RattleSep.Statements.Copies {𝓁} use past_copies
+from RattleSep.Statements.Effects {𝓁} use addressing, addressing_part
+from RattleSep.Statements.Scalars use as_raw
+from RattleSep.Statements.Steps {𝓁} use assigning, returning, sizing, typing
+from RattleSpecs.Proofs.SepAssertion {𝓁} use assoc, comm, forget, same
+from RattleSpecs.Proofs.SepObtaining use obtain
+from RattleSpecs.Proofs.SepQuantifiers use choosing, for_each, give
+from RattleSpecs.Proofs.SepScript {𝓁} use begin, by, exact, finish, from
+from RattleStatements.Proofs.DataType {𝓁} use OwnsJust, owns_its_fields
+from RattleTypes.Builtin.Mutable {𝓁} use mut_open, mut_shape
+from RattleTypes.Builtin.Owned {𝓁} use data_places, fields_place_of, place_fields, place_variant
+from RattleTypes.Slice.References {𝓁} use mut_onto
+from RattleTriples.Locations use offset_by
+from RattleTriples.Memory {𝓁} use Machine, byte_at
+from std.Bool use Bool, cond, false, not, true
+from std.Logic use inl
+from std.Option use some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+from std.Option use none
+from RattleLanguage.Syntax use Body, Function, Statement, seq, skip
+from std.List use [], ◌∷◌
+use Rattle.core.contracts {𝓁} as core
+use Rattle.core.types {𝓁} as core_types
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use and_scalar, asking_only, calls_down, only_starred, rewriting_latest, typing_latest
+from Rattle.core.specs.Lemmas.Steps.Entering {𝓁} use entered, passed_on
+from Rattle.core.specs.Lemmas.Steps.Invoking use invoking
+from Rattle.core.specs.Lemmas.Tokens {𝓁} use bounded_callee, bounded_row, calls_bounded, for_ever
+from Rattle.core.specs.Lemmas.Unsafe.Slices {𝓁} use array_as_values, open_slice, slice_parts, slices_used
+from RattleDescriptions.Rows {𝓁} use calls_rows, row_for_index
+from RattleDescriptions.Use {𝓁} use lower_rank
+from RattleDescriptions.Generics.Family {𝓁} use at_types
+from RattleLanguage.Types use instantiate
+from RattleContracts.Proofs.Parts {𝓁} use if_terms_exist
+from RattleOwnership.Values use a_usize, slice_length, slice_start
+from RattleSep.Statements.Steps {𝓁} use rewriting
+from RattleStatements.Use {𝓁} use calls_function
+from RattleOwnership.References use pointer_model
+from RattleOwnership.Proofs.Lifetime use ⊑_static
+from RattleTypes.Lifetime use ⊑_meet
+from RattleLanguage.Value use to_values
+from Rattle.core.specs.Lemmas.Written use fact_of, implies
+from RattleTypes.Observing use observed_possible
+from RattleDescriptions.Generics.Family {𝓁} use life_given, lives_in, only_lives
+from RattleOwnership.Name {𝓁} use life_in
+from RattleOwnership.Proofs.Lifetime use ⊑_trans
+from RattleContracts.Forms.Facts use by_fact
+from RattleDescriptions.Use {𝓁} use partial_only
+from RattleStatements.Use {𝓁} use calls_partially
+from RattleStatements.Proofs.Floors {𝓁} use same_floor
+from RattleStatements.Proofs.Rows {𝓁} use row_declared
+from RattleSep.Statements.Copies {𝓁} use converting
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use the_partial
+from Rattle.core.specs.Lemmas.Steps.Calling {𝓁} use bound_floor
+from Rattle.core.specs.Sequences.Slice use AreParts
+from RattleTypes.Slice.Arrays {𝓁} use array_aligned, array_end
+from RattleLanguage.Target use PointerSize, bits32, bits64
+from RattleSep.Statements.Scalars use of_size
+from RattleSpecs.Proofs.SepAssertion {𝓁} use add_emp
+from Rattle.core.specs.Lemmas.Steps.Allowances {𝓁} use asking_no_more
+from RattleSpecs.Proofs.SepAssertion {𝓁} use along, first, mono
+from RattleOwnership.Model use listed
+from RattleDescriptions.Calls use Wanted
+from RattleDescriptions.Mode {𝓁} use keeping_to, no_effects, no_more
+from RattleSpecs.Tables use AreCovered
+from std.Logic use Lift
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use scalars, never_returns
+from RattleSep.Statements.Steps {𝓁} use branching
+from RattleTypes.Builtin.Shared {𝓁} use ref_in, ref_out
+from RattleSep.Script {𝓁} use refute
+from RattleSep.Statements.Steps {𝓁} use computing
+from RattleTypes.Lifetime use meet_right
+from RattleSep.Places.Typing use is_aggregate
+from Rattle.core.specs.Lemmas.Steps.ByHand {𝓁} use naming_size
+from RattleTypes.Slice.Elements {𝓁} use shared_places
+from RattleSpecs.Proofs.SepAssertion {𝓁} use assoc'
+from RattleSep.Typing use HaveTypes, field_values
+from RattleOwnership.Values use FieldValues, or_else
+from RattleLanguage.Value use aggregate
+from RattleSep.Statements.Scalars use usize_type
+from RattleTypes.Slice.References {𝓁} use ref_slice_out
+from RattleSpecs.Proofs.SepScript {𝓁} use entailed
+from RattleTypes.Lifetime use ⊑_append
+from RattleTypes.Lifetime use ⊑_refl
+from RattleTypes.Builtin.Shared {𝓁} use look_padded
+from RattleOwnership.Builtin {𝓁} use fshared_fields
+from RattleOwnership.Meaning {𝓁} use mean
+use Rattle.@CRATE.crate.contracts {𝓁} as private
+@GIZLI_ALfrom RattleOwnership.Name {𝓁} use is_sealed
+from std.Path use refl
+from RattleDescriptions.DataType {𝓁} use DataType, invariant_in, owning_fields, structure_in
+from RattleTyping.Items {𝓁} use arguments_of, datatype_at
+from RattleSep.Places.Laws {𝓁} use points_place
+from RattleOwnership.Model use number, pair, right_of
+from RattleOwnership.Alive {𝓁} use alive
+from RattleOwnership.Observations.Observing use observed
+from RattleOwnership.Stored.Setting {𝓁} use Defines
+from RattleOwnership.Stored.World {𝓁} use ◌⇛◌
+from RattleOwnership.Tokens use Token
+from RattleTyping.Givens {𝓁} use use_among
+from RattleContracts.Proofs.Fields {𝓁} use CanStart, TypeGives, if_can_start, local_has_layout, variants_through
+from RattleContracts.Proofs.Parts {𝓁} use GivenPart, StepIs, if_part_found, to_part, to_types
+from RattleDescriptions.Generics.Family {𝓁} use applied
+from RattleDescriptions.Generics.Picked {𝓁} use Picked, in_mir, nothing_picked, stand_ins
+from RattleLanguage.Syntax use Repr, Ty, TypeDefinition, default_repr, local_types
+from RattleLanguage.Types use from_args, variants_of
+from RattleSep.Places.Typing use defined_variants, if_unrestricted
+from RattleSep.Statements.Known use Known
+from RattleSpecs.Tables use PartIs
+from std.List use List
+from RattleAssertions.Shares use Share
+from Prim.Native.Nat use ◌*◌, ◌/◌
+from RattleLanguage.Target use address_space
+from RattleOwnership.Slice {𝓁} use Array, HasLength
+from RattleSep.Places.Arrays {𝓁} use array_size, other_layout
+from RattleTypes.Slice {𝓁} use HasSlices
+from RattleTypes.Slice.Arrays {𝓁} use IsArrayAt, array_facts, array_fits, array_places, places_array
+from RattleTypes.Slice.Elements {𝓁} use next_element, places
+from native.List use length
+from RattleOwnership.Values use non_null_type
+from RattleSep.Quantifiers use learned
+from RattleSep.Places.Structs use struct_untagged
+from RattleSep.Places.Typing use field_has_layout, is_non_null
+from RattleTypes.Rules.Ownership {𝓁} use shared_place, shared_twice
+from RattleOwnership.Atom {𝓁} use has_remainder
+from RattleOwnership.Formula {𝓁} use fatom
+from RattleOwnership.Meaning {𝓁} use shared
+from RattleSep.Places.OwnTags {𝓁} use HasOwnTag, has_own_tag, tag_is_apart
+from RattleTypes.Builtin.Niches {𝓁} use variant_of_remainder
+from RattleTypes.Builtin.Shared {𝓁} use padded_view
+from RattleTypes.Rules.Borrows {𝓁} use fracture, fractured_twice, lend
+from RattleTypes.Rules.Ownership {𝓁} use pack_shared_elastic
+from RattleContracts.Proofs.Program {𝓁} use both_true
+from RattleLanguage.Options use all, bind, is_some
+from RattleLanguage.Types use a_const, apply_witness, array_of, part_of
+from RattleSpecs.Forms.Picking {𝓁, 𝓁} use row_of
+from std.Bool use ◌&&◌
+from std.Option use Option, some-injective
+from RattleLanguage.Layout use layout_of
+from RattleLanguage.Types use Declarations
+from RattleSep.Places.Typing use has_layout_if
+from RattleDenotation.Context use Context, type_layout
+from RattleSep.Places.Arrays {𝓁} use element_layout
+from native.List use get_elem?
+from Prim.Native.Nat use suc
+
+abbrev w_type : DataType
+w_type = contracts.@W-type mir.@W
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  -- ---- Yerleşim: tek alan yapıyı doldurur
+  mod _ {c T : Concrete} (laid : HasLayout c) (it : IsStruct c [ T ]) where
+    is_alike : (type_size T ≡ type_size c) × (type_align T ≡ type_align c)
+    is_alike =
+        let ends = (only_field S.valid_target laid it).0 in
+        let power = alignment_of S.valid_target ends.has_layout in
+        let align : type_align T ≡ type_align c = omega only ((alignment_bounds power).0, ends.align) in
+        let start : type_size T ≡ 0 + type_size T = omega in
+        (sym ((rounding (type_size T) power).1 ((regular_for ends.has_layout).size_aligned S.valid_target))
+            ∙ (λ i. round_up (start i) (align i))
+            ∙ ends.size,
+          align)
+
+    all_covered : (i : ℕ) → i < type_size c → covers (fields_for c 0) i ≡ true
+    all_covered i inside =
+        let (field, found, laid_out, offset) = field_found laid (the_variant it.fields 0 refl) 0 T refl in
+        let size = ap (λ (l : Layout). l.size) (layout_is T field.layout laid_out) in
+        let start = (only_field S.valid_target laid it).1 in
+        let same : i ≡ field.offset + i = omega only (offset, start) in
+        ap (covers (fields_for c 0)) same
+        ∙ covered_covers (fields_for c 0) (field.offset + i)
+            (field_covered (fields_for c 0) 0 field found i (omega only (size, inside, is_alike.0)))
+
+    filled : (p : Pointer) → (shape_for c).untagged ≡ some 0 → IsPlace c p → emp ⊢ remainder c whole p 0
+    unfolding remainder
+    filled p untagged is =
+        choosing _ (λ (_ : ℕ). uninit)
+          (each_free (type_size c)
+              (λ i. cond (not (covers (fields_for c 0) i)) (byte_at whole (offset_by p i) uninit) emp)
+              (λ i inside.
+                along (λ b. cond (not b) (byte_at whole (offset_by p i) uninit) emp) (sym (all_covered i inside)))
+            ⨾ give (is, λ _. refl, inl untagged))
+
+  points_typed : (c : Concrete) (p : Pointer) (v : Value) → points c whole p v ⊢ truth (HasType c v)
+  unfolding points
+  points_typed c p v = for_each λ b. for_each λ h. forget ⨾ give h.typed
+
+  is_inhabited : {c : Concrete} {v : Value} → HasType c v → (layout_for c).inhabited ≡ true
+  is_inhabited {v} h = (is_layout_for h.has_layout).inhabited 0 v h.bytes h.encodes
+
+  -- Yer tutmayan tipte adresin kendisi yeter.
+  room_at : (size address space : ℕ)
+      → (0 < size → address + size < space) → address < space → address + size < space
+  room_at zero _ _ _ below = omega only below
+  room_at (suc _) _ _ has_room _ = has_room omega
+
+  -- ---- `T`'nin yeri `W<T>`'nin de yeridir
+  mod _ ⦃builtins : HasBuiltins⦄ (T W : Name)
+      {id : ℕ} {arguments : GenericArgs} (is_named : concrete_of W ≡ instance_of id arguments)
+      (declared : (the_declarations).types id ≡ some mir.@W)
+      (its_fields : OwnsJust W (DataOf (concrete_of W) (args (args T nothing) nothing)) λ _ _. Unit {𝓁})
+      (it : IsStruct (concrete_of W) [ concrete_of T ])
+      (laid : HasLayout (concrete_of W))
+      (at_start : (p : Pointer) → field_pointer (concrete_of W) 0 0 p ≡ p) where
+    abbrev c : Concrete
+    c = concrete_of W
+
+    abbrev variants : Name
+    variants = args (args T nothing) nothing
+
+    is_untagged : {v : Value} → HasType (concrete_of T) v → (shape_for c).untagged ≡ some 0
+    is_untagged typed =
+        ap (λ d. (shape_for d).untagged) is_named
+        ∙ struct_untagged declared refl
+            (subst (λ d. HasVariants d (hides_niche c) [ [ concrete_of T ] ]) is_named it.fields)
+            (subst HasLayout is_named laid)
+
+    outer_place : (p : Pointer) → IsPlace (concrete_of T) p → IsPlace c p
+    outer_place p is = record {
+      has_layout = laid;
+      valid_target = is.valid_target;
+      aligned = subst (λ n. p.address % n ≡ 0) (is_alike laid it).1 is.aligned;
+      not_null = is.not_null;
+      in_space = omega only ((is_alike laid it).0, is.in_space);
+    }
+
+    wrapped : (m : Model) (p : Pointer) → place T m p ⊢ place W (variant 0 [ m ]) p
+    wrapped m p = for_each λ v. by do
+      from [ "points", "own" ]
+      typed ← learn [ "points" ] (points_typed (concrete_of T) p v)
+      is ← learn [ "points" ] (points_place (concrete_of T) whole p v)
+      have [] [ "rest" ] (filled laid it p (is_untagged typed) (outer_place p is))
+      have [ "points", "own" ] [ "field" ]
+          (choosing _ v itself ⨾ along (λ q. place T m q) (sym (at_start p)))
+      have [ "field", "rest" ] [ "data" ] (fields_place_of variants it.fields 0 refl (listed [ m ]) refl p)
+      w ← obtain "data" itself
+      exact [ "data" ] (choosing _ w (mono itself (with_plain (λ _. tt) ⨾ its_fields.closes (variant 0 [ m ]) w)))
+
+    unwrapped : (w : Model) (p : Pointer) → place W w p ⊢ place T (left_of (right_of w)) p
+    unwrapped w p = by do
+      from [ "place" ]
+      have [ "place" ] [ "place" ] (
+          (for_each λ v. choosing _ v (mono itself (its_fields.opens w v ⨾ first _)))
+          ⨾ same (place (DataOf c variants) w p))
+      is ← learn [ "place" ] (place_variant c variants w p)
+      let is_first : variant_number w ≡ 0 = grind only is.0
+      exact [ "place" ] (
+          place_fields variants w p it.fields
+          ⨾ along (λ k. data_places c variants (pair (number k) (right_of w)) p) is_first
+          ⨾ first _
+          ⨾ along (λ q. place T (left_of (right_of w)) q) (at_start p))
+
+    pub lent_as_whole : {κ : Lifetime} (τ : Token) (m : Model) (v : Value)
+        → τ.lifetime ⊑ κ
+        → own (Mut κ T) m v ∗ alive τ
+          ⇛ exists λ (z : ℕ × IsPlace (concrete_of T) (pointer_of v)).
+              own (Mut κ W) (mut z.0 (variant 0 [ mut_now m ])) (ptr (pointer_of v))
+              ∗ observed (λ π. π (mut_name m) ≡ left_of (right_of (π z.0)))
+              ∗ alive τ
+    lent_as_whole {κ} τ m v lasts = by do
+      begin [ "item", "alive" ]
+      let p = pointer_of v
+      is_mut ← learn [ "item" ] (mut_shape κ T m v)
+      have [ "item" ] [ "item" ] (along (λ y. own (Mut κ T) y v) is_mut)
+      update [ "item", "alive" ] [ "opened", "place" ]
+          (mut_open emp τ T (mut_name m) (mut_now m) v lasts)
+      is ← learn [ "place" ] (for_each λ _. first _ ⨾ points_place _ _ _ _)
+      have [ "place" ] [ "place" ] (wrapped (mut_now m) p ⨾ alone)
+      update [ "opened", "place" ] [ "all" ] (
+          mut_onto emp emp κ τ T (mut_name m) v W (variant 0 [ mut_now m ]) p (λ w. left_of (right_of w))
+            λ w. first _ ⨾ unwrapped w p)
+      ε ← obtain "all" itself
+      finish [ "all" ] (choosing _ (ε, is) itself)
+
+    -- `has_own_tag`'dan gelir.
+    shared_wrapped : {κ : Lifetime} (τ : Token) (m : Model) (p : Pointer)
+        → HasOwnTag c
+        → HasVariants c false [ [ concrete_of T ] ]
+        → (shape_for c).untagged ≡ some 0
+        → τ.lifetime ⊑ κ
+        → IsPlace (concrete_of T) p
+        → shared T κ m p ∗ alive τ ⇛ shared W κ (variant 0 [ m ]) p ∗ alive τ
+    shared_wrapped {κ} τ m p own_tag plain untagged live is = by do
+      begin [ "shared", "alive" ]
+      let outer = outer_place p is
+      let is_apart = tag_is_apart outer.has_layout (the_variant plain 0 refl) own_tag
+      let padding = λ (r : Share). fatom (has_remainder c r p 0)
+      have [] [ "padding" ] (filled laid it p untagged outer)
+      update [ "padding" ] [ "padding", "_" ] (lend emp κ (padding whole))
+      update [ "padding" ] [ "padding" ] (fracture emp κ padding whole)
+      have [ "padding" ] [ "padding", "tag" ] (fractured_twice _ _)
+      update [ "tag", "alive" ] [ "tag", "alive" ] (variant_of_remainder c 0 κ p emp τ live is_apart)
+      have [ "shared" ] [ "field" ] (along (λ q. shared T κ m q) (sym (at_start p)))
+      have [ "padding", "tag", "field" ] [ "data" ] (
+          mono (give (refl, refl, refl)) (mono itself alone)
+          ⨾ same (padded_view c variants κ (variant 0 [ m ]) p))
+      update [ "data" ] [ "data" ]
+          (pack_shared_elastic emp builtins.structs c (arguments_of (DataOf c variants)) κ (variant 0 [ m ]) p outer)
+      update [ "data" ] [ "whole" ]
+          (entailed (with_plain (λ _. tt)) ▸ its_fields.closes_shared κ (variant 0 [ m ]) p outer)
+      finish [ "whole", "alive" ] itself
+
+    -- Yer tutan tipte koşul yok: yeri ve etiketsizliği `shared`'in kendisi verir.
+    sized_wrapped : {κ : Lifetime} (τ : Token) (m : Model) (v : Value)
+        → HasOwnTag c
+        → HasVariants c false [ [ concrete_of T ] ]
+        → HasType non_null_type (ptr (pointer_of v))
+        → τ.lifetime ⊑ κ
+        → shared T κ m (pointer_of v) ∗ alive τ
+          ⇛ given (IsPlace (concrete_of T) (pointer_of v) × IsPlace c (pointer_of v)) (shared W κ (variant 0 [ m ]) (pointer_of v) ∗ alive τ)
+    sized_wrapped {κ} τ m v own_tag plain typed live = by do
+      begin [ "shared", "alive" ]
+      let p = pointer_of v
+      have [ "shared" ] [ "shared", "again" ] (shared_twice T κ m p)
+      update [ "again", "alive" ] [ "alive" ] (shared_place T τ m p live)
+      may ← obtain "alive" itself
+      let inner = field_has_layout laid (the_variant it.fields 0 refl) 0 refl
+      let is : IsPlace (concrete_of T) p = record {
+        has_layout = inner;
+        valid_target = S.valid_target;
+        aligned = may.aligned;
+        not_null = (let h = is_non_null typed in subst (λ w. 0 < (pointer_of w).address) h.1 h.2);
+        in_space = (let h = is_non_null typed in
+          room_at (type_size (concrete_of T)) (pointer_of v).address (address_space S.declarations.target)
+            may.in_space (subst (λ w. (pointer_of w).address < address_space S.declarations.target) h.1 h.3));
+      }
+      let untagged =
+          ap (λ d. (shape_for d).untagged) is_named
+          ∙ struct_untagged declared refl
+              (subst (λ d. HasVariants d (hides_niche c) [ [ concrete_of T ] ]) is_named it.fields)
+              (subst HasLayout is_named laid)
+      update [ "shared", "alive" ] [ "all" ] (shared_wrapped τ m p own_tag plain untagged live is)
+      finish [ "all" ] (give (is, outer_place p is))
+
+    -- `sized_wrapped`'in adresle söylenen hâli, dilimler için.
+    sized_at : {κ : Lifetime} (τ : Token) (m : Model) (p : Pointer)
+        → HasOwnTag c
+        → HasVariants c false [ [ concrete_of T ] ]
+        → 0 < p.address
+        → p.address < address_space S.declarations.target
+        → τ.lifetime ⊑ κ
+        → shared T κ m p ∗ alive τ ⇛ shared W κ (variant 0 [ m ]) p ∗ alive τ
+    sized_at {κ} τ m p own_tag plain not_null below live = by do
+      begin [ "shared", "alive" ]
+      have [ "shared" ] [ "shared", "again" ] (shared_twice T κ m p)
+      update [ "again", "alive" ] [ "alive" ] (shared_place T τ m p live)
+      may ← obtain "alive" itself
+      let inner = field_has_layout laid (the_variant it.fields 0 refl) 0 refl
+      let is : IsPlace (concrete_of T) p = record {
+        has_layout = inner;
+        valid_target = S.valid_target;
+        aligned = may.aligned;
+        not_null = not_null;
+        in_space =
+            room_at (type_size (concrete_of T)) p.address (address_space S.declarations.target) may.in_space
+              below;
+      }
+      let untagged =
+          ap (λ d. (shape_for d).untagged) is_named
+          ∙ struct_untagged declared refl
+              (subst (λ d. HasVariants d (hides_niche c) [ [ concrete_of T ] ]) is_named it.fields)
+              (subst HasLayout is_named laid)
+      update [ "shared", "alive" ] [ "all" ] (shared_wrapped τ m p own_tag plain untagged live is)
+      finish [ "all" ] itself
+
+    -- ---- Diziler
+    wrap_all : List Model → List Model
+    wrap_all [] = []
+    wrap_all (m ∷ rest) = variant 0 [ m ] ∷ wrap_all rest
+
+    unwrap_all : List Model → List Model
+    unwrap_all [] = []
+    unwrap_all (w ∷ rest) = left_of (right_of w) ∷ unwrap_all rest
+
+    wrapped_length : (ms : List Model) → length (wrap_all ms) ≡ length ms
+    unfolding wrap_all
+    wrapped_length [] = refl
+    wrapped_length (_ ∷ rest) = ap suc (wrapped_length rest)
+
+    unwrapped_length : (ms : List Model) → length (unwrap_all ms) ≡ length ms
+    unfolding unwrap_all
+    unwrapped_length [] = refl
+    unwrapped_length (_ ∷ rest) = ap suc (unwrapped_length rest)
+
+    same_step : (p : Pointer) → next_element T p ≡ next_element W p
+    same_step p = ap (offset_by p) (is_alike laid it).0
+
+    wrapped_places : (ms : List Model) (p : Pointer) → places T p ms ⊢ places W p (wrap_all ms)
+    unfolding wrap_all emp
+    wrapped_places [] _ = itself
+    wrapped_places (m ∷ rest) p =
+        mono (wrapped m p) (
+          wrapped_places rest (next_element T p)
+          ⨾ along (λ q. places W q (wrap_all rest)) (same_step p))
+
+    unwrapped_places : (ws : List Model) (p : Pointer) → places W p ws ⊢ places T p (unwrap_all ws)
+    unfolding unwrap_all emp
+    unwrapped_places [] _ = itself
+    unwrapped_places (w ∷ rest) p =
+        mono (unwrapped w p) (
+          along (λ q. places W q rest) (sym (same_step p))
+          ⨾ unwrapped_places rest (next_element T p))
+
+    all_shared : {κ : Lifetime} (τ : Token) (ms : List Model) (p : Pointer)
+        → HasOwnTag c
+        → HasVariants c false [ [ concrete_of T ] ]
+        → 0 < p.address
+        → p.address + length ms * type_size (concrete_of T) < address_space S.declarations.target
+        → τ.lifetime ⊑ κ
+        → shared_places T κ p ms ∗ alive τ ⇛ shared_places W κ p (wrap_all ms) ∗ alive τ
+    unfolding wrap_all emp
+    all_shared τ [] p _ _ _ _ _ = entailed itself
+    all_shared {κ} τ (m ∷ rest) p own_tag plain not_null fits live = by do
+      begin [ "shared", "alive" ]
+      have [ "shared" ] [ "one", "rest" ] itself
+      update [ "one", "alive" ] [ "one", "alive" ] (sized_at τ m p own_tag plain not_null (omega only fits) live)
+      update [ "rest", "alive" ] [ "rest", "alive" ]
+          (all_shared τ rest (next_element T p) own_tag plain (omega only not_null) (omega only fits) live)
+      have [ "rest" ] [ "rest" ] (along (λ q. shared_places W κ q (wrap_all rest)) (same_step p))
+      finish [ "one", "rest", "alive" ] (assoc' _ _ _)
+
+    outer_array : (n : ℕ) (p : Pointer) → HasLayout (array_of c 0) → IsArrayAt T n p → IsArrayAt W n p
+    outer_array n p empty is =
+        let same = (is_alike laid it).0 in
+        let valid = is.valid_target in
+        let inner = array_size valid is.has_layout in
+        let small : n * type_size c < address_space S.declarations.target / 2 =
+          subst (λ k. n * k < address_space S.declarations.target / 2) same (array_fits T is) in
+        let whole_layout = other_layout valid empty n small in
+        let outer = array_size valid whole_layout in
+        record {
+          has_layout = whole_layout;
+          valid_target = valid;
+          aligned = subst (λ k. p.address % k ≡ 0) (inner.1 ∙ (is_alike laid it).1 ∙ sym outer.1) is.aligned;
+          not_null = is.not_null;
+          in_space = subst (λ k. p.address + k < address_space S.declarations.target)
+              (inner.0 ∙ ap (λ k. n * k) same ∙ sym outer.0) is.in_space;
+        }
+
+    -- ---- Ters yön: sarılmıştan alana
+    unshared : {κ : Lifetime} (τ : Token) (w : Model) (p : Pointer)
+        → HasVariants c false [ [ concrete_of T ] ]
+        → τ.lifetime ⊑ κ
+        → shared W κ w p ∗ alive τ ⇛ shared T κ (left_of (right_of w)) p ∗ alive τ
+    unshared {κ} τ w p plain live = by do
+      begin [ "shared", "alive" ]
+      update [ "shared", "alive" ] [ "shared", "alive" ] (its_fields.opens_shared κ τ w p live)
+      have [ "shared" ] [ "shared", "_" ] itself
+      update [ "shared", "alive" ] [ "data", "alive" ] (look_padded variants τ w p plain live)
+      have [ "data" ] [ "padding", "tag", "fields" ] itself
+      is ← obtain "padding" itself
+      let is_first : variant_number w ≡ 0 = grind only is.0
+      have [ "fields" ] [ "field" ] (
+          along (λ k. mean (fshared_fields κ (name_at variants k) (right_of w) (λ i. field_pointer c k i p))) is_first
+          ⨾ first _
+          ⨾ along (λ q. shared T κ (left_of (right_of w)) q) (at_start p))
+      finish [ "field", "alive" ] itself
+
+    all_unshared : {κ : Lifetime} (τ : Token) (ws : List Model) (p : Pointer)
+        → HasVariants c false [ [ concrete_of T ] ]
+        → τ.lifetime ⊑ κ
+        → shared_places W κ p ws ∗ alive τ ⇛ shared_places T κ p (unwrap_all ws) ∗ alive τ
+    unfolding unwrap_all emp
+    all_unshared τ [] p _ _ = entailed itself
+    all_unshared {κ} τ (w ∷ rest) p plain live = by do
+      begin [ "shared", "alive" ]
+      have [ "shared" ] [ "one", "rest" ] itself
+      update [ "one", "alive" ] [ "one", "alive" ] (unshared τ w p plain live)
+      have [ "rest" ] [ "rest" ] (along (λ q. shared_places W κ q rest) (sym (same_step p)))
+      update [ "rest", "alive" ] [ "rest", "alive" ] (all_unshared τ rest (next_element T p) plain live)
+      finish [ "one", "rest", "alive" ] (assoc' _ _ _)
+
+    inner_array : (n : ℕ) (p : Pointer) → HasLayout (array_of (concrete_of T) 0) → IsArrayAt W n p → IsArrayAt T n p
+    inner_array n p empty is =
+        let same = sym (is_alike laid it).0 in
+        let valid = is.valid_target in
+        let whole = array_size valid is.has_layout in
+        let small : n * type_size (concrete_of T) < address_space S.declarations.target / 2 =
+          subst (λ k. n * k < address_space S.declarations.target / 2) same (array_fits W is) in
+        let part_layout = other_layout valid empty n small in
+        let part = array_size valid part_layout in
+        record {
+          has_layout = part_layout;
+          valid_target = valid;
+          aligned = subst (λ k. p.address % k ≡ 0) (whole.1 ∙ sym (is_alike laid it).1 ∙ sym part.1) is.aligned;
+          not_null = is.not_null;
+          in_space = subst (λ k. p.address + k < address_space S.declarations.target)
+              (whole.0 ∙ ap (λ k. n * k) same ∙ sym part.0) is.in_space;
+        }
+
+    lent_as_fields : ⦃slices : HasSlices⦄ {κ : Lifetime} (τ : Token) (n γ : ℕ) (x : Model) (p : Pointer)
+        → HasLayout (array_of (concrete_of T) 0)
+        → HasLength n x
+        → τ.lifetime ⊑ κ
+        → own (Mut κ (Array W n)) (mut γ x) (ptr p) ∗ alive τ
+          ⇛ exists λ (ε : ℕ).
+              own (Mut κ (Array T n)) (mut ε (listed (unwrap_all (unlisted x)))) (ptr p)
+              ∗ observed (λ π. π γ ≡ listed (wrap_all (unlisted (π ε))))
+              ∗ alive τ
+    lent_as_fields {κ} τ n γ x p empty long lasts = by do
+      begin [ "item", "alive" ]
+      update [ "item", "alive" ] [ "opened", "place" ] (mut_open emp τ (Array W n) γ x (ptr p) lasts)
+      is ← learn [ "place" ] (for_each λ _. first _ ⨾ points_place _ _ _ _)
+      have [ "place" ] [ "place" ] (
+          array_places W n x p
+          ⨾ unwrapped_places (unlisted x) p
+          ⨾ places_array T (unwrap_all (unlisted x)) (inner_array n p empty is) (unwrapped_length (unlisted x) ∙ long.1)
+          ⨾ alone)
+      update [ "opened", "place" ] [ "all" ] (
+          mut_onto emp emp κ τ (Array W n) γ (ptr p) (Array T n) (listed (unwrap_all (unlisted x))) p
+            (λ w. listed (wrap_all (unlisted w)))
+            λ w.
+              first _
+              ⨾ learned _ (array_facts T n w p)
+              ⨾ for_each λ facts.
+                  array_places T n w p
+                  ⨾ wrapped_places (unlisted w) p
+                  ⨾ places_array W (wrap_all (unlisted w)) is (wrapped_length (unlisted w) ∙ facts.0.1))
+      finish [ "all" ] itself
+
+    lent_as_array : ⦃slices : HasSlices⦄ {κ : Lifetime} (τ : Token) (n γ : ℕ) (x : Model) (p : Pointer)
+        → HasLayout (array_of c 0)
+        → HasLength n x
+        → τ.lifetime ⊑ κ
+        → own (Mut κ (Array T n)) (mut γ x) (ptr p) ∗ alive τ
+          ⇛ exists λ (ε : ℕ).
+              own (Mut κ (Array W n)) (mut ε (listed (wrap_all (unlisted x)))) (ptr p)
+              ∗ observed (λ π. π γ ≡ listed (unwrap_all (unlisted (π ε))))
+              ∗ alive τ
+    lent_as_array {κ} τ n γ x p empty long lasts = by do
+      begin [ "item", "alive" ]
+      update [ "item", "alive" ] [ "opened", "place" ] (mut_open emp τ (Array T n) γ x (ptr p) lasts)
+      is ← learn [ "place" ] (for_each λ _. first _ ⨾ points_place _ _ _ _)
+      let is_outer = outer_array n p empty is
+      have [ "place" ] [ "place" ] (
+          array_places T n x p
+          ⨾ wrapped_places (unlisted x) p
+          ⨾ places_array W (wrap_all (unlisted x)) is_outer (wrapped_length (unlisted x) ∙ long.1)
+          ⨾ alone)
+      update [ "opened", "place" ] [ "all" ] (
+          mut_onto emp emp κ τ (Array T n) γ (ptr p) (Array W n) (listed (wrap_all (unlisted x))) p
+            (λ w. listed (unwrap_all (unlisted w)))
+            λ w.
+              first _
+              ⨾ learned _ (array_facts W n w p)
+              ⨾ for_each λ facts.
+                  array_places W n w p
+                  ⨾ unwrapped_places (unlisted w) p
+                  ⨾ places_array T (unwrap_all (unlisted w)) is (unwrapped_length (unlisted w) ∙ facts.0.1))
+      finish [ "all" ] itself
+
+is_laid_out : ⦃D : Declarations⦄ (c : Concrete) → is_some (layout_of D c) ≡ true → HasLayout c
+is_laid_out ⦃D⦄ c h =
+    (elim (layout_of D c) as (λ o. layout_of D c ≡ o → is_some o ≡ true → HasLayout c) [
+      | none ↦ λ _ no. absurd (cc only no)
+      | some layout ↦ λ e _. has_layout_if c layout e
+    ])
+      refl h
+
+passes_at : {A : Type 0} (test : A → Bool) (index : ℕ) (each : List A) (it : A)
+    → all test each ≡ true → get_elem? each index ≡ some it → test it ≡ true
+passes_at _ _ [] _ _ e = absurd (cc only e)
+passes_at test zero (one ∷ rest) it h e =
+    sym (ap test (some-injective one it e)) ∙ (both_true (test one) (all test rest) h).0
+passes_at test (suc index) (one ∷ rest) it h e = passes_at test index rest it (both_true (test one) (all test rest) h).1 e
+
+
+twice_below : (size : PointerSize) (n : ℕ)
+    → n < address_space (of_size size) / 2 → 2 * n < address_space (of_size size)
+twice_below bits32 n h = omega
+twice_below bits64 n h = omega
+
+never_true : (b : Bool) → (b ≡ true → ⊥) → false ≡ b
+never_true false _ = refl
+never_true true never = absurd (never refl)
+
+mod _ ⦃D : Declarations⦄ where
+  abbrev StartsSomewhere : Value → Type 0
+  StartsSomewhere v = 0 < (pointer_of (slice_start v)).address
+
+  start_fields : (c : Concrete) (k : ℕ) (field_list : List Concrete)
+      → get_elem? [ [ non_null_type, usize_type ] ] k ≡ some field_list
+      → (values : FieldValues field_list) → HaveTypes field_list values
+      → StartsSomewhere (aggregate c k (field_values field_list values))
+  start_fields c (suc _) _ found = absurd cc
+  start_fields c zero field_list found =
+      subst
+        (λ those. (values : FieldValues those) → HaveTypes those values
+          → StartsSomewhere (aggregate c 0 (field_values those values)))
+        (ap (or_else []) found)
+        λ values typed. let h = is_non_null typed.0 in subst (λ w. 0 < (pointer_of w).address) h.1 h.2
+
+  start_not_null : {c : Concrete} {hides : Bool} {v : Value}
+      → HasVariants c hides [ [ non_null_type, usize_type ] ] → HasType c v → StartsSomewhere v
+  start_not_null {c} fields typed =
+      let it = is_aggregate fields typed in
+      subst StartsSomewhere it.is (start_fields c it.variant it.types it.found it.values it.typed)
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  array_parts : (T : Name) (count : ℕ) (p : Pointer) → IsArrayAt T count p → AreParts T p count
+  array_parts T count p is =
+      (is.not_null, array_aligned T is, array_end T is,
+        twice_below S.declarations.target.pointer_size (count * type_size (concrete_of T)) (array_fits T is))
+
+
+asking_within : {requires : Type 𝓁} {α β : Lifetime} (wanted : Wanted)
+    → requires
+    → α ⊑ β
+    → requires
+      × (wanted.is_total ≡ true → Unit {𝓁})
+      × AreCovered (keeping_to no_more no_effects (Lift {0, 𝓁} ⊥)) wanted.may
+      × ((α ⊑ β) × Unit {0})
+asking_within wanted h within =
+    let it = asking_no_more wanted h in
+    (h, it.1, it.2, (within, tt))
+
+
+either_way : (b : Bool) (α : Lifetime) → α ⊑ cond b [] []
+either_way true _ = ⊑_static
+either_way false _ = ⊑_static
+
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where

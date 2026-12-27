@@ -1,0 +1,189 @@
+  pub @F-by_hand : @GIZLIgoals.@F
+  @F-by_hand G B x uses met roams =
+      let used = goals.@F-uses in
+      let K = known_by G B.callees used uses in
+      let T = x.@ALAN.name x.T in
+      let W = @AD in
+      let witness = x.@TANIK in
+      let table = x.U-table in
+      let mine = concrete_of x.T.name in
+      let table_is : PartIs witness 1 table = @TABLO@.satisfied.fact.lower in
+      let takes = @ALIR@.satisfied.fact.lower in
+      let parts = @PARCALAR@.satisfied.fact.lower in
+      let picked : Picked = record nothing_picked { types = λ _. x.T } in
+      let part_is : PartIs (applied table [ mine ]) 3 (concrete_of T) =
+        let h = (parts (in_mir picked) tt).0 in (h.0, h.1 ∙ ap some (x.@ALAN.erases x.T)) in
+      let given : List GivenPart = [
+        record { trail = [ 2, 1 ]; witness = witness; step = to_part 1; part = table; is_part = table_is },
+        record { trail = [ 2, 1, 1, 0 ]; witness = table; step = to_types [ mine ]; part = applied table [ mine ]; is_part = takes [ mine ] },
+        record { trail = [ 2, 1, 1, 0, 3 ]; witness = applied table [ mine ]; step = to_part 3; part = concrete_of T; is_part = part_is }
+      ] in
+      let gives : TypeGives K given [ [ concrete_of T ] ] (concrete_of W) = refl in
+      let D = S.declarations in
+      let limit = D.limits.max_type_depth in
+      let arguments = ((contracts.@F-contract).at_generics D x).generic_args in
+      let raw_table = part_of D limit witness 1 in
+      let raw_applied = bind raw_table (apply_witness [ mine ]) in
+      let raw_field = bind raw_applied λ w. part_of D limit w 3 in
+      let ref_id = core_types.slice-RefSlice-head.id in
+      let named_at = λ (id : ℕ) (o : Option Concrete).
+        bind (bind o λ v. some [ v ]) λ those. some (instance_of id (to_args those)) in
+      let before = λ (a b c : Option Concrete). [
+        some mine, some (concrete_of x.U.name), some witness, some x.T-Drop-witness, some x.U-Drop-witness,
+        some (concrete_of W), some (instance_of ref_id (to_args [ concrete_of W ])), a, b, c,
+        named_at ref_id c, some (a_const 0), some (array_of (concrete_of W) 0)
+      ] in
+      let c = goal_contract contracts.@F-contract none B x in
+      if_terms_exist {environment = before raw_table raw_applied raw_field} src.@F arguments (row_of c) refl
+        λ each.
+          let front = passes_at is_some 7 (before raw_table raw_applied raw_field) raw_table each refl in
+          let last = passes_at is_some 9 (before raw_table raw_applied raw_field) raw_field each refl in
+          let is_table : raw_table ≡ some table = if_part_found witness 1 table_is front in
+          let is_applied : raw_applied ≡ some (applied table [ mine ]) =
+            ap (λ o. bind o (apply_witness [ mine ])) is_table ∙ takes [ mine ] in
+          let is_field : raw_field ≡ some (concrete_of T) =
+            let step = ap (λ o. bind o λ w. part_of D limit w 3) is_applied in
+            step ∙ if_part_found (applied table [ mine ]) 3 part_is (sym (ap is_some step) ∙ last) in
+          let nice = before (some table) (some (applied table [ mine ])) (some (concrete_of T)) in
+          let env_is : before raw_table raw_applied raw_field ≡ nice = λ i. before (is_table i) (is_applied i) (is_field i) in
+          let found : instantiate D (src.@F).generics arguments ≡ some nice = ap some env_is in
+          if_can_start {environment = nice} src.@F arguments (row_of c) found refl
+            λ can_start.
+            let deep = local_has_layout nice src.@F 3 (concrete_of W) can_start refl in
+            let context : Context = record { declarations = D; environment = nice } in
+            let types = (src.@F).result ∷ local_types src.@F in
+            let test = λ (ty : Ty). is_some (type_layout context ty) in
+            let empty : HasLayout (array_of (concrete_of W) 0) = (is_laid_out (array_of (concrete_of W) 0) (
+              passes_at test (suc 3) types _ (both_true (all is_some nice) (all test types) can_start).1 refl)) in
+            let laid : HasLayout (concrete_of W) = element_layout {count = 0} empty in
+            let variants_are = variants_through K given [ [ concrete_of T ] ] (concrete_of W) gives deep in
+            let of_values = to_args [ mine, concrete_of x.U.name, witness ] in
+            let declared = K.has_types w_type.head.id mir.@W refl in
+            let is_defined : defined_variants mir.@W of_values ≡ some [ [ concrete_of T ] ] =
+              ap (λ o. bind o λ (d : TypeDefinition). defined_variants d of_values) (sym declared) ∙ variants_are in
+            let it : IsStruct (concrete_of W) [ concrete_of T ] = is_struct K refl (λ i. (default_repr, is_defined i)) in
+            let fields = owns_its_fields w_type (use_among G B.callees used uses contracts.@W-ownership refl) (arguments_of W) in
+            let starts_at = known_start K it.fields refl refl laid in
+            implementing {environment = nice} src.@F arguments c K found refl
+              λ (a, _) τ t lasts suits. do
+                let instance builtins = G.runtime.builtins
+                let instance calm = entered B t suits
+                let has = use_among G B.callees used uses
+                let source = at_types 0 x.@ALAN x.T
+                let κ = a.ghost.0 0
+                let in_use : τ.lifetime ⊑ κ = ⊑_trans lasts (meet_left κ B.witnesses.during)
+                let m = left_of a.models
+                let slice = first_value a.values
+                have [ "pre" ] [ "arguments", "requires" ] itself
+                have [ "arguments" ] [ "slice" ] (first _)
+                asked ← learn [ "requires" ] (observed_possible _)
+                let is_partial = never_true B.wanted.is_total (implies asked.1.1)
+                let during = B.witnesses.during
+                let family = fact_of @OMRU@.satisfied
+                let at_life : during ⊑ life_given 0 x.@ALAN (lives_in 0 x.T) =
+                    family.1 during (lives_in 0 x.T) (⊑_trans ⊑_static (fact_of @SURER@.satisfied))
+                      (λ _. ⊑_trans (fact_of met.0.satisfied) (fact_of @T_OMRU@.satisfied))
+                let same_life : life_given 0 x.@ALAN (lives_in 0 x.T) ≡ life_in T =
+                    ap (λ b. life_in (x.@ALAN.name (cond b (only_lives 0 (lives_in 0 x.T)) x.T))) (sym family.0) ∙ x.@ALAN.by_lives x.T
+                let field_lasts : during ⊑ life_in T = subst (λ l. during ⊑ l) same_life at_life
+                let instance slices = slices_used G B.callees used uses refl
+                let start = pointer_of (slice_start slice)
+                let count = slice_length slice
+                typed ← typing 0 refl
+                let slice_fields = declared_variants (K.has_types ref_id _ refl) (to_args [ concrete_of T ]) refl
+                rewriting 0 refl (slice_parts slice_fields typed).0
+                let not_null = start_not_null slice_fields typed
+                is ← obtain "slice" (ref_slice_out _ κ T m slice)
+                let floor = bound_floor B 1
+                let len = core.slice-impl-RefSlice-a-T-3-len-contract
+                let len_rows = core.slice-impl-RefSlice-a-T-3-len-rows
+                let lg : len.Generics = record { lifetime-a = []; T = source }
+                _ ←
+                    invoking τ t
+                      (row_declared G len len_rows partial_only lg B.wanted floor floor (has (calls_rows partial_only len len_rows) refl)
+                        (is_partial, same_floor floor) tt (for_ever, tt) (row_for_index tt))
+                      _ [] "field" refl ⊑_static (passed_on B t _ suits) (calls_bounded B 1) itself
+                is_len ← obtain "field" itself
+                rewriting_latest refl is_len
+                let as_ptr = core.slice-impl-RefSlice-a-T-as_ptr-contract
+                let ptr_rows = core.slice-impl-RefSlice-a-T-as_ptr-rows
+                let mg : as_ptr.Generics = record { lifetime-a = []; T = source }
+                _ ←
+                    invoking τ t
+                      (row_declared G as_ptr ptr_rows partial_only mg B.wanted floor floor (has (calls_rows partial_only as_ptr ptr_rows) refl)
+                        (is_partial, same_floor floor) tt (for_ever, (record { satisfied = by_fact field_lasts }, tt)) (row_for_index tt))
+                      _ [] "field" refl ⊑_static (passed_on B t _ suits) (calls_bounded B 1) itself
+                is_start ← obtain "field" itself
+                rewriting_latest refl is_start
+                assigning refl
+                let models = unlisted m
+                let ws = wrap_all T W refl declared fields it laid starts_at models
+                let long : length ws ≡ count = wrapped_length T W refl declared fields it laid starts_at models ∙ is.0.1
+                let fits : start.address + length models * type_size (concrete_of T) < address_space S.declarations.target =
+                    subst (λ n. start.address + n * type_size (concrete_of T) < address_space S.declarations.target) (sym is.0.1) is.1
+                let plain : HasVariants (concrete_of W) false [ [ concrete_of T ] ] = declared_variants declared of_values is_defined
+                update [ "slice", "alive" ] [ "values", "alive" ] (
+                    all_shared T W refl declared fields it laid starts_at τ models start (has_own_tag mir.@W declared refl plain)
+                      plain not_null fits in_use)
+                let parts : AreParts W start (length ws) =
+                    let alike = is_alike laid it in
+                    let D' = S.declarations in
+                    (not_null,
+                      subst (λ k. start.address % k ≡ 0) alike.1 is.3,
+                      subst (λ n. start.address + n * type_size (concrete_of W) < address_space D'.target) (sym long)
+                        (subst (λ k. start.address + count * k < address_space D'.target) alike.0 is.1),
+                      twice_below D'.target.pointer_size (length ws * type_size (concrete_of W))
+                        (subst (λ n. n * type_size (concrete_of W) < address_space D'.target / 2) (sym long)
+                          (subst (λ k. count * k < address_space D'.target / 2) alike.0 is.2)))
+                let f = core.slice-from_raw_parts-contract
+                let yineleme : during ⊑ life_in (x.U-R2rIter.name x.T) =
+                    subst (λ l. during ⊑ l) (ap (λ b. life_in (x.U-R2rIter.name (cond b (only_lives 0 (lives_in 0 x.T)) x.T))) (sym (fact_of @YIN_OMRU@.satisfied).0) ∙ x.U-R2rIter.by_lives x.T)
+                      ((fact_of @YIN_OMRU@.satisfied).1 during (lives_in 0 x.T) (⊑_trans ⊑_static (fact_of @YIN_SURER@.satisfied)) (λ _. ⊑_trans (fact_of met.0.satisfied) (fact_of @T_OMRU@.satisfied)))
+                let outer_lasts : during ⊑ life_in W =
+                    ⊑_append (⊑_trans (fact_of met.0.satisfied) (fact_of @T_OMRU@.satisfied))
+                      (⊑_append (⊑_trans ⊑_static (fact_of @U_OMRU@.satisfied))
+                        (⊑_append field_lasts (⊑_append yineleme @MUHUR(during))))
+                let κ_T : κ ⊑ life_in x.T.name = ⊑_trans asked.1.3.0 (fact_of @T_OMRU@.satisfied)
+                let κ_field : κ ⊑ life_in T =
+                    subst (λ l. κ ⊑ l) same_life
+                      (family.1 κ (lives_in 0 x.T) (⊑_trans ⊑_static (fact_of @SURER@.satisfied)) (λ _. κ_T))
+                let κ_yineleme : κ ⊑ life_in (x.U-R2rIter.name x.T) =
+                    subst (λ l. κ ⊑ l) (ap (λ b. life_in (x.U-R2rIter.name (cond b (only_lives 0 (lives_in 0 x.T)) x.T))) (sym (fact_of @YIN_OMRU@.satisfied).0) ∙ x.U-R2rIter.by_lives x.T)
+                      ((fact_of @YIN_OMRU@.satisfied).1 κ (lives_in 0 x.T) (⊑_trans ⊑_static (fact_of @YIN_SURER@.satisfied)) (λ _. κ_T))
+                let κ_outer : κ ⊑ life_in W =
+                    ⊑_append κ_T (⊑_append (⊑_trans ⊑_static (fact_of @U_OMRU@.satisfied)) (⊑_append κ_field (⊑_append κ_yineleme @MUHUR(κ))))
+                let fg : f.Generics = record { T = @KAYNAK; T-lives = life_in W }
+                v ←
+                    invoking _ _
+                      (the_partial G B during f fg (has (calls_partially f) refl) (implies asked.1.1) (tt, (record { satisfied = by_fact outer_lasts }, (record { satisfied = by_fact ⊑_refl }, tt))))
+                      (record {
+                        ghost = (λ _. κ, record { lower = record { models = ws } });
+                        models = listed [ pointer_model start, number count ];
+                        values = to_values [ ptr start, a_usize count ];
+                      }, tt)
+                      [ "values" ] "slice" refl lasts
+                      (passed_on B t _ suits) (calls_bounded B 1)
+                      (add_emp
+                        ⨾ mono (give parts) itself
+                        ⨾ only_starred
+                            (and_scalar G _ (ptr start) (and_scalar G _ (a_usize count) itself))
+                            λ _. asking_within B.wanted (record { lower = long }) κ_outer)
+                o ← obtain "slice" itself
+                have [ "slice" ] [ "slice", "_", "_" ] itself
+                _ ← obtain "slice" itself
+                typed ← typing_latest refl
+                let (is_slice, _) =
+                    slice_parts (declared_variants (K.has_types ref_id _ refl) (to_args [ concrete_of W ]) refl) typed
+                rewriting_latest refl is_slice
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                assigning refl
+                returning refl
+                leaving [ "slice" ] refl
+                    (choosing _ o.0 (along (own _ o.0) is_slice ⨾ with_plain (λ _. tt)))

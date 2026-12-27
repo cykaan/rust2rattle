@@ -403,6 +403,12 @@ runs them, with no Bazel and no server: it takes seconds on two cores. It needs 
 minutes in 8 GB of RAM. `--kanit --zorla` also tries a crate that has no proved target, and `--yaz` writes the target
 when the proof passes. typenum, serde_core and what depends on them need more memory than that.
 
+`scripts/sarma-kaniti.py <ported crate>` writes the proofs that `rust2rattle kural boylu` leaves open: the casts between
+`&U::ArrayType<T>` and `&Array<T, U>` in hybrid-array, and their slices. It asks the compiler for each function's name and
+the place of each premise, fills the templates in `scripts/sarma/` and checks the result. It needs a compiler with the two
+patches that aren't in rattle-tr's main yet. hybrid-array is proved so for the sizes 0-32,
+and for nine sizes up to 64; all 553 at once need more memory than we have, so it isn't in the registry as proved.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only

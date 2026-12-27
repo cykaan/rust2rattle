@@ -1,0 +1,90 @@
+  pub @F-by_hand : @GIZLIgoals.@F
+  @F-by_hand G B x uses met roams =
+      let used = goals.@F-uses in
+      let K = known_by G B.callees used uses in
+      let T = x.@ALAN.name x.T in
+      let W = @AD in
+      let witness = x.@TANIK in
+      let table = x.U-table in
+      let mine = concrete_of x.T.name in
+      let table_is : PartIs witness 1 table = @TABLO@.satisfied.fact.lower in
+      let takes = @ALIR@.satisfied.fact.lower in
+      let parts = @PARCALAR@.satisfied.fact.lower in
+      let picked : Picked = record nothing_picked { types = λ _. x.T } in
+      let part_is : PartIs (applied table [ mine ]) 3 (concrete_of T) =
+        let h = (parts (in_mir picked) tt).0 in (h.0, h.1 ∙ ap some (x.@ALAN.erases x.T)) in
+      let given : List GivenPart = [
+        record { trail = [ 2, 1 ]; witness = witness; step = to_part 1; part = table; is_part = table_is },
+        record { trail = [ 2, 1, 1, 0 ]; witness = table; step = to_types [ mine ]; part = applied table [ mine ]; is_part = takes [ mine ] },
+        record { trail = [ 2, 1, 1, 0, 3 ]; witness = applied table [ mine ]; step = to_part 3; part = concrete_of T; is_part = part_is }
+      ] in
+      let gives : TypeGives K given [ [ concrete_of T ] ] (concrete_of W) = refl in
+      let D = S.declarations in
+      let limit = D.limits.max_type_depth in
+      let arguments = ((contracts.@F-contract).at_generics D x).generic_args in
+      let raw_table = part_of D limit witness 1 in
+      let raw_applied = bind raw_table (apply_witness [ mine ]) in
+      let raw_field = bind raw_applied λ w. part_of D limit w 3 in
+      let before = λ (a b c : Option Concrete). [
+        some mine, some (concrete_of x.U.name), some witness, some x.T-Drop-witness, some x.U-Drop-witness,
+        some (concrete_of W), some (a_const 0), some (array_of (concrete_of W) 0),
+        a, b, c
+      ] in
+      let c = goal_contract contracts.@F-contract none B x in
+      if_terms_exist {environment = before raw_table raw_applied raw_field} src.@F arguments (row_of c) refl
+        λ each.
+          let front = passes_at is_some 8 (before raw_table raw_applied raw_field) raw_table each refl in
+          let last = passes_at is_some 10 (before raw_table raw_applied raw_field) raw_field each refl in
+          let is_table : raw_table ≡ some table = if_part_found witness 1 table_is front in
+          let is_applied : raw_applied ≡ some (applied table [ mine ]) =
+            ap (λ o. bind o (apply_witness [ mine ])) is_table ∙ takes [ mine ] in
+          let is_field : raw_field ≡ some (concrete_of T) =
+            let step = ap (λ o. bind o λ w. part_of D limit w 3) is_applied in
+            step ∙ if_part_found (applied table [ mine ]) 3 part_is (sym (ap is_some step) ∙ last) in
+          let nice = before (some table) (some (applied table [ mine ])) (some (concrete_of T)) in
+          let env_is : before raw_table raw_applied raw_field ≡ nice = λ i. before (is_table i) (is_applied i) (is_field i) in
+          let found : instantiate D (src.@F).generics arguments ≡ some nice = ap some env_is in
+          if_can_start {environment = nice} src.@F arguments (row_of c) found refl
+            λ can_start.
+            let deep = local_has_layout nice src.@F 2 (concrete_of W) can_start refl in
+            let context : Context = record { declarations = D; environment = nice } in
+            let types = (src.@F).result ∷ local_types src.@F in
+            let test = λ (ty : Ty). is_some (type_layout context ty) in
+            let empty : HasLayout (array_of (concrete_of W) 0) = (is_laid_out (array_of (concrete_of W) 0) (
+              passes_at test (suc 2) types _ (both_true (all is_some nice) (all test types) can_start).1 refl)) in
+            let laid : HasLayout (concrete_of W) = element_layout {count = 0} empty in
+            let variants_are = variants_through K given [ [ concrete_of T ] ] (concrete_of W) gives deep in
+            let of_values = to_args [ mine, concrete_of x.U.name, witness ] in
+            let declared = K.has_types w_type.head.id mir.@W refl in
+            let is_defined : defined_variants mir.@W of_values ≡ some [ [ concrete_of T ] ] =
+              ap (λ o. bind o λ (d : TypeDefinition). defined_variants d of_values) (sym declared) ∙ variants_are in
+            let it : IsStruct (concrete_of W) [ concrete_of T ] = is_struct K refl (λ i. (default_repr, is_defined i)) in
+            let fields = owns_its_fields w_type (use_among G B.callees used uses contracts.@W-ownership refl) (arguments_of W) in
+            let starts_at = known_start K it.fields refl refl laid in
+            implementing {environment = nice} src.@F arguments c K found refl
+              λ (a, _) τ t lasts suits. do
+                let instance builtins = G.runtime.builtins
+                let instance calm = entered B t suits
+                let has = use_among G B.callees used uses
+                let source = at_types 0 x.@ALAN x.T
+                let κ = a.ghost.0 0
+                let in_use : τ.lifetime ⊑ κ = ⊑_trans lasts (meet_left κ B.witnesses.during)
+                let m = left_of a.models
+                let v = first_value a.values
+                have [ "pre" ] [ "arguments", "requires" ] itself
+                have [ "arguments" ] [ "item" ] (first _)
+                asked ← learn [ "requires" ] (observed_possible _)
+                naming_pointer 0 refl as_raw
+                typed ← typing 0 refl
+                have [ "item" ] [ "shared" ] (ref_out κ T m v)
+                let plain : HasVariants (concrete_of W) false [ [ concrete_of T ] ] = declared_variants declared of_values is_defined
+                update [ "shared", "alive" ] [ "all" ] (
+                    sized_wrapped T W refl declared fields it laid starts_at τ m v (has_own_tag mir.@W declared refl plain) plain typed in_use)
+                places ← obtain "all" itself
+                have [ "all" ] [ "shared", "alive" ] itself
+                addressing refl places.0
+                assigning refl
+                addressing refl places.1
+                returning refl
+                leaving [ "shared" ] refl
+                    (choosing _ (variant 0 [ m ]) (ref_in κ W (variant 0 [ m ]) (ptr (pointer_of v)) ⨾ with_plain (λ _. tt)))

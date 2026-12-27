@@ -32,6 +32,7 @@ mod bicim;
 mod birkez;
 mod bol;
 mod bosyer;
+mod boylu;
 mod cyuz;
 mod denetimli;
 mod dilim;
@@ -64,6 +65,7 @@ mod kutu;
 mod makro;
 mod metin;
 mod metinsi;
+mod muhur;
 mod olu;
 mod parca;
 mod port;
@@ -277,6 +279,8 @@ fn main() {
             "uzunmetin" => metin::split_long(&root),
             "tipsayi" => tipsayi::run(&root),
             "aile" => aile::run(&root),
+            "boylu" => boylu::run(&root),
+            "muhur" => muhur::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

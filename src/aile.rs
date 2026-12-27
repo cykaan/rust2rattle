@@ -11,7 +11,7 @@ use crate::uyum::off_in_rattle;
 use syn::spanned::Spanned;
 
 const OFF: &str = "#[cfg(not(feature = \"rattle\"))]";
-const ON: &str = "#[cfg(feature = \"rattle\")]";
+pub(crate) const ON: &str = "#[cfg(feature = \"rattle\")]";
 
 /// `type ArrayType<T>` ve trait'i.
 struct Family {
@@ -64,7 +64,7 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
 }
 
 /// Bir öğenin Rust'ta kalan aslı ve Rattle ikizi. Zaten yalnız Rattle'da olan öğe yerinde değişir.
-fn twin(text: &str, attrs: &[syn::Attribute], span: proc_macro2::Span, new: String, out: &mut Vec<Edit>) {
+pub(crate) fn twin(text: &str, attrs: &[syn::Attribute], span: proc_macro2::Span, new: String, out: &mut Vec<Edit>) {
     let (at, end) = (start_of(attrs, span), span.byte_range().end);
     if attrs.iter().any(|a| toks(a).replace(' ', "") == ON.replace(' ', "")) {
         out.push((at..end, new));
@@ -77,7 +77,7 @@ fn twin(text: &str, attrs: &[syn::Attribute], span: proc_macro2::Span, new: Stri
 }
 
 /// `at`'ten başlayan parçada, dosyadaki yerleriyle verilen değişiklikler.
-fn within(text: &str, r: std::ops::Range<usize>, edits: Vec<Edit>) -> String {
+pub(crate) fn within(text: &str, r: std::ops::Range<usize>, edits: Vec<Edit>) -> String {
     apply(&text[r.clone()], edits.into_iter().map(|(x, n)| (x.start - r.start..x.end - r.start, n)).collect())
 }
 

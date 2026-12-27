@@ -271,6 +271,13 @@ dosyayı okur. Başka sabitte, desende ya da `use` ile geçen sabite dokunulmaz.
 **Testler de kanıtlanır.** Bazel `.kanitli`yi derlerken `.kanitli.tests`i de kanıtlar. `yerel-rattle.py --kanit --kuru` testleri
 de derler, `--kanit --testli` yalnız onları kanıtlar.
 
+**Boyu tipte duran dizi (`src/boylu.rs`, `src/muhur.rs`, `scripts/sarma-kaniti.py`).** hybrid-array'in bellek düzenine güvenen
+27 gövdesi Rattle'da trait'in kendi işlevlerinden geçer (`kural boylu`); Rust kodu olduğu gibi kalır. Alanı saran ve açan altı
+dönüşümün kanıtını `sarma-kaniti.py` yazar: işlev adlarını ve koşulların yerini derleyiciye sorar, `scripts/sarma/`
+kalıplarını doldurur, sonucu denetler. `kural muhur`, içi boş mühür trait'inin (typenum `Sealed`) iç içe sayılarda her
+basamakta ikiye katlanan ispatını tek kola indirir. 0-32 arası boylar ve 64'e kadar dokuz boy kanıtlandı; 553 boyun hepsi
+birden belleğe sığmıyor.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`
