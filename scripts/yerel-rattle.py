@@ -21,6 +21,7 @@ ap.add_argument('--otomatik', action='store_true', help='`--kanit` ile: proofs/ 
 ap.add_argument('--yaz', action='store_true', help='`--kanit --zorla` ile: geçerse kanıt hedefini BUILD.bazel`e yazar')
 ap.add_argument('--parca', help='`--kanit` ile, bellek yetmeyince: adı şöyle başlayan işlevler (a,b,c; modül adı olur) ayrı ayrı denenir; teorem yazılmaz')
 ap.add_argument('--testli', action='store_true', help='`--kanit` ile: testleriyle derlenmiş hâli de kanıtlanır (bazel`in `.kanitli.tests``i; resmî hedef bunu ister). `--yaz` bunu hep yapar')
+ap.add_argument('--dogrudan', action='store_true', help='`--kanit` ile: Bazel gibi yalnız doğrudan bağımlılıkların sözleşme ve arayüzleri verilir (dolaylı bağımlılık hatalarını gösterir)')
 ap.add_argument('--yalniz-test', action='store_true', help='`--kanit` ile: yalnız testli hâlin teoremi (asıl teorem daha önce geçtiyse)')
 ap.add_argument('--test-ele', action='store_true', help='Rattle`da derlenmeyen testleri (derleyicinin gösterdiği yerlerden) yalnız Rattle`da kapatır; test dışındaki hataya dokunmaz')
 ap.add_argument('--cikar', default='', help='`--zorla` ile: kanıt hedefinde kapanacak seçenekler ve aynı adlı bağımlılıklar (ör. serde)')
@@ -216,6 +217,7 @@ def testler(kw, d, b):
 K = os.path.join(A.derleyici, 'kanit')
 def kanit_adimi(adim, kw, d, b, alt_soz, cikti, ek):
     m = open(f'{K}/secenekler').read().split('\n')
+    if A.dogrudan: b = [x for x in b if x.startswith(STD) or x in dogrudan(kw, d)]
     os.makedirs(os.path.dirname(cikti), exist_ok=True)
     w = [*kosul(kw, d), '--threads', os.environ.get('KOL', '2'), '--output', cikti, *m, '--checked-logic', f'{K}/mantik', *(['--max-type-depth', str(kw['needs_type_depth'])] if kw.get('needs_type_depth') else [])]
     if adim != 'typing': w += [*secenek(b), *[y for x in alt_soz for y in ('--contracts', x)], *ek, '--untracked', kw['root']]
@@ -240,8 +242,10 @@ def sozlesme(o):
         if k: print(f"{kw['name']}: sözleşme DÜŞTÜ (çıkış {k})"); yaz(m); sys.exit(2)
         open(c + '.tamam', 'w')
     return c
+def dogrudan(kw, d): return {arayuz(y, d) for y in kw.get('deps', [])}
 def altlar(kw, d):
-    return [f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in bagimliliklar(kw, d) if not x.startswith(STD)]  # dolaylılar da
+    hepsi = [(x, sozlesme(x)) for x in bagimliliklar(kw, d) if not x.startswith(STD)]  # dolaylılar da
+    return [f'{K}/{n}.contracts' for n in STDSIRA] + [c for x, c in hepsi if not A.dogrudan or x in dogrudan(kw, d)]
 def otomatik():
     if not A.otomatik: return []
     y = os.path.join(GECICI, 'Lib.antt'); open(y, 'w').write('pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic\n')
