@@ -278,6 +278,10 @@ kalıplarını doldurur, sonucu denetler. `kural muhur`, içi boş mühür trait
 basamakta ikiye katlanan ispatını tek kola indirir. 0-32 arası boylar ve 64'e kadar dokuz boy kanıtlandı; 553 boyun hepsi
 birden belleğe sığmıyor.
 
+**İlk değersiz bayt tamponu (`src/tampon.rs`, `kural tampon`).** block-buffer'ın `MaybeUninit<Array<u8, BS>>` tamponu Rattle'da
+sıfırla başlar; tamponun başından sayılan ham işaretçiler dilim olur. `ArraySize`'a bağlı genel yöntemlerin gövdeleri sıradan
+ilişkili tipli bir ara trait'e geçer. Rust kodu aynen kalır; tanınmayan bir ham işlem varsa crate'e dokunulmaz.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`

@@ -81,6 +81,7 @@ mod sozdizim;
 mod surec;
 mod surum;
 mod tablo;
+mod tampon;
 mod tarayici;
 mod tipsayi;
 mod tipyaz;
@@ -283,6 +284,7 @@ fn main() {
             "aile" => aile::run(&root),
             "boylu" => boylu::run(&root),
             "muhur" => muhur::run(&root),
+            "tampon" => tampon::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

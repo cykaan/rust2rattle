@@ -49,11 +49,12 @@ def hedefler(d):
     exec(open(os.path.join(d, 'BUILD.bazel')).read(), G(glob=lambda *a, **k: [], load=lambda *a: None, package=lambda **k: None, True_=True))
     kws = [kw for k, kw in out if k == 'rattle_library']
     if A.zorla and kws and not any(k['name'].endswith('.kanitli') for k in kws):
-        kw = dict(kws[0]); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', [])); cik = [x for x in A.cikar.split(',') if x] + kanitta_kapali(d)
-        f = [x for x in f if x not in cik]; kw['deps'] = [x for x in kw.get('deps', []) if x.startswith('@rattle//') or x.rsplit('/', 1)[-1].split(':')[0] not in cik]
-        if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
-        kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]
-        kws.append(kw)
+        for ilk in list(kws):  # aynı kaynak iki adla da derlenebilir (crypto-common'ın `common`'ı)
+            kw = dict(ilk); kw['name'] += '.kanitli'; f = list(kw.get('crate_features', [])); cik = [x for x in A.cikar.split(',') if x] + kanitta_kapali(d)
+            f = [x for x in f if x not in cik]; kw['deps'] = [x for x in kw.get('deps', []) if x.startswith('@rattle//') or x.rsplit('/', 1)[-1].split(':')[0] not in cik]
+            if re.search(r'(?m)^r2r_kanit\b', open(os.path.join(d, 'Cargo.toml')).read()): f.append('r2r_kanit')
+            kw['crate_features'] = f; kw['deps'] = [x if x.startswith('@rattle//') or x.endswith('.kanitli') else (x if ':' in x else x + ':' + x.rsplit('/', 1)[-1]) + '.kanitli' for x in kw.get('deps', [])]
+            kws.append(kw)
     # Bazel, kanıtlı kütüphanenin yanında onu bir de testleriyle kanıtlar.
     kws += [dict(k, name=k['name'] + '.tests', testli=True) for k in kws if k['name'].endswith('.kanitli')]
     return kws
