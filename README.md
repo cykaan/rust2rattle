@@ -409,6 +409,10 @@ the place of each premise, fills the templates in `scripts/sarma/` and checks th
 patches that aren't in rattle-tr's main yet. hybrid-array is proved so for the sizes 0-32,
 and for nine sizes up to 64; all 553 at once need more memory than we have, so it isn't in the registry as proved.
 
+`rust2rattle kural tampon` turns block-buffer's uninitialized byte buffer into slices in Rattle. On those sizes block-buffer
+is proved as the tool writes it, digest with no change, and crypto-common after one type alias is spelled out by hand (a
+compiler bug, reported). sha2's compression functions are proved; the whole crate waits for the compiler's memory use.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only

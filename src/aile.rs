@@ -181,7 +181,7 @@ fn values(text: &str, tokens: proc_macro2::TokenStream, families: &[Family], out
 }
 
 /// `text`, `from` adı yerine `to` ile.
-fn renamed(text: &str, from: &str, to: &str) -> String {
+pub(crate) fn renamed(text: &str, from: &str, to: &str) -> String {
     fn walk(ts: proc_macro2::TokenStream, from: &str, to: &str, out: &mut Vec<Edit>) {
         for x in ts {
             match x {
@@ -308,7 +308,7 @@ fn iterators(text: &str, families: &[Family]) -> Vec<Edit> {
 }
 
 /// Adı verilmemiş ömürlere `'r2r` yazar.
-fn with_lifetime(text: &str, r: std::ops::Range<usize>) -> Option<String> {
+pub(crate) fn with_lifetime(text: &str, r: std::ops::Range<usize>) -> Option<String> {
     let s = &text[r];
     (!s.contains('\'')).then(|| s.replace('&', "&'r2r "))
 }
