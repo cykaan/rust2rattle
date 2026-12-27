@@ -1460,6 +1460,10 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
     collect_rs(&dir.join("src"), &mut files);
     for f in &files {
         let Ok(text) = fs::read_to_string(f) else { continue };
+        // Bu işlev her kural denemesinde çağrılır: aranan koşul metinde yoksa dosya ayrıştırılmaz.
+        if !text.contains("target_arch") {
+            continue;
+        }
         let Ok(file) = syn::parse_file(&text) else { continue };
         let here = f.parent().unwrap_or(Path::new("."));
         let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
@@ -1503,6 +1507,9 @@ pub(crate) fn arch_only_features(dir: &Path) -> HashSet<String> {
         }
     }
     out.remove("rattle");
+    if out.is_empty() {
+        return out;
+    }
     // Özelliğin başka bir kullanımı (`target_arch`'sız bir koşulda) varsa yalnız komut açmıyordur (chacha20'nin
     // `rng`'si AVX2 modülünü de açar ama asıl işi başka).
     // Kabuk dosyaları öznitelikleri boşluklu yazar (`# [cfg (..`); aynı biçime getirilir.

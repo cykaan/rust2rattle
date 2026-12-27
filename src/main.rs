@@ -13,9 +13,11 @@
 //! `rust2rattle kopru <kabuk.rs>`: kabuğun arayüzünden Rattle köprüsünü (Rust tarafı, `kopru.rt`, Rattle tarafı) üretir.
 //! `rust2rattle uyum --rattle <rattle-deposu> <proje-klasörü>`: Rattle'ın Rust lehçesinde takılacak yerleri işaretler.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use syn::visit::{self, Visit};
 
 mod acici;
@@ -704,6 +706,27 @@ fn rust_files(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathBuf>)
     }
 }
 
+/// Dosyanın en üst düzeyindeki modülleri ve makro çağrıları; ayrıştırılamıyorsa `None`. Aynı dosya her kural denemesinde
+/// yeniden sorulur: metni değişmedikçe eski yanıt verilir, ikisinden de olmayan dosya hiç ayrıştırılmaz.
+fn module_items(f: &Path) -> Option<Rc<Vec<syn::Item>>> {
+    type Known = HashMap<PathBuf, (String, Option<Rc<Vec<syn::Item>>>)>;
+    thread_local!(static KNOWN: RefCell<Known> = RefCell::default());
+    let text = fs::read_to_string(f).ok()?;
+    if !text.contains("mod") && !text.contains("cfg_select") {
+        return None;
+    }
+    KNOWN.with_borrow_mut(|known| {
+        if let Some((old, items)) = known.get(f)
+            && *old == text
+        {
+            return items.clone();
+        }
+        let items = syn::parse_file(&text).ok().map(|file| Rc::new(file.items.into_iter().filter(|i| matches!(i, syn::Item::Mod(_) | syn::Item::Macro(_))).collect()));
+        known.insert(f.to_path_buf(), (text, items.clone()));
+        items
+    })
+}
+
 /// Kapalı özellik altındaki `mod x;` bildirimlerinin dosya/dizin yolları. `cfg` içinde `feature = "X"`,
 /// `all`, `any`, `not` değerlendirilir (`rattle` açık sayılır); başka bir koşul (`unix` gibi) bilinmez sayılır ve
 /// modül kapatılmaz. `#[path = "imp_pl.rs"]` ile verilen dosya adı izlenir (once_cell'in `parking_lot` kolu).
@@ -712,14 +735,13 @@ fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
     let mut off = vec![];
     let mut edges: Vec<(PathBuf, Vec<PathBuf>, bool)> = vec![];
     for f in files {
-        let Ok(text) = fs::read_to_string(f) else { continue };
-        let Ok(file) = syn::parse_file(&text) else { continue };
+        let Some(items) = module_items(f) else { continue };
         let dir = f.parent().unwrap_or(Path::new("."));
         let stem = f.file_stem().and_then(|x| x.to_str()).unwrap_or("");
         let base = if matches!(stem, "lib" | "main" | "mod") { dir.to_path_buf() } else { dir.join(stem) };
         // `cfg_select! { koşul => { .. } .. _ => { .. } }`: Rattle'da yalnız ilk doğru kol var; diğer kolların
         // dosya modülleri kapalı (parking_lot_core'un `windows/mod.rs`'i). Önce bilinmeyen koşul gelirse dokunulmaz.
-        for item in &file.items {
+        for item in items.iter() {
             if let syn::Item::Macro(mac) = item
                 && mac.mac.path.segments.last().is_some_and(|s| s.ident == "cfg_select")
                 && let Some(arms) = select_arms(&mac.mac.tokens)
@@ -755,7 +777,7 @@ fn disabled_modules(crate_dir: &Path, files: &[PathBuf]) -> Vec<PathBuf> {
                 }
             }
         }
-        for item in &file.items {
+        for item in items.iter() {
             let syn::Item::Mod(m) = item else { continue };
             if m.content.is_some() {
                 continue;
