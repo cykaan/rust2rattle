@@ -1,6 +1,7 @@
 //! Tip alan ilişkili tipler (hybrid-array: `type ArrayType<T>: IntoIterator<Item = T> + From<Array<T, Self>> + ..`).
 //! Rattle'ın kanıtı böyle bir tipin sınırında açık kalan ilişkili tip, trait'in kendisine dönen tip ya da eşitlik kabul
-//! etmez. Bu sınırlar Rattle'da kalkar; yineleme trait'in ayrı bir tipi ve işleviyle yapılır. Sınırı böyle bir trait
+//! etmez; `AsRef<[T]>` gibi sade bir sınırı da, trait'i boyu belli bir tiple çağıran yerde kanıtlayamaz. Bu sınırlar
+//! Rattle'da kalkar; yineleme ve dilime dönüş (`self.0.as_ref()`) trait'in kendi işlevleriyle yapılır. Sınırı böyle bir trait
 //! olan genel yöntem de (`fn as_hybrid_array<U: ArraySize>`) sıradan ilişkili tipli bir ara trait'ten geçer.
 
 use crate::dilim::{Texts, items_deep};
@@ -16,7 +17,11 @@ const ON: &str = "#[cfg(feature = \"rattle\")]";
 struct Family {
     of: String,
     ty: String,
+    param: String,
     iterates: bool,
+    /// `AsRef<X>` ve `AsMut<X>`'teki `X`'ler.
+    reads: Option<String>,
+    writes: Option<String>,
 }
 
 pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
@@ -38,6 +43,8 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
             *t = apply(t, edits);
             let edits = iterators(t, &families);
             *t = apply(t, edits);
+            let edits = conversions(t, &families);
+            *t = apply(t, edits);
         }
         let impls: Vec<String> = texts.iter().map(|(_, t)| t.clone()).collect();
         let mut n = 0;
@@ -57,13 +64,15 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
 }
 
 /// Bir öğenin Rust'ta kalan aslı ve Rattle ikizi. Zaten yalnız Rattle'da olan öğe yerinde değişir.
-fn twin(attrs: &[syn::Attribute], span: proc_macro2::Span, new: String, out: &mut Vec<Edit>) {
+fn twin(text: &str, attrs: &[syn::Attribute], span: proc_macro2::Span, new: String, out: &mut Vec<Edit>) {
     let (at, end) = (start_of(attrs, span), span.byte_range().end);
     if attrs.iter().any(|a| toks(a).replace(' ', "") == ON.replace(' ', "")) {
         out.push((at..end, new));
     } else {
-        out.push((at..at, format!("{OFF}\n")));
-        out.push((end..end, format!("\n\n{ON}\n{new}")));
+        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+        let pad = if line.trim().is_empty() { line } else { "" };
+        out.push((at..at, format!("{OFF}\n{pad}")));
+        out.push((end..end, format!("\n\n{pad}{ON}\n{pad}{new}")));
     }
 }
 
@@ -72,12 +81,23 @@ fn within(text: &str, r: std::ops::Range<usize>, edits: Vec<Edit>) -> String {
     apply(&text[r.clone()], edits.into_iter().map(|(x, n)| (x.start - r.start..x.end - r.start, n)).collect())
 }
 
-/// Sınır Rattle'ın kanıtında olduğu gibi kalabilir mi.
+/// Sınır Rattle'ın kanıtında olduğu gibi kalabilir mi (`Copy`, `Debug`, `'static`).
 fn is_plain(b: &syn::TypeParamBound) -> bool {
     let syn::TypeParamBound::Trait(t) = b else { return true };
-    let name = t.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-    let s = toks(b);
-    !matches!(name.as_str(), "Index" | "IndexMut" | "IntoIterator" | "Deref" | "DerefMut") && !s.contains('=') && !crate::soyut::words(&s).any(|w| w == "Self")
+    t.path.segments.last().is_none_or(|s| {
+        let named = ["IntoIterator", "Iterator", "Deref", "DerefMut", "AsRef", "AsMut"].iter().any(|n| s.ident == n);
+        s.arguments.is_empty() && !named
+    })
+}
+
+/// `AsRef<X>` sınırının `X`'i.
+fn target(text: &str, bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>, name: &str) -> Option<String> {
+    bounds.iter().find_map(|b| {
+        let syn::TypeParamBound::Trait(b) = b else { return None };
+        let last = b.path.segments.last().filter(|s| s.ident == name)?;
+        let syn::PathArguments::AngleBracketed(a) = &last.arguments else { return None };
+        Some(text[a.args.span().byte_range()].to_string())
+    })
 }
 
 fn traits(text: &str, families: &mut Vec<Family>) -> Vec<Edit> {
@@ -111,10 +131,17 @@ fn traits(text: &str, families: &mut Vec<Family>) -> Vec<Edit> {
                 "\n    #[doc(hidden)]\n    type R2rIter<{p}>: Iterator<Item = {item}>;\n    #[doc(hidden)]\n    fn r2r_into_iter<{p}>(all: Self::{name}<{p}>) -> Self::R2rIter<{p}>;"
             );
         }
+        let (reads, writes) = (target(text, &ty.bounds, "AsRef"), target(text, &ty.bounds, "AsMut"));
+        if let Some(x) = &reads {
+            new += &format!("\n    #[doc(hidden)]\n    fn r2r_as_ref<{p}>(all: &Self::{name}<{p}>) -> &{x};");
+        }
+        if let Some(x) = &writes {
+            new += &format!("\n    #[doc(hidden)]\n    fn r2r_as_mut<{p}>(all: &mut Self::{name}<{p}>) -> &mut {x};");
+        }
         let whole = start_of(&tr.attrs, tr.span())..tr.span().byte_range().end;
         let at = ty.type_token.span().byte_range().start..ty.span().byte_range().end;
-        twin(&tr.attrs, tr.span(), within(text, whole, vec![(at, new)]), &mut out);
-        families.push(Family { of: tr.ident.to_string(), ty: name, iterates: item.is_some() });
+        twin(text, &tr.attrs, tr.span(), within(text, whole, vec![(at, new)]), &mut out);
+        families.push(Family { of: tr.ident.to_string(), ty: name, param: p.to_string(), iterates: item.is_some(), reads, writes });
     }
     out
 }
@@ -128,19 +155,108 @@ fn values(text: &str, tokens: proc_macro2::TokenStream, families: &[Family], out
         if let TokenTree::Group(g) = x {
             values(text, g.stream(), families, out);
         }
-        if !(is(i, "type") && families.iter().any(|f| f.iterates && is(i + 1, &f.ty)) && is(i + 2, "<") && is(i + 4, ">") && is(i + 5, "=")) {
+        if !(is(i, "type") && is(i + 2, "<") && is(i + 4, ">") && is(i + 5, "=")) {
             continue;
         }
+        let Some(f) = families.iter().find(|f| is(i + 1, &f.ty)) else { continue };
         let Some(end) = (i + 6..t.len()).find(|j| is(*j, ";")) else { continue };
         let (p, v) = (&t[i + 3], &text[t[i + 6].span().byte_range().start..t[end - 1].span().byte_range().end]);
         let at = t[end].span().byte_range().end;
-        out.push((
-            at..at,
-            format!(
-                "\n    {ON}\n    type R2rIter<{p}> = <{v} as IntoIterator>::IntoIter;\n    {ON}\n    fn r2r_into_iter<{p}>(all: {v}) -> <{v} as IntoIterator>::IntoIter {{\n        IntoIterator::into_iter(all)\n    }}"
-            ),
-        ));
+        let mut new = String::new();
+        if f.iterates {
+            new += &format!(
+                "\n    {ON}\n    type R2rIter<{p}> = <{v} as IntoIterator>::IntoIter;\n    {ON}\n    #[inline]\n    fn r2r_into_iter<{p}>(all: {v}) -> <{v} as IntoIterator>::IntoIter {{\n        IntoIterator::into_iter(all)\n    }}"
+            );
+        }
+        // Trait'in parametresi impl'de başka adla olabilir.
+        let here = |x: &str| renamed(x, &f.param, &p.to_string());
+        if let Some(x) = &f.reads {
+            new += &format!("\n    {ON}\n    #[inline]\n    fn r2r_as_ref<{p}>(all: &{v}) -> &{} {{\n        all\n    }}", here(x));
+        }
+        if let Some(x) = &f.writes {
+            new += &format!("\n    {ON}\n    #[inline]\n    fn r2r_as_mut<{p}>(all: &mut {v}) -> &mut {} {{\n        all\n    }}", here(x));
+        }
+        out.push((at..at, new));
     }
+}
+
+/// `text`, `from` adı yerine `to` ile.
+fn renamed(text: &str, from: &str, to: &str) -> String {
+    fn walk(ts: proc_macro2::TokenStream, from: &str, to: &str, out: &mut Vec<Edit>) {
+        for x in ts {
+            match x {
+                proc_macro2::TokenTree::Group(g) => walk(g.stream(), from, to, out),
+                proc_macro2::TokenTree::Ident(i) if i == from => out.push((i.span().byte_range(), to.into())),
+                _ => {}
+            }
+        }
+    }
+    let mut edits = vec![];
+    if let Ok(t) = text.parse() {
+        walk(t, from, to, &mut edits);
+    }
+    apply(text, edits)
+}
+
+/// Genel impl'lerdeki `self.0.as_ref()`: sınır kalktığı için `U::r2r_as_ref(&self.0)`.
+fn conversions(text: &str, families: &[Family]) -> Vec<Edit> {
+    struct V<'a>(&'a str, &'a str, &'a Family, Vec<Edit>);
+    impl<'ast> syn::visit::Visit<'ast> for V<'_> {
+        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
+            let first = matches!(&*m.receiver, syn::Expr::Field(f) if matches!(&f.member, syn::Member::Unnamed(i) if i.index == 0));
+            let (reads, writes) = (m.method == "as_ref" && self.2.reads.is_some(), m.method == "as_mut" && self.2.writes.is_some());
+            if first && m.args.is_empty() && (reads || writes) {
+                let (receiver, sign) = (&self.0[m.receiver.span().byte_range()], if reads { "&" } else { "&mut " });
+                self.3.push((m.span().byte_range(), format!("{}::r2r_{}({sign}{receiver})", self.1, m.method)));
+            } else {
+                syn::visit::visit_expr_method_call(self, m);
+            }
+        }
+    }
+    let Ok(ast) = syn::parse_file(text) else { return vec![] };
+    let mut items = vec![];
+    items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        let syn::Item::Impl(im) = i else { continue };
+        if off_in_rattle(&im.attrs) {
+            continue;
+        }
+        // Tipin, trait'in sınırını taşıyan parametresi.
+        let bounded = |bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>| {
+            families.iter().find(|f| bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(b) if b.path.segments.last().is_some_and(|s| s.ident == f.of))))
+        };
+        let mut found: Vec<(String, &Family)> = im.generics.type_params().filter_map(|p| Some((p.ident.to_string(), bounded(&p.bounds)?))).collect();
+        for w in im.generics.where_clause.iter().flat_map(|w| &w.predicates) {
+            if let syn::WherePredicate::Type(t) = w
+                && let Some(f) = bounded(&t.bounds)
+            {
+                found.push((toks(&t.bounded_ty), f));
+            }
+        }
+        let own = toks(&im.self_ty);
+        found.retain(|(u, _)| own.contains(&format!(", {u} ")));
+        let [(u, f)] = &found[..] else { continue };
+        for x in &im.items {
+            let syn::ImplItem::Fn(g) = x else { continue };
+            if off_in_rattle(&g.attrs) {
+                continue;
+            }
+            let mut v = V(text, u, f, vec![]);
+            syn::visit::Visit::visit_block(&mut v, &g.block);
+            if v.3.is_empty() {
+                continue;
+            }
+            // Öğenin kendisi ya da işlev yalnız Rattle'daysa yerinde.
+            if im.attrs.iter().chain(&g.attrs).any(|a| toks(a).replace(' ', "") == ON.replace(' ', "")) {
+                out.extend(v.3);
+            } else {
+                let whole = start_of(&g.attrs, g.span())..g.span().byte_range().end;
+                twin(text, &g.attrs, g.span(), within(text, whole, v.3), &mut out);
+            }
+        }
+    }
+    out
 }
 
 /// `type IntoIter = <U::ArrayType<T> as IntoIterator>::IntoIter;` yazan impl'ler.
@@ -186,7 +302,7 @@ fn iterators(text: &str, families: &[Family]) -> Vec<Edit> {
                 "\n\n/// rust2rattle: yineleyicinin sarmalayıcısı.\n{ON}\npub struct R2rIntoIter<{t}, {u}: {of}>({u}::R2rIter<{t}>);\n\n{ON}\nimpl<{t}, {u}: {of}> Iterator for R2rIntoIter<{t}, {u}> {{\n    type Item = {t};\n\n    #[inline]\n    fn next(&mut self) -> Option<{t}> {{\n        self.0.next()\n    }}\n\n    #[inline]\n    fn size_hint(&self) -> (usize, Option<usize>) {{\n        self.0.size_hint()\n    }}\n}}"
             );
         }
-        twin(&im.attrs, im.span(), new, &mut out);
+        twin(text, &im.attrs, im.span(), new, &mut out);
     }
     out
 }
@@ -195,24 +311,6 @@ fn iterators(text: &str, families: &[Family]) -> Vec<Edit> {
 fn with_lifetime(text: &str, r: std::ops::Range<usize>) -> Option<String> {
     let s = &text[r];
     (!s.contains('\'')).then(|| s.replace('&', "&'r2r "))
-}
-
-/// Gövde `self` yerine `all` ile.
-fn without_self(body: &str) -> String {
-    fn walk(ts: proc_macro2::TokenStream, out: &mut Vec<Edit>) {
-        for x in ts {
-            match x {
-                proc_macro2::TokenTree::Group(g) => walk(g.stream(), out),
-                proc_macro2::TokenTree::Ident(i) if i == "self" => out.push((i.span().byte_range(), "all".into())),
-                _ => {}
-            }
-        }
-    }
-    let mut edits = vec![];
-    if let Ok(t) = body.parse() {
-        walk(t, &mut edits);
-    }
-    apply(body, edits)
 }
 
 /// `trait SliceExt<T> { fn as_hybrid_array<U: ArraySize>(&self) -> Option<&Array<T, U>>; .. }` ve tek impl'i, aynı dosyada.
@@ -276,7 +374,7 @@ fn extension(text: &str, tr: &syn::ItemTrait, im: &syn::ItemImpl, families: &[Fa
         let mut h = Holds(&u.ident, vec![]);
         syn::visit::Visit::visit_type(&mut h, ret);
         let [held] = h.1[..] else { return None };
-        let held_text = toks(held).replace(&format!(" {} ", u.ident), " R2rU ");
+        let held_text = renamed(&text[held.span().byte_range()], &u.ident.to_string(), "R2rU");
         if wrapper.get_or_insert_with(|| held_text.clone()) != &held_text || bound.get_or_insert_with(|| b.clone()) != &b {
             return None;
         }
@@ -288,11 +386,11 @@ fn extension(text: &str, tr: &syn::ItemTrait, im: &syn::ItemImpl, families: &[Fa
         let (m, u) = (&f.sig.ident, &u.ident);
         let body = im.items.iter().find_map(|x| if let syn::ImplItem::Fn(g) = x { (g.sig.ident == *m).then_some(&g.block) } else { None })?;
         let body = &text[body.span().byte_range()];
-        let body = without_self(body);
+        let body = renamed(body, "self", "all");
         let mutable = if r.mutability.is_some() { "mut " } else { "" };
         let docs: String = f.attrs.iter().map(|a| format!("    {}\n", &text[a.span().byte_range()])).collect();
         declared += &format!("    fn {m}(all: &'r2r {mutable}{own}) -> {};\n", with("Self::Out")?);
-        given += &format!("    fn {m}(all: &'r2r {mutable}{own}) -> {} {body}\n", with(&toks(held).replace(&format!(" {u} "), " R2rU "))?);
+        given += &format!("    fn {m}(all: &'r2r {mutable}{own}) -> {} {body}\n", with(&held_text)?);
         let head = format!("fn {m}<'r2r, {u}: {name}<'r2r, {t}>>(&'r2r {mutable}self) -> {}\n    where\n        {t}: 'r2r", with(&format!("{u}::Out"))?);
         in_trait += &format!("{docs}    {head};\n");
         in_impl += &format!("    {head}\n    {{\n        {u}::{m}(self)\n    }}\n");
@@ -302,6 +400,7 @@ fn extension(text: &str, tr: &syn::ItemTrait, im: &syn::ItemImpl, families: &[Fa
     let docs: String = tr.attrs.iter().filter(|a| a.path().is_ident("doc")).map(|a| format!("{}\n", &text[a.span().byte_range()])).collect();
     let (id, mut out) = (&tr.ident, vec![]);
     twin(
+        text,
         &tr.attrs,
         tr.span(),
         format!(
@@ -309,7 +408,7 @@ fn extension(text: &str, tr: &syn::ItemTrait, im: &syn::ItemImpl, families: &[Fa
         ),
         &mut out,
     );
-    twin(&im.attrs, im.span(), format!("impl<{t}> {id}<{t}> for {own} {{\n{in_impl}}}"), &mut out);
+    twin(text, &im.attrs, im.span(), format!("impl<{t}> {id}<{t}> for {own} {{\n{in_impl}}}"), &mut out);
     Some(out)
 }
 
@@ -319,13 +418,17 @@ mod tests {
 
     const SIZES: &str = "pub unsafe trait Size: Num {
     /// Dizi.
-    type Arr<T>: AssocSize<Size = Self> + AsRef<[T]> + From<Array<T, Self>> + Index<usize> + IntoIterator<Item = T>;
+    type Arr<T>: AssocSize<Size = Self> + Copy + AsRef<[T]> + From<Array<T, Self>> + Index<usize> + IntoIterator<Item = T>;
 }
-macro_rules! sizes { ($($n:expr => $t:ident),*) => { $(unsafe impl Size for $t { type Arr<T> = [T; $n]; })* } }
+macro_rules! sizes { ($($n:expr => $t:ident),*) => { $(unsafe impl Size for $t { type Arr<X> = [X; $n]; })* } }
 impl<T, U> IntoIterator for Array<T, U> where U: Size {
     type Item = T;
     type IntoIter = <U::Arr<T> as IntoIterator>::IntoIter;
     fn into_iter(self) -> Self::IntoIter { self.0.into_iter() }
+}
+impl<T, U: Size> Array<T, U> {
+    /// Dilim.
+    pub fn read(&self, o: &[Self]) -> &[T] { o[0].0.as_ref(); self.0.as_ref() }
 }
 pub trait SliceExt<T>: Sealed {
     /// Dizi ya da hiç.
@@ -345,6 +448,7 @@ impl<T> SliceExt<T> for [T] {
         values(&t, t.parse().unwrap(), &families, &mut edits);
         t = apply(&t, edits);
         t = apply(&t, iterators(&t, &families));
+        t = apply(&t, conversions(&t, &families));
         let e = extensions(&t, &[t.clone()], &families);
         (apply(&t, e), families.len())
     }
@@ -354,15 +458,18 @@ impl<T> SliceExt<T> for [T] {
         let (t, n) = all(SIZES);
         syn::parse_file(&t).unwrap_or_else(|e| panic!("{e}\n{t}"));
         assert_eq!(n, 1);
-        assert!(t.contains("    type Arr<T>: AsRef<[T]>;\n"), "{t}");
+        assert!(t.contains("    type Arr<T>: Copy;\n"), "{t}");
+        assert!(t.contains("fn r2r_as_ref<T>(all: &Self::Arr<T>) -> &[T];"), "{t}");
+        assert!(t.contains("fn r2r_as_ref<X>(all: &[X; $n]) -> &[X] {"), "{t}");
+        assert!(t.contains("{ U::r2r_as_ref(&o[0].0); U::r2r_as_ref(&self.0) }"), "{t}");
         assert!(t.contains("fn r2r_into_iter<T>(all: Self::Arr<T>) -> Self::R2rIter<T>;"), "{t}");
-        assert!(t.contains("type R2rIter<T> = <[T; $n] as IntoIterator>::IntoIter;"), "{t}");
+        assert!(t.contains("type R2rIter<X> = <[X; $n] as IntoIterator>::IntoIter;"), "{t}");
         assert!(t.contains("fn into_iter(self) -> Self::IntoIter { R2rIntoIter(U::r2r_into_iter(self.0)) }"), "{t}");
         assert!(t.contains("fn as_array<'r2r, U: R2rSliceExt<'r2r, T>>(&'r2r self) -> Option<&'r2r U::Out>"), "{t}");
         assert!(t.contains("fn as_chunks(all: &'r2r mut [T]) -> (&'r2r mut [Self::Out], &'r2r mut [T]);"), "{t}");
         assert!(t.contains("{ Array::chunks(all) }"), "{t}");
         // Rust'ta her şey olduğu gibi durur.
-        for part in SIZES.split("\nimpl").skip(1) {
+        for part in SIZES.split("\nimpl").skip(1).filter(|p| !p.contains("fn read")) {
             assert!(t.contains(&format!("{OFF}\nimpl{}", part.split("\npub trait").next().unwrap().trim_end())), "{part}\n{t}");
         }
     }
@@ -375,7 +482,7 @@ impl<T> SliceExt<T> for [T] {
 
     #[test]
     fn a_plain_family_stays() {
-        let t = "pub trait Size { type Arr<T>: AsRef<[T]>; type Out: IntoIterator<Item = u8>; }";
+        let t = "pub trait Size { type Arr<T>: Copy; type Out: IntoIterator<Item = u8>; }";
         assert_eq!(all(t), (t.to_string(), 0));
     }
 }
