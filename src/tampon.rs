@@ -103,11 +103,7 @@ fn port(before: &Texts) -> Option<Texts> {
         let ims: Vec<(usize, &syn::ItemImpl, &str)> = items
             .iter()
             .enumerate()
-            .filter_map(
-                |(n, (i, t))| {
-                    if let syn::Item::Impl(m) = i { m.trait_.as_ref().is_some_and(|(_, p, _)| tr.ident == last(p)).then_some((n, m, *t)) } else { None }
-                },
-            )
+            .filter_map(|(n, (i, t))| if let syn::Item::Impl(m) = i { m.trait_.as_ref().is_some_and(|(_, p, _)| tr.ident == last(p)).then_some((n, m, *t)) } else { None })
             .collect();
         if let Some(new) = through(k, tr, t, &ims, &mut seen) {
             whole.extend(new);
