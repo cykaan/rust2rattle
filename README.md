@@ -410,8 +410,8 @@ so, and is in the registry with 147 sizes in Rattle: 0-128 and the common ones u
 limit of the proof checker; the Rust build keeps them all.
 
 `rust2rattle kural tampon` turns block-buffer's uninitialized byte buffer into slices in Rattle. block-buffer
-is proved as the tool writes it, and is in the registry. On 16 of those sizes digest is proved with no change. crypto-common and sha2 are proved once some type aliases are
-spelled out by hand; that is a compiler bug, reported.
+is proved as the tool writes it, and is in the registry. The rest of the
+chain, crypto-common, digest and sha2, is proved on it with no change and is in the registry too.
 
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
