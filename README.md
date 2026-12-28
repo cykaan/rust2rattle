@@ -405,13 +405,13 @@ when the proof passes. typenum, serde_core and what depends on them need more me
 
 `scripts/sarma-kaniti.py <ported crate>` writes the proofs that `rust2rattle kural boylu` leaves open: the casts between
 `&U::ArrayType<T>` and `&Array<T, U>` in hybrid-array, and their slices. It asks the compiler for each function's name and
-the place of each premise, fills the templates in `scripts/sarma/` and checks the result. It needs a compiler with the two
-patches that aren't in rattle-tr's main yet. hybrid-array is proved so for the sizes 0-32,
-and for nine sizes up to 64; all 553 at once need more memory than we have, so it isn't in the registry as proved.
+the place of each premise, fills the templates in `scripts/sarma/` and checks the result. hybrid-array is proved
+so for 144 sizes: 0-128 and the common ones up to 8192. All 553 at once overflow a fixed limit of the proof checker, so it
+isn't in the registry as proved yet.
 
-`rust2rattle kural tampon` turns block-buffer's uninitialized byte buffer into slices in Rattle. On those sizes block-buffer
-is proved as the tool writes it, digest with no change, and crypto-common after one type alias is spelled out by hand (a
-compiler bug, reported). sha2's compression functions are proved; the whole crate waits for the compiler's memory use.
+`rust2rattle kural tampon` turns block-buffer's uninitialized byte buffer into slices in Rattle. On 16 of those sizes block-buffer
+is proved as the tool writes it and digest with no change. crypto-common and sha2 are proved once some type aliases are
+spelled out by hand; that is a compiler bug, reported.
 
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations

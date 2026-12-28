@@ -275,8 +275,8 @@ de derler, `--kanit --testli` yalnız onları kanıtlar.
 27 gövdesi Rattle'da trait'in kendi işlevlerinden geçer (`kural boylu`); Rust kodu olduğu gibi kalır. Alanı saran ve açan altı
 dönüşümün kanıtını `sarma-kaniti.py` yazar: işlev adlarını ve koşulların yerini derleyiciye sorar, `scripts/sarma/`
 kalıplarını doldurur, sonucu denetler. `kural muhur`, içi boş mühür trait'inin (typenum `Sealed`) iç içe sayılarda her
-basamakta ikiye katlanan ispatını tek kola indirir. 0-32 arası boylar ve 64'e kadar dokuz boy kanıtlandı; 553 boyun hepsi
-birden belleğe sığmıyor.
+basamakta ikiye katlanan ispatını tek kola indirir. 144 boy kanıtlandı (0-128 ve 8192'ye kadar
+yaygın olanlar); 553 boyun hepsi birden kanıt denetleyicisinin sabit sınırını aşıyor.
 
 **İlk değersiz bayt tamponu (`src/tampon.rs`, `kural tampon`).** block-buffer'ın `MaybeUninit<Array<u8, BS>>` tamponu Rattle'da
 sıfırla başlar; tamponun başından sayılan ham işaretçiler dilim olur. `ArraySize`'a bağlı genel yöntemlerin gövdeleri sıradan
