@@ -1,3 +1,5 @@
+extern crate std;
+
 use crate::pin_project;
 use core::pin::Pin;
 use core::marker::PhantomData;
@@ -228,7 +230,7 @@ fn unpin<T: Unpin>() {}
 fn proper_unpin() {
     unpin::<Struct<(), PhantomPinned>>();
     unpin::<Enum<(), PhantomPinned>>();
-    unpin::<PinRef<'static, PhantomPinned, u8>>();
+    unpin::<PinRef<'static, PhantomPinned, PhantomPinned>>();
 }
 
 pin_project! {
@@ -339,4 +341,17 @@ mod enum_replace {
             assert_eq!(c.get(), 2);
         }
     }
+}
+
+pin_project! {
+    /// `#[pin]` alanın tipi yaşam süresi anıyor, tipin kendisinde yaşam süresi yok.
+    struct Boxed<T> {
+        #[pin]
+        inner: Pin<std::boxed::Box<dyn core::future::Future<Output = T> + Send + 'static>>,
+    }
+}
+
+#[test]
+fn unpin_with_lifetimes() {
+    unpin::<Boxed<PhantomPinned>>();
 }

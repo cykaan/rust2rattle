@@ -265,12 +265,6 @@ macro_rules! __pin_project_make_unpin_impl {
     (@bounds $head:tt $bounds:tt $krate:tt :: __pin_project_make_unpin_bound!($field_ty:ty) $($rest:tt)*) => {
         $crate::__pin_project_make_unpin_impl! { @bounds $head $bounds $($rest)* }
     };
-    // Yaşam süresi olan tipte derleyici kendi çıkarır: elle yazılan koşul yaşam süresi anamıyor.
-    (
-        []
-        [$vis:vis $ident:ident]
-        [$lifetime:lifetime $($impl_generics:tt)*] $($rest:tt)*
-    ) => {};
     (
         []
         [$vis:vis $ident:ident]
