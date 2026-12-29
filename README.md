@@ -421,6 +421,11 @@ with its tests and is in the registry.
 with no `unsafe`. Code that calls the macro stays as it is. pin-project-lite is proved with its tests, and so is a crate that
 writes its futures with it. `project_replace` on an enum stays `unsafe`, and its caller has to prove it.
 
+`rust2rattle kural karma` swaps hashbrown's raw memory table, in Rattle only, for a table in safe code
+(`src/sablon/karma_tablo.rs`), and rewrites each place where `map`, `set`, `table` and `raw_entry` reach into it. The Rust
+code stays. The safe table also compiles as Rust, so hashbrown's own tests run on it. hashbrown is proved this way, which
+says nothing of the original table's `unsafe` code.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only

@@ -10,7 +10,7 @@ use crate::soyut::{Edit, apply, each_crate, toks};
 use crate::uyum::off_in_rattle;
 use syn::spanned::Spanned;
 
-const OFF: &str = "#[cfg(not(feature = \"rattle\"))]";
+pub(crate) const OFF: &str = "#[cfg(not(feature = \"rattle\"))]";
 pub(crate) const ON: &str = "#[cfg(feature = \"rattle\")]";
 
 /// `type ArrayType<T>` ve trait'i.

@@ -126,7 +126,6 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::qualify_thread_locals(&root));
     gated.extend(crate::ayikla::gate_proc_macro_reexports(&root));
     gated.extend(crate::ayikla::fn_addr_casts(&root));
-    gated.extend(crate::ayikla::byte_slice_ptrs(&root));
     gated.extend(crate::ayikla::pin_target_env(&root));
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
@@ -135,6 +134,9 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
     gated.extend(crate::ayikla::expand_cfg_select(&root));
+    // `NonNull<[u8]>`'dan önce: ham tablo Rattle'da kapanınca o ikize gerek kalmaz.
+    gated.extend(crate::karma::run(&root));
+    gated.extend(crate::ayikla::byte_slice_ptrs(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::pinmakro::run(&root));
     gated.extend(crate::igne::run(&root));

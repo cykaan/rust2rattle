@@ -292,6 +292,12 @@ alanlara `unsafe` ile iner; Rattle'da sabitleme dilin parçası olduğundan makr
 yapar. Makroyu çağıran kod değişmez. Şablon yalnız iç makroları birebir tanıdığı sürüme takılır (`KNOWN`, 0.2.19); başka
 sürümde "tanınmıyor" der ve eski yol (`igne`) sürer. `enum`'da `project_replace` `unsafe` kalır.
 
+**Ham karma tablo (`src/karma.rs`, `src/sablon/karma_tablo.rs`, `kural karma`).** hashbrown'ın `raw.rs`'i ham bellekte durur.
+Rattle'da yerini güvenli bir tablo alır (`Vec<Option<T>>`, ardışık kovalara bakan arama); üst katmanların tabloya dokunduğu
+yerler `SWAPS`'ta sayılıdır ve her birini içeren öğenin ikizi yazılır. Sayılar tutmazsa sürüm başkadır, crate'e dokunulmaz.
+Kanıt güvenli tablo içindir, özgün `unsafe` tablo için bir şey söylemez. Güvenli tablo düz Rust'ta da derlenir:
+`cargo test --features rattle` crate'in kendi testlerini onun üstünde koşturur.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`

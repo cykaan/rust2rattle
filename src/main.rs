@@ -58,6 +58,7 @@ mod kalip;
 mod kapali;
 mod kapat;
 mod kapi;
+mod karma;
 mod kilit;
 mod kismi;
 mod kiyas;
@@ -289,6 +290,7 @@ fn main() {
             "tampon" => tampon::run(&root),
             "dongu" => dongu::run(&root),
             "pinmakro" => pinmakro::run(&root),
+            "karma" => karma::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

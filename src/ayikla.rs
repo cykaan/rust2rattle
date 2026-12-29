@@ -2681,7 +2681,7 @@ pub(crate) fn byte_slice_ptrs(root: &Path) -> Vec<String> {
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
         let before: Vec<(PathBuf, String)> =
             files.iter().filter(|f| !crate::is_shell(&f.display().to_string())).filter_map(|f| fs::read_to_string(f).ok().map(|t| (f.clone(), t))).collect();
-        if !before.iter().any(|(_, t)| t.contains("NonNull<[u8]>")) {
+        if !before.iter().any(|(_, t)| t.contains("NonNull<[u8]>")) || before.iter().any(|(_, t)| crate::karma::done(t)) {
             continue;
         }
         let lib = c.dir.join("src/lib.rs");
