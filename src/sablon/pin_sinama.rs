@@ -237,8 +237,6 @@ pin_project! {
         f: T,
     }
 }
-// Derleyicinin kanıt üretimi `pin` alanla yan yana ilişkili tipte bozuluyor; derlenip çalışıyor, kanıtlı hedefte yok.
-#[cfg(not(feature = "r2r_kanit"))]
 pin_project! {
     struct Assoc<I>
     where
