@@ -353,6 +353,27 @@ pub(crate) fn idents(ts: TokenStream, out: &mut HashSet<String>) {
     }
 }
 
+/// Makro Rattle'a çevrilmiş bir kütüphaneden mi (`pin_project!`, `bitflags!`) ve gövdesinde çevrilmemiş bir kütüphanenin
+/// adı yok mu: öyleyse öğe Rattle'da kalır. `cfg_if!` türündekiler ayrı: dalları işletim sistemi kodu taşıyabilir.
+fn from_registry(ctx: &CrateCtx, library: &HashSet<String>, imports: &HashMap<String, Vec<String>>, globs: &[String], m: &syn::Macro) -> bool {
+    let segs: Vec<String> = m.path.segments.iter().map(|s| s.ident.to_string()).collect();
+    let (Some(first), Some(last)) = (segs.first(), segs.last()) else { return false };
+    let full = if segs.len() == 1 { imports.get(first).cloned().unwrap_or_default() } else { segs.clone() };
+    let (Some(root), Some(name)) = (full.first(), full.last()) else { return false };
+    let foreign = |n: &String| ctx.c.external.contains(n);
+    if ITEM_MACROS.contains(&last.as_str())
+        || !library.contains(&format!("{name}!"))
+        || foreign(root)
+        || !crate::uyum::dependency_names(&ctx.c.dir).contains(root)
+        || !globs.is_empty()
+    {
+        return false;
+    }
+    let mut named = HashSet::new();
+    idents(m.tokens.clone(), &mut named);
+    !named.iter().any(|n| foreign(n) || imports.get(n).and_then(|p| p.first()).is_some_and(foreign))
+}
+
 /// Bir dosyayı kabuklar. Değişiklik varsa yeni (dosya, kabuk) metnini ve taşınanların listesini döndürür.
 pub(crate) fn file(ctx: &CrateCtx, path: &Path, text: &str, ast: &syn::File, imports: &HashMap<String, Vec<String>>, globs: &[String]) -> Option<(String, String, Vec<String>)> {
     if is_shell(&path.display().to_string()) || text.contains("mod kabuk") {
@@ -509,7 +530,10 @@ pub(crate) fn file(ctx: &CrateCtx, path: &Path, text: &str, ast: &syn::File, imp
             // `doctest`'i kapalı sayar. Kabuğa gerek yok (aho-corasick'in `doc_comment::doctest!`'i).
             syn::Item::Macro(m) if !m.mac.path.is_ident("macro_rules") && !is_test(&m.attrs) => {
                 let name = m.mac.path.segments.last().map(|s| s.ident.to_string()).unwrap_or_default();
-                if !OK_MACROS.contains(&name.as_str()) && !ctx.local_macros.contains(&name) {
+                if !OK_MACROS.contains(&name.as_str())
+                    && !ctx.local_macros.contains(&name)
+                    && !crate::KNOWN.get().is_some_and(|(library, _)| from_registry(ctx, library, imports, globs, &m.mac))
+                {
                     // `cfg_if!` gibi öğe taşıyan makro: içindeki öğeler de eski modülce görülebilmeli.
                     let mut inner = Vec::new();
                     match name.as_str() {
@@ -733,6 +757,33 @@ mod tests {
         let ast = syn::parse_file(src).unwrap();
         let (_, shell, _) = file(&ctx, Path::new("src/a.rs"), src, &ast, &HashMap::new(), &[]).unwrap();
         assert!(shell.contains("use super::*;\nuse super::super::*;\nuse super::{Doing};"), "{shell}");
+    }
+
+    #[test]
+    fn kayıttaki_kütüphanenin_makrosu_rattleda_kalır() {
+        let dir = std::env::temp_dir().join(format!("kayit-makro-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]\nname = \"p\"\n[dependencies]\npin-project-lite = \"0.2\"\nbitflags = \"2\"\nureq = \"3\"\n").unwrap();
+        let c = Crate { name: "p".into(), pkg: "p".into(), web: false, dir: dir.clone(), external: HashSet::from(["ureq".to_string()]) };
+        let ctx = CrateCtx { c: &c, local_macros: HashSet::new(), local_types: HashSet::new(), ext_fields: HashMap::new(), enabled: vec![], from_deps: HashSet::new() };
+        let library = HashSet::from(["pin_project!", "bitflags!", "cfg_if!"].map(String::from));
+        let stays = |src: &str| {
+            let ast = syn::parse_file(src).unwrap();
+            let (imports, globs) = crate::imports(&ast);
+            let globs: Vec<String> = globs.into_iter().filter(|g| c.external.contains(g)).collect();
+            let m = ast.items.iter().find_map(|i| if let syn::Item::Macro(m) = i { Some(&m.mac) } else { None }).unwrap();
+            from_registry(&ctx, &library, &imports, &globs, m)
+        };
+        assert!(stays("use pin_project_lite::pin_project;\npin_project! { struct X<A> { #[pin] a: A } }"));
+        assert!(stays("bitflags::bitflags! { struct B: u8 { const A = 1; } }"));
+        // Alanı çevrilmemiş kütüphaneden: kabuğa gider.
+        assert!(!stays("use pin_project_lite::pin_project;\nuse ureq::Body;\npin_project! { struct X { #[pin] a: Body } }"));
+        assert!(!stays("use ureq::*;\nuse pin_project_lite::pin_project;\npin_project! { struct X { #[pin] a: Body } }"));
+        assert!(!stays("bitflags::bitflags! { struct B: ureq::Kind { const A = 1; } }"));
+        // Kayıtta olmayan ya da nereden geldiği belli olmayan makro.
+        assert!(!stays("ureq::pin_project! { struct X { a: u8 } }"));
+        assert!(!stays("pin_project! { struct X { a: u8 } }"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
