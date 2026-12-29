@@ -417,6 +417,10 @@ chain, crypto-common, digest and sha2, is proved on it with no change and is in 
 `type u32x4x2: u32x4x2<Self>`): in Rattle such a trait takes only the one type it uses of `Machine`. ppv-lite86 is proved
 with its tests and is in the registry.
 
+`rust2rattle kural pinmakro` gives pin-project-lite's `pin_project!` a Rattle twin that uses the language's own `pin` fields,
+with no `unsafe`. Code that calls the macro stays as it is. pin-project-lite is proved with its tests, and so is a crate that
+writes its futures with it. `project_replace` on an enum stays `unsafe`, and its caller has to prove it.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only

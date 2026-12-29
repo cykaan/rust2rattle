@@ -71,6 +71,7 @@ mod metinsi;
 mod muhur;
 mod olu;
 mod parca;
+mod pinmakro;
 mod port;
 mod program;
 mod rastgele;
@@ -287,6 +288,7 @@ fn main() {
             "muhur" => muhur::run(&root),
             "tampon" => tampon::run(&root),
             "dongu" => dongu::run(&root),
+            "pinmakro" => pinmakro::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

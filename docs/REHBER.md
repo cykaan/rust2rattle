@@ -287,6 +287,11 @@ ilişkili tipli bir ara trait'e geçer. Rust kodu aynen kalır; tanınmayan bir 
 tek tipi alır (`u32x4x2<Self::u32x4>`), `Machine`'in kendi tiplerini anmayan hazır yöntemleri de üst trait'e (`R2rMachine`) geçer.
 Trait başka bir yerde sınır olarak anılıyorsa ya da birden çok tip alıyorsa crate'e dokunulmaz.
 
+**Sabitleme makrosu (`src/pinmakro.rs`, `src/sablon/pin_ikiz.rs`, `kural pinmakro`).** pin-project-lite'ın `pin_project!`'i
+alanlara `unsafe` ile iner; Rattle'da sabitleme dilin parçası olduğundan makronun ikizi `pin` alan ve kalıpla aynı işi güvenli
+yapar. Makroyu çağıran kod değişmez. Şablon yalnız iç makroları birebir tanıdığı sürüme takılır (`KNOWN`, 0.2.19); başka
+sürümde "tanınmıyor" der ve eski yol (`igne`) sürer. `enum`'da `project_replace` `unsafe` kalır.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`

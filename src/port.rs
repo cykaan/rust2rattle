@@ -136,6 +136,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::gate_arch_select(&root));
     gated.extend(crate::ayikla::expand_cfg_select(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
+    gated.extend(crate::pinmakro::run(&root));
     gated.extend(crate::igne::run(&root));
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));

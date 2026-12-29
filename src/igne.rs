@@ -225,6 +225,10 @@ fn calls(text: &str) -> String {
 }
 
 fn unchecked_pins(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
+    // Kendi ikizleri olan pin-project-lite: özgün makrolar Rattle'da zaten kapalı.
+    if crate::pinmakro::done(&before[li].1) {
+        return None;
+    }
     if !before.iter().any(|(_, t)| t.contains("Pin")) {
         return None;
     }
