@@ -40,6 +40,7 @@ mod denetimli;
 mod dilim;
 mod dilimptr;
 mod dizi;
+mod dongu;
 mod duz;
 mod esit;
 mod gercek;
@@ -285,6 +286,7 @@ fn main() {
             "boylu" => boylu::run(&root),
             "muhur" => muhur::run(&root),
             "tampon" => tampon::run(&root),
+            "dongu" => dongu::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),
             "metinsi" => metinsi::run(&root),

@@ -282,6 +282,11 @@ kadar yaygın olanlar); 553 boyun hepsi birden kanıt denetleyicisinin sabit sı
 sıfırla başlar; tamponun başından sayılan ham işaretçiler dilim olur. `ArraySize`'a bağlı genel yöntemlerin gövdeleri sıradan
 ilişkili tipli bir ara trait'e geçer. Rust kodu aynen kalır; tanınmayan bir ham işlem varsa crate'e dokunulmaz.
 
+**Kendine dönen sınır (`src/dongu.rs`, `kural dongu`).** ppv-lite86'da `trait u32x4x2<M: Machine>` ile `Machine`'deki
+`type u32x4x2: u32x4x2<Self>` birbirini gösterir; kanıtlayıcı bunu kullanamaz. Rattle ikizinde trait yalnız `Machine`'den aldığı
+tek tipi alır (`u32x4x2<Self::u32x4>`), `Machine`'in kendi tiplerini anmayan hazır yöntemleri de üst trait'e (`R2rMachine`) geçer.
+Trait başka bir yerde sınır olarak anılıyorsa ya da birden çok tip alıyorsa crate'e dokunulmaz.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`
