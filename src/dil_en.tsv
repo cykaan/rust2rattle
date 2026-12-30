@@ -651,3 +651,4 @@ boyutsuz tipli takma ad kendi adıyla yazıldı	uses of an alias with an unsized
 köprü kurulamadı: dosyalar geri alındı, dışa dokunan kod kabuğa taşınmadan yeniden deneniyor	the bridge didn't compile: files restored, trying again with the code that calls other crates left in place
 , {} makrodan üretilenler de (sayıya girmez)	, and what {} macros make (not in the count)
 `T::from(0.5)`'teki sayının tipi (`f64`) yazıldı	the number in `T::from(0.5)` has its type (`f64`)
+`T: ToOwned<Owned = T>` yerine Rattle'da `T: Clone`	`T: Clone` instead of `T: ToOwned<Owned = T>` under Rattle

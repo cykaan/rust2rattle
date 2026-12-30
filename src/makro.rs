@@ -247,6 +247,25 @@ fn derive_without_error(a: &syn::Attribute, thiserror_imported: bool) -> Option<
     Some(if rest.is_empty() { String::new() } else { format!("#[derive({})]", rest.join(", ")) })
 }
 
+/// `use thiserror::Error as ThisError;`: satır kalkar, `derive`'daki takma adın yerine tam yol yazılır.
+fn without_alias(text: String) -> String {
+    let Some(at) = text.find("use thiserror::Error as ").filter(|at| text[..*at].ends_with('\n') || *at == 0) else { return text };
+    let rest = &text[at + "use thiserror::Error as ".len()..];
+    let Some((name, _)) = rest.split_once(';').filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_')) else { return text };
+    let (line, name) = (format!("use thiserror::Error as {name};"), name.to_string());
+    let mut out = String::new();
+    let without = text.replacen(&line, "", 1);
+    let mut left = without.as_str();
+    while let Some((before, list)) = left.split_once("derive(") {
+        let (inside, after) = list.split_once(')').unwrap_or((list, ""));
+        let names: Vec<&str> = inside.split(',').map(|n| if n.trim() == name { "thiserror::Error" } else { n.trim() }).filter(|n| !n.is_empty()).collect();
+        out.push_str(&format!("{before}derive({})", names.join(", ")));
+        left = after;
+    }
+    out.push_str(left);
+    out
+}
+
 struct Expander<'a> {
     text: &'a str,
     starts: Vec<usize>,
@@ -417,7 +436,7 @@ pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), Str
     files.sort();
     let (mut changed, mut problems) = (vec![], vec![]);
     for f in files {
-        let text = fs::read_to_string(&f).map_err(|e| e.to_string())?;
+        let text = without_alias(fs::read_to_string(&f).map_err(|e| e.to_string())?);
         let Ok(ast) = syn::parse_file(&text) else {
             continue;
         };
@@ -481,6 +500,13 @@ pub(crate) fn expand_crate(dir: &Path) -> Result<(Vec<String>, Vec<String>), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takma_adli_thiserror() {
+        let t = without_alias("use std::error::Error;\nuse thiserror::Error as E;\n#[derive(Debug, E)]\nstruct A;\n#[derive(Clone)]\nstruct B;\n".into());
+        assert_eq!(t, "use std::error::Error;\n\n#[derive(Debug, thiserror::Error)]\nstruct A;\n#[derive(Clone)]\nstruct B;\n");
+        assert_eq!(without_alias("use thiserror::Error;\n".into()), "use thiserror::Error;\n");
+    }
 
     #[test]
     fn thiserror_acilir() {

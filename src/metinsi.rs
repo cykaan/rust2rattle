@@ -27,6 +27,7 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(type_names, "`type_name` isteyen genel öğe Rattle'da boyutlu parametreyle");
     rule(whole_vec, "`&Vec<T>` veren `alan.as_ref()` yerine `&alan`");
     rule(open_floats, "`T::from(0.5)`'teki sayının tipi (`f64`) yazıldı");
+    rule(owned_is_self, "`T: ToOwned<Owned = T>` yerine Rattle'da `T: Clone`");
     rule(static_asserts, "`static_assertions` denetimi Rattle'da kapalı");
     out.extend(each_crate(root, |b, li, a| with_helper(b, li, a, flattened, FLATTEN, "`Flatten<I>` tipi Rattle'da iki parametreli hâliyle")));
     out.extend(each_crate(root, |b, li, a| with_helper(b, li, a, texts_as_paths, AS_PATH, "metinden `&OsStr` ömrünü koruyan dönüşümle")));
@@ -328,6 +329,38 @@ fn open_floats(text: &str) -> Vec<Edit> {
     out
 }
 
+/// `impl<'a, T: ToOwned<Owned = T>> From<Cow<'a, T>> for ..` (maybe-owned): Rattle'ın `Cow`'u `T: Clone` ister, bu sınırdan
+/// onu çıkaramaz. Boyutlu bir tipin `ToOwned`'u std'de yalnız `Clone`'dan gelir; `Clone` olmadan kendi `ToOwned`'unu yazan
+/// bir tip bu impl'i Rattle'da bulamaz. Rust'ta impl aynen kalır.
+fn owned_is_self(text: &str) -> Vec<Edit> {
+    if !text.contains("ToOwned<Owned") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut out = vec![];
+    for item in &ast.items {
+        let syn::Item::Impl(i) = item else { continue };
+        let whole = i.span().byte_range();
+        if off_in_rattle(&i.attrs) {
+            continue;
+        }
+        let mut bounds: Vec<Edit> = vec![];
+        for p in i.generics.type_params() {
+            let own = format!("ToOwned<Owned={}>", p.ident);
+            for b in p.bounds.iter().filter(|b| squeeze(b).ends_with(&own)) {
+                let at = b.span().byte_range();
+                bounds.push((at.start - whole.start..at.end - whole.start, "::core::clone::Clone".into()));
+            }
+        }
+        if !bounds.is_empty() {
+            let old = &text[whole.clone()];
+            let twin = crate::soyut::apply(old, bounds);
+            out.push((whole, format!("#[cfg(not(feature = \"rattle\"))]\n{old}\n#[cfg(feature = \"rattle\")]\n{twin}")));
+        }
+    }
+    out
+}
+
 /// `fn columns(&self) -> &Vec<Column> { self.columns.as_ref() }` (sea-query): Rattle `as_ref`'in dilim veren hâlini seçer.
 /// Rust denetler: alan `Vec` değilse derlenmez, yer olduğu gibi kalır.
 fn whole_vec(text: &str) -> Vec<Edit> {
@@ -571,6 +604,13 @@ mod tests {
 
     fn done(f: fn(&str) -> Vec<Edit>, t: &str) -> String {
         apply(t, f(t))
+    }
+
+    #[test]
+    fn sahibi_kendisi() {
+        let e = super::owned_is_self("impl<'a, T: ToOwned<Owned = T>> From<Cow<'a, T>> for M<'a, T> {}\nimpl<T: ToOwned<Owned = String>> X for T {}\n");
+        assert_eq!(e.len(), 1);
+        assert!(e[0].1.ends_with("impl<'a, T: ::core::clone::Clone> From<Cow<'a, T>> for M<'a, T> {}"), "{}", e[0].1);
     }
 
     #[test]
