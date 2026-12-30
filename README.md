@@ -99,7 +99,7 @@ build anyway.
 
 - **Proved is a narrow word.** It means no undefined behaviour, as long as callers are safe code. A proved crate can
   still panic or give a wrong answer.
-- **The compiler is a fork.** [rattle-tr](https://github.com/cykaan/rattle-tr) changes about 9,500 lines of Rattle's
+- **The compiler is a fork.** [rattle-tr](https://github.com/cykaan/rattle-tr) changes about 9,000 lines of Rattle's
   compiler, logic and library, since many crates need more than the release accepts. The kernel that checks proofs is
   unchanged. The front end and the code that writes down what is to be proved did change, and
   [Rattle trusts those](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#what-is-trusted).

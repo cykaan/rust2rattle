@@ -6,14 +6,15 @@
 #   scripts/prove.sh --tests strsim   its unit tests are proved too
 #
 # It downloads a prebuilt compiler (150 MB), checks its SHA-256, and fetches the library's sources from GitHub. All of
-# it goes to ~/.cache/rust2rattle (RUST2RATTLE_CACHE), 2 GB in all. Needs x86-64 Linux, git, curl, zstd and python3.
+# it goes to ~/.cache/rust2rattle (RUST2RATTLE_CACHE): 2 GB, and about 0.5 GB more for each dependency while a proof
+# runs. Needs x86-64 Linux, git, curl, zstd and python3.
 # On two cores the first proof took half a minute, download included. Most crates need 2 to 4 GB of memory; serde_core needs about 28.
 set -euo pipefail
 
 NAME=prover-2026-12-30
 REPO=cykaan/rattle-tr
-COMMIT=cc95909cdeb2565bb7783c87a250919bcb768db0
-SHA=7c49c8dbc8d678776ee91592b65db697dfaf9ad2c563e61bc6886f2f21695fd3
+COMMIT=0c74e14ef31924293d8eb30f60b7db1a0b558cd1
+SHA=fe8f6340c6e8b0823b7c5e399e7709b39bd836e4067a8413a30fc18f6309325a
 
 tests=()
 if [ "${1:-}" = --tests ]; then
@@ -35,6 +36,9 @@ done
 here=$(cd "$(dirname "$0")" && pwd)
 cache=${RUST2RATTLE_CACHE:-$HOME/.cache/rust2rattle}/$NAME
 mkdir -p "$cache"
+if [ "$(df -Pk "$cache" | awk 'NR == 2 { print $4 }')" -lt 5000000 ]; then
+  echo "prove.sh: under 5 GB free in $cache; a proof that runs out of space fails" >&2
+fi
 
 if [ ! -e "$cache/ready" ]; then
   package=${RATTLE_PROVER:-$cache/rattle-prover.tar.zst}
@@ -75,6 +79,8 @@ if ! grep -q '\.kanitli"' "$crate/BUILD.bazel"; then
   tests+=(--zorla)
 fi
 export TMPDIR=${TMPDIR:-/tmp}
+# What a proof leaves behind, about 0.5 GB for each library, takes only seconds to make again.
+trap 'rm -rf "$cache/rattle-prover/onbellek"' EXIT
 echo "proving $1 ..."
 if python3 "$here/yerel-rattle.py" --kanit --en "${tests[@]}" --derleyici "$cache/rattle-prover" \
   --rattle "$cache/rattle-tr/rattle" --kayit "$cache/rattle-tr/kutuphaneler" "$crate"; then
