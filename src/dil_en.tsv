@@ -643,7 +643,11 @@ bağımlılık `{}` Rattle'a çevrildi, {} öğesi kapalı{}	dependency `{}` por
 bağımlılık `{}` çevrilemedi: {} (ayrıntı: {}/{}.md)	dependency `{}` couldn't be ported: {} (details: {}/{}.md)
 işletim sistemine ya da C'ye bağlanıyor, Rust'ta kalır	it calls the operating system or C, so it stays in Rust
 `read_volatile(&x)` Rattle'da düz okuma (süre sabitliği orada garanti değil)	`read_volatile(&x)` is a plain read under Rattle (constant time isn't guaranteed there)
-{}/{} işlev Rattle derlemesinde kapalı	{}/{} functions are off in the Rattle build
+{}/{} işlev Rattle derlemesinde kapalı{}	{}/{} functions are off in the Rattle build{}
 {}: Rust 2015 yolları (`use a::b`) 2018 biçiminde (`use crate::a::b`)	{}: Rust 2015 paths (`use a::b`) are written the 2018 way (`use crate::a::b`)
 denetimsiz dilim işlemi Rattle'da denetimli	unchecked slice operations are checked under Rattle
 boyutsuz tipli takma ad kendi adıyla yazıldı	uses of an alias with an unsized type have an alias of their own
+`&Vec<T>` veren `alan.as_ref()` yerine `&alan`	`&field` instead of a `field.as_ref()` that gives a `&Vec<T>`
+köprü kurulamadı: dosyalar geri alındı, dışa dokunan kod kabuğa taşınmadan yeniden deneniyor	the bridge didn't compile: files restored, trying again with the code that calls other crates left in place
+, {} makrodan üretilenler de (sayıya girmez)	, and what {} macros make (not in the count)
+`T::from(0.5)`'teki sayının tipi (`f64`) yazıldı	the number in `T::from(0.5)` has its type (`f64`)

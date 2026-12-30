@@ -226,7 +226,7 @@ fn walk(data: &serde_json::Value, have: &dyn Fn(&str) -> bool) -> Vec<Dep> {
 
 /// İşletim sistemine ya da C kütüphanesine bağlanan: Rattle'a kanıtla giremez, Rust'ta kalır.
 fn outside(name: &str, package: &serde_json::Value) -> Option<String> {
-    let system = ["libc", "wasm-bindgen", "js-sys", "web-sys", "winapi", "windows", "objc", "objc2"];
+    let system = ["libc", "rustix", "errno", "nix", "mio", "socket2", "wasm-bindgen", "js-sys", "web-sys", "winapi", "windows", "objc", "objc2"];
     if package["links"].is_string() || name.ends_with("-sys") || system.contains(&name) || name.starts_with("windows-") {
         return Some("işletim sistemine ya da C'ye bağlanıyor, Rust'ta kalır".into());
     }

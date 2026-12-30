@@ -170,7 +170,9 @@ Look, without changing anything:
 
 Port. These edit the folder in place, so commit first:
   port   --rattle <checkout>      every step below, then the Bazel files Rattle builds with
+      --auto                      --partial and --deps, and --no-shell if a bridge doesn't compile
       --partial                   switch off what Rattle rejects, and list it
+      --no-shell                  leave code that calls other crates in place, and switch it off
       --deps                      port the libraries it uses that nobody has ported yet
       --features a,b              build with these features
       --no-default-features       build without the default ones
@@ -206,7 +208,9 @@ Yalnız bakar:
 
 Taşır. Klasörü yerinde değiştirir, önce commit'leyin:
   port   --rattle <depo>          aşağıdakilerin hepsi, sonra Bazel dosyaları
+      --auto                      --kismi ve --eksikler; köprü kurulamazsa --kabuksuz
       --kismi                     Rattle'ın reddettiğini kapatır ve listeler
+      --kabuksuz                  dışa dokunan kodu taşımaz, yerinde kapatır
       --eksikler                  kayıtta olmayan kütüphanelerini de çevirir
       --ozellikler a,b            bu özelliklerle
       --varsayilansiz             varsayılan özellikler olmadan

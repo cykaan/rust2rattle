@@ -389,6 +389,9 @@ fn rs_files(d: &Path, out: &mut Vec<PathBuf>) {
     let Ok(es) = fs::read_dir(d) else { return };
     for e in es.flatten() {
         let p = e.path();
+        if p.ends_with(crate::getir::DIR) || p.is_symlink() {
+            continue;
+        }
         if p.is_dir() {
             rs_files(&p, out);
         } else if p.extension().is_some_and(|x| x == "rs") {

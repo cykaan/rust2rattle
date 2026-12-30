@@ -155,4 +155,7 @@ if [ $failed = 1 ]; then
   echo "$1 is proved only if the libraries above that weren't proved keep to their contracts."
   exit 1
 fi
+if grep -q 'rust_deps' "$crate/BUILD.bazel"; then
+  echo "Code that calls the outside stays in Rust (*_kabuk.rs); it is assumed to be sound, not proved."
+fi
 echo "Proved means free of undefined behaviour. It says nothing about panics or right answers."

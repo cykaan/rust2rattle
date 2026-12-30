@@ -25,6 +25,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(spelled_eq, "`PartialEq::eq(a, b)` metinlerde `a == b` ile");
     rule(ambiguous_methods, "iki trait'te aynı adlı yöntem hangi trait'ten olduğu açık yazılarak çağrıldı");
     rule(type_names, "`type_name` isteyen genel öğe Rattle'da boyutlu parametreyle");
+    rule(whole_vec, "`&Vec<T>` veren `alan.as_ref()` yerine `&alan`");
+    rule(open_floats, "`T::from(0.5)`'teki sayının tipi (`f64`) yazıldı");
     rule(static_asserts, "`static_assertions` denetimi Rattle'da kapalı");
     out.extend(each_crate(root, |b, li, a| with_helper(b, li, a, flattened, FLATTEN, "`Flatten<I>` tipi Rattle'da iki parametreli hâliyle")));
     out.extend(each_crate(root, |b, li, a| with_helper(b, li, a, texts_as_paths, AS_PATH, "metinden `&OsStr` ömrünü koruyan dönüşümle")));
@@ -309,6 +311,51 @@ fn type_names(text: &str) -> Vec<Edit> {
     out
 }
 
+/// `Self::from(0.5)`: hedef genelse (num-traits'in `NumCast`'i) Rust sayıyı `f64` sayar, Rattle tahmin etmez. Hedef başka
+/// bir tip bekliyorsa (`f32`) yazılan ek derlenmez, yer olduğu gibi kalır. Makro gövdelerinde de aranır.
+fn open_floats(text: &str) -> Vec<Edit> {
+    let mut out = vec![];
+    for (at, call) in text.match_indices("::from(") {
+        let from = at + call.len();
+        let Some(n) = text[from..].find(')') else { continue };
+        let number = &text[from..from + n];
+        let digits = number.strip_prefix('-').unwrap_or(number);
+        if digits.contains('.') && !digits.starts_with('.') && digits.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_') {
+            let end = from + n;
+            out.push((end..end, if digits.ends_with('.') { "0f64".into() } else { "f64".into() }));
+        }
+    }
+    out
+}
+
+/// `fn columns(&self) -> &Vec<Column> { self.columns.as_ref() }` (sea-query): Rattle `as_ref`'in dilim veren hâlini seçer.
+/// Rust denetler: alan `Vec` değilse derlenmez, yer olduğu gibi kalır.
+fn whole_vec(text: &str) -> Vec<Edit> {
+    struct V<'t>(&'t str, Vec<Edit>);
+    impl<'ast> Visit<'ast> for V<'_> {
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if let syn::ReturnType::Type(_, t) = &f.sig.output
+                && let syn::Type::Reference(r) = &**t
+                && r.mutability.is_none()
+                && squeeze(&r.elem).starts_with("Vec<")
+                && let Some(syn::Stmt::Expr(syn::Expr::MethodCall(m), None)) = f.block.stmts.last()
+                && m.method == "as_ref"
+                && matches!(&*m.receiver, syn::Expr::Field(_))
+                && !off_in_rattle(&f.attrs)
+            {
+                self.1.push((m.span().byte_range(), format!("&{}", &self.0[m.receiver.span().byte_range()])));
+            }
+        }
+    }
+    if !text.contains(".as_ref()") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut v = V(text, vec![]);
+    v.visit_file(&ast);
+    v.1
+}
+
 /// `static_assertions::assert_impl_all!(Error: Send, Sync);` testte: makro başka crate'in, denetimi rustc zaten yapar.
 fn static_asserts(text: &str) -> Vec<Edit> {
     let mut at = 0;
@@ -524,6 +571,18 @@ mod tests {
 
     fn done(f: fn(&str) -> Vec<Edit>, t: &str) -> String {
         apply(t, f(t))
+    }
+
+    #[test]
+    fn acik_sayi() {
+        let e = super::open_floats("Self::from(0.5) + f(1.0) + T::from(-2.) + T::from(x) + T::from(1)");
+        assert_eq!(e.iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["f64", "0f64"]);
+    }
+
+    #[test]
+    fn butun_vec() {
+        let e = super::whole_vec("impl A { fn a(&self) -> &Vec<u8> { self.v.as_ref() } fn b(&self) -> Option<&u8> { self.o.as_ref() } }");
+        assert_eq!((e.len(), e[0].1.as_str()), (1, "&self.v"));
     }
 
     #[test]

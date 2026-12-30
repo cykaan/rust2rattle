@@ -48,9 +48,51 @@ pub(crate) fn close_at(root: &Path, input: &str) -> Vec<String> {
     report
 }
 
+/// `cfg` koşulunun x86-64 Linux'taki değeri; özellikler gibi buradan bilinemeyen için `None`.
+fn on_linux(m: &syn::Meta) -> Option<bool> {
+    let name = m.path().get_ident()?.to_string();
+    match m {
+        syn::Meta::Path(_) => match name.as_str() {
+            "unix" => Some(true),
+            "windows" => Some(false),
+            _ => None,
+        },
+        syn::Meta::NameValue(v) => {
+            let value = quote::ToTokens::to_token_stream(&v.value).to_string();
+            let here = match name.as_str() {
+                "target_os" => "linux",
+                "target_arch" => "x86_64",
+                "target_family" => "unix",
+                "target_pointer_width" => "64",
+                "target_endian" => "little",
+                _ => return None,
+            };
+            Some(value.trim_matches('"') == here)
+        }
+        syn::Meta::List(l) => {
+            let parts = l.parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated).ok()?;
+            let all: Vec<Option<bool>> = parts.iter().map(on_linux).collect();
+            match name.as_str() {
+                "not" => all.first()?.map(|x| !x),
+                "all" if all.contains(&Some(false)) => Some(false),
+                "all" => all.iter().all(|x| *x == Some(true)).then_some(true),
+                "any" if all.contains(&Some(true)) => Some(true),
+                "any" => all.iter().all(|x| *x == Some(false)).then_some(false),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Yalnız başka bir işletim sisteminde ya da işlemcide derlenen öğe.
+fn elsewhere(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().is_ok_and(|m| on_linux(&m) == Some(false)))
+}
+
 /// Crate'in işlevlerinden (testler hariç) kaçı Rattle derlemesinde kapalı: (kapalı, hepsi).
-pub(crate) fn share(dir: &Path) -> (usize, usize) {
-    struct V(bool, usize, usize);
+/// Üçüncüsü kapalı makro çağrısı ve tanımı sayısı: ürettikleri işlevler ilk ikisinde yok.
+pub(crate) fn share(dir: &Path) -> (usize, usize, usize) {
+    struct V(bool, usize, usize, usize);
     impl V {
         fn inside(&mut self, attrs: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
             let old = self.0;
@@ -67,24 +109,32 @@ pub(crate) fn share(dir: &Path) -> (usize, usize) {
         fn visit_item(&mut self, i: &'a syn::Item) {
             let attrs = attrs_of(i);
             // Bizim yardımcılarımız ve yalnız Rattle'da açık ikizler crate'in kendi kodu değil; testler sayılmaz.
-            let skip = attrs.iter().any(|a| {
-                let t = quote::ToTokens::to_token_stream(a).to_string().replace(' ', "");
-                t.contains("cfg(test)")
-                    || t.contains("cfg(all(test")
-                    || t == "#[test]"
-                    || t.starts_with("#[cfg(feature=\"rattle\"")
-                    || t.starts_with("#[cfg(all(feature=\"rattle\"")
-            }) || matches!(i, syn::Item::Mod(m) if m.ident.to_string().starts_with("__r2r"));
+            let skip = elsewhere(attrs)
+                || attrs.iter().any(|a| {
+                    let t = quote::ToTokens::to_token_stream(a).to_string().replace(' ', "");
+                    t.contains("cfg(test)")
+                        || t.contains("cfg(all(test")
+                        || t == "#[test]"
+                        || t.starts_with("#[cfg(feature=\"rattle\"")
+                        || t.starts_with("#[cfg(all(feature=\"rattle\"")
+                })
+                || matches!(i, syn::Item::Mod(m) if m.ident.to_string().starts_with("__r2r"));
             if !skip {
                 self.inside(attrs, |v| {
                     if matches!(i, syn::Item::Fn(_)) {
                         v.count();
+                    }
+                    if matches!(i, syn::Item::Macro(_)) {
+                        v.3 += v.0 as usize;
                     }
                     syn::visit::visit_item(v, i);
                 });
             }
         }
         fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+            if elsewhere(&f.attrs) {
+                return;
+            }
             self.inside(&f.attrs, |v| v.count());
         }
         fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) {
@@ -96,8 +146,8 @@ pub(crate) fn share(dir: &Path) -> (usize, usize) {
     }
     let mut files = Vec::new();
     rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
-    let mut v = V(false, 0, 0);
-    let mut closed: Vec<PathBuf> = vec![];
+    let mut v = V(false, 0, 0, 0);
+    let (mut closed, mut absent): (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
     let asts: Vec<(PathBuf, syn::File)> = files.into_iter().filter_map(|f| Some((f.clone(), syn::parse_file(&fs::read_to_string(&f).ok()?).ok()?))).collect();
     for (f, ast) in &asts {
         let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
@@ -105,17 +155,18 @@ pub(crate) fn share(dir: &Path) -> (usize, usize) {
         for i in &ast.items {
             if let syn::Item::Mod(m) = i
                 && m.content.is_none()
-                && off(&m.attrs)
+                && (off(&m.attrs) || elsewhere(&m.attrs))
             {
+                let closed = if elsewhere(&m.attrs) { &mut absent } else { &mut closed };
                 closed.extend([base.join(format!("{}.rs", m.ident)), base.join(m.ident.to_string())]);
             }
         }
     }
-    for (f, ast) in &asts {
+    for (f, ast) in asts.iter().filter(|(f, _)| !absent.iter().any(|c| f == c || f.starts_with(c))) {
         v.0 = closed.iter().any(|c| f == c || f.starts_with(c));
         v.visit_file(ast);
     }
-    (v.1, v.2)
+    (v.1, v.2, v.3)
 }
 
 /// Programların çekirdeği (`program`): Rattle'a kabuk girmez, köprü de kurulmaz. Programda kabuk çekirdeği çağırır,
@@ -472,7 +523,9 @@ fn gate(root: &Path, targets: &[(PathBuf, usize, String)], report: &mut Vec<Stri
         // Bir `use`'da yalnız bazı adlar bulunamıyorsa: (ilk satır, son satır, kalan adların Rattle'a özel satırları).
         let mut narrowed: Vec<(usize, usize, Vec<String>)> = vec![];
         for (line, why) in lines {
-            if let Some((start, name)) = enclosing(&ast.items, line, core)
+            // Tip başka dosyada kapandıysa (prodash'ın `Item`'ı) `Drop`'unun temizleyeceği bir şey kalmaz.
+            let gone = why.contains("cannot find type") || why.contains("is in scope");
+            if let Some((start, name)) = enclosing(&ast.items, line, core).or_else(|| if gone { orphan_drop(&ast.items, line) } else { None })
                 && !inserts.iter().any(|(s, _, _)| *s == start)
             {
                 if let Some(u) = use_at(&ast.items, line) {
@@ -652,6 +705,15 @@ fn enclosing(items: &[syn::Item], line: usize, core: bool) -> Option<(usize, Str
     None
 }
 
+/// `line`'da başlayan, açık `impl Drop`.
+fn orphan_drop(items: &[syn::Item], line: usize) -> Option<(usize, String)> {
+    items.iter().find_map(|i| match i {
+        syn::Item::Mod(m) => orphan_drop(&m.content.as_ref()?.1, line),
+        syn::Item::Impl(x) if is_drop(x) && !off(&x.attrs) && x.impl_token.span.start().line == line => Some((first_line(&x.attrs, x.span()), describe(i))),
+        _ => None,
+    })
+}
+
 fn is_drop(i: &syn::ItemImpl) -> bool {
     i.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()).is_some_and(|s| s.ident == "Drop")
 }
@@ -823,11 +885,26 @@ fn enclosing_test(items: &[syn::Item], line: usize, in_test: bool) -> Option<(us
 #[cfg(test)]
 mod tests {
     #[test]
+    fn baska_sistem() {
+        let on = |t: &str| super::elsewhere(&syn::parse_str::<syn::ItemFn>(&format!("#[cfg({t})] fn f() {{}}")).unwrap().attrs);
+        assert!(on("windows") && on("all(unix, any(target_os = \"macos\", target_os = \"ios\"))") && on("not(unix)"));
+        assert!(!on("feature = \"std\"") && !on("all(unix, not(any(target_os = \"macos\")))") && !on("not(feature = \"rattle\")"));
+    }
+
+    #[test]
+    fn sahipsiz_drop() {
+        let a = syn::parse_file("use super::Item;\nimpl Drop for Item {\n    fn drop(&mut self) { f() }\n}\n").unwrap();
+        assert_eq!(super::enclosing(&a.items, 2, false), None);
+        assert_eq!(super::orphan_drop(&a.items, 2).unwrap().0, 2);
+        assert_eq!(super::orphan_drop(&a.items, 3), None);
+    }
+
+    #[test]
     fn kapali_islev_payi() {
         let d = std::env::temp_dir().join(format!("r2r-pay-{}", std::process::id()));
         std::fs::create_dir_all(d.join("src")).unwrap();
         std::fs::write(d.join("src/lib.rs"), "fn a() {}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\nstruct S;\nimpl S { fn c() {} }\n#[cfg(not(feature = \"rattle\"))]\nimpl S { fn d() {} fn e() {} }\n#[cfg(test)]\nmod t { fn x() {} }\n").unwrap();
-        assert_eq!(super::share(&d), (3, 5));
+        assert_eq!(super::share(&d), (3, 5, 0));
         std::fs::remove_dir_all(&d).ok();
     }
 

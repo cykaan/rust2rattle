@@ -82,18 +82,23 @@ cargo install --git https://github.com/cykaan/rust2rattle
 git clone --depth 1 https://github.com/cykaan/rattle-tr
 ```
 
-`check` only looks. `port` edits the folder in place, so commit first.
-
 ```sh
-rust2rattle check --rattle rattle-tr my-crate            # what Rattle will reject
-rust2rattle port  --rattle rattle-tr my-crate            # make the edits, write the Bazel files
-rust2rattle port  --rattle rattle-tr --partial my-crate  # and switch off what it can't port
-scripts/prove.sh my-crate
+rust2rattle port --auto --rattle rattle-tr my-crate   # edits the folder in place, so commit first
+scripts/prove.sh --close my-crate
 ```
 
-strsim needs no edit. num-traits needs `--partial`, which switches off two impls whose constants depend on a type
-parameter, and then three edits by hand: Rattle's compiler can't guess the type of `0.5` in `Self::from(0.5)`, so it
-has to say `0.5f64`. Then it is proved. `rust2rattle --help` lists the other commands.
+`port --auto` also downloads and ports the libraries your crate uses that aren't among the ones above; they go to
+`my-crate/rattle-deps`. `prove.sh --close` then proves each of them and your crate. Where the prover gets stuck, it
+switches that function off in the Rattle build, with whatever calls it, and goes on. It lists everything it switched
+off, says how many functions are left, and fails if fewer than half are. Your Rust build keeps all of them.
+
+**How well does it do?** We tried 20 crates picked at random from the 2,000 most downloaded, with no edit by hand. 10 were
+proved, among them `sea-query` (33,000 lines, 83% of its functions) and seven with at most a tenth switched off. 7 were
+not, and 3 use serde, whose proof needs more memory than our test machine has.
+[docs/SAMPLE.md](docs/SAMPLE.md) has all 20. It works best on safe code. Containers and locks built on raw pointers mostly
+end up switched off, and code that calls the operating system or C stays in Rust, assumed rather than proved.
+
+To look before you port, or to choose the steps yourself, see `rust2rattle check` and `rust2rattle --help`.
 
 `thin`, one of the steps, uses rust-analyzer: `rustup component add rust-analyzer rust-src`, or pass `--no-thin`.
 `pin` and `port` run the crate's build script, and `cargo check` compiles its macros. Only port crates that you would
@@ -112,7 +117,7 @@ build anyway.
   original in a way that RESULTS.md doesn't mention, please open an issue.
 - The prebuilt compiler is a binary from us. `prove.sh` names the commit it was built from, if you would rather build it.
 
-Other limits: it writes no contracts or proofs, code that calls an outside library stays in Rust behind a bridge, and
+Other limits: it writes no contracts or proofs for raw pointers, code that calls an outside library stays in Rust behind a bridge, and
 `check` matches names, not types, so it can be wrong both ways. serde_core's proof needs about 28 GB of memory; most
 crates need 2 to 4.
 

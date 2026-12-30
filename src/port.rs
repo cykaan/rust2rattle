@@ -1605,6 +1605,9 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for e in entries.flatten() {
         let p = e.path();
+        if p.ends_with(crate::getir::DIR) || p.is_symlink() {
+            continue;
+        }
         if p.is_dir() {
             collect_rs(&p, out);
         } else if p.extension().is_some_and(|x| x == "rs") {

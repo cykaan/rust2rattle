@@ -560,3 +560,10 @@ derlenir; biri geçmezse her şey geri alınır. `port` bunu kabuklamadan önce 
 bu derleyicide hiç ayar açmıyor). serde, serde_json, thiserror ve cpufeatures `OUT_DIR`'a kod
 ürettiği için sabitlenmedi. num-traits (250), quote (63), anyhow (99), crossbeam-utils (221) ve
 proc-macro2'nin testleri değişmeden geçiyor; proc-macro2'nin bir doctest'i özgün sürümde de kırık.
+
+## Tek komutla çevirme (30 Aralık)
+
+`rust2rattle port --auto --rattle <rattle-tr> <crate>`: kayıtta olmayan bağımlılıkları da indirip çevirir
+(`<crate>/rattle-deps`), köprü kurulamazsa kabuksuz dener. `scripts/prove.sh --close <crate>`: kanıtlayıcının takıldığı
+öğeyi Rattle derlemesinde kapatıp yeniden dener; kapananları ve payını yazar, yarıdan fazlası kapanırsa başarısız sayar.
+20 yabancı crate'teki sonuç: [SAMPLE.md](SAMPLE.md).

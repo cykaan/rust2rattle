@@ -69,6 +69,7 @@ mod karma;
 mod kilit;
 mod kismi;
 mod kiyas;
+mod kolay;
 mod komut;
 mod kopru;
 mod kuresel;
@@ -299,8 +300,9 @@ fn main() {
         for r in &report {
             println!("{}", dil::out(r));
         }
-        let (off, all) = kismi::share(&root);
-        println!("{}", dil::out(&format!("{off}/{all} işlev Rattle derlemesinde kapalı")));
+        let (off, all, macros) = kismi::share(&root);
+        let made = if macros > 0 { format!(", {macros} makrodan üretilenler de (sayıya girmez)") } else { String::new() };
+        println!("{}", dil::out(&format!("{off}/{all} işlev Rattle derlemesinde kapalı{made}")));
         std::process::exit(if report.is_empty() { 1 } else { 0 });
     }
     // Geliştirme: tek kuralı dönüştürülmüş bir projede çalıştırır (`rust2rattle kural kiyas .`).
@@ -447,6 +449,22 @@ fn main() {
             say!("{line}");
         }
         return;
+    }
+    if args.first().is_some_and(|a| a == "port")
+        && let Some(i) = args.iter().position(|a| a == "--auto")
+    {
+        args.remove(i);
+        let Some(root) = args.last().filter(|r| args.len() > 1 && Path::new(r).is_dir()).cloned() else {
+            esay!("usage: rust2rattle port --rattle <checkout> [options] <crate>; see rust2rattle --help");
+            std::process::exit(2);
+        };
+        match kolay::run(Path::new(&root), &args[1..]) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => {
+                esay!("rust2rattle port: {e}");
+                std::process::exit(1);
+            }
+        }
     }
     if args.first().is_some_and(|a| a == "port") {
         if let Some(i) = args.iter().position(|a| a == "--kismi") {
@@ -1062,6 +1080,10 @@ fn rust_files_all(dir: &Path, crate_dirs: &HashSet<PathBuf>, out: &mut Vec<PathB
     let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
+        // `rattle-deps`'teki kısayollar başkasının deposuna çıkar: oraya ne bakılır ne yazılır.
+        if p.is_dir() && (p.ends_with(getir::DIR) || p.is_symlink()) {
+            continue;
+        }
         if p.is_dir() && !crate_dirs.contains(&p) {
             rust_files_all(&p, crate_dirs, out);
         } else if p.extension().is_some_and(|e| e == "rs") {
@@ -1677,6 +1699,22 @@ fn report(root: &str, funcs: &[Func], skipped: &[String], available: &HashSet<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(unix)]
+    fn kisayola_girilmez() {
+        let d = std::env::temp_dir().join(format!("r2r-kisa-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a/rattle-deps/x")).unwrap();
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        for f in ["a/lib.rs", "a/rattle-deps/x/y.rs", "b/z.rs"] {
+            std::fs::write(d.join(f), "").unwrap();
+        }
+        std::os::unix::fs::symlink(d.join("b"), d.join("a/b")).unwrap();
+        let mut out = vec![];
+        super::rust_files_all(&d.join("a"), &Default::default(), &mut out);
+        assert_eq!(out, [d.join("a/lib.rs")]);
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     #[test]
     fn cfg_select_kollari_ayrilir() {
         let ts: proc_macro2::TokenStream = r#"
