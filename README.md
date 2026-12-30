@@ -421,6 +421,12 @@ with its tests and is in the registry.
 with no `unsafe`. Code that calls the macro stays as it is. pin-project-lite is proved with its tests, and so is a crate that
 writes its futures with it. `project_replace` on an enum stays `unsafe`, and its caller has to prove it.
 
+`rust2rattle kural izdusum` does the same for a pin projection written out by hand (http-body-util's `Either`).
+`rust2rattle kural esanli` runs `#[tokio::test]` functions in Rattle as plain tests, on a small polling loop with the few
+`futures_util` helpers that they use. `rust2rattle kural son` marks a trait's provided methods `final` in Rattle when a blanket
+impl means that nothing can override them, since the prover needs that for a bound like `F: Future`. http-body-util itself
+isn't in the registry yet: three limits of the compiler are in its way.
+
 `rust2rattle kural karma` swaps hashbrown's raw memory table, in Rattle only, for a table in safe code
 (`src/sablon/karma_tablo.rs`), and rewrites each place where `map`, `set`, `table` and `raw_entry` reach into it. The Rust
 code stays. The safe table also compiles as Rust, so hashbrown's own tests run on it. hashbrown is proved this way, which

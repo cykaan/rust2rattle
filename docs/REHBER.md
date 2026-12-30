@@ -292,6 +292,21 @@ alanlara `unsafe` ile iner; Rattle'da sabitleme dilin parçası olduğundan makr
 yapar. Makroyu çağıran kod değişmez. Şablon yalnız iç makroları birebir tanıdığı sürüme takılır (`KNOWN`, 0.2.19); başka
 sürümde "tanınmıyor" der ve eski yol (`igne`) sürer. `enum`'da `project_replace` `unsafe` kalır.
 
+**Elle açılmış izdüşüm (`src/izdusum.rs`, `kural izdusum`).** `match self.get_unchecked_mut() { Self::Left(x) =>
+Proj::Left(Pin::new_unchecked(x)) }` (http-body-util'in `Either`'ı) Rattle'da `pin` alanlı bir ikiz tip ve aynı kalıbın güvenli
+hâli olur. Gövdede tanınmayan bir ham işlem varsa dokunulmaz.
+
+**Eş zamansız testler (`src/esanli.rs`, `kural esanli`).** tokio Rattle'da yok. `#[tokio::test]` Rattle'da düz bir `#[test]`'tir ve
+gövdesini `__r2r_async::run` ile bitene kadar yoklar. Testlerin kullandığı birkaç `futures_util` parçasının küçük karşılığı da
+o modüldedir; Rust'ta aynı ad gerçek crate'i gösterir. Zamanlayıcı ve iş parçacığı isteyen testler için yetmez.
+
+**`final` yöntemler ve kapanış ömrü (`src/son.rs`, `kural son`).** `impl<T: Body> BodyExt for T {}` varsa hazır yöntemleri hiçbir
+impl değiştiremez; Rattle'da `final fn` yazılır, ispatlayıcı `F: Future` gibi sınırları ancak öyle kabul eder. Ayrıca `dyn .. +
+'static` tutan tipin impl'inde kapanış varsa kanıtlı hedefte bütün parametreler `'static` ister (öteki derlemelerde istemez).
+
+**`Cow` ve `type_name` (`src/gercek.rs`).** `From<Cow<'static, B>>` Rattle'da `str` ve `[T]` için iki impl olur. Sınırsız bir genel
+parametrenin `type_name::<F>()`'i Rattle'da parametrenin adıdır (`"F"`); yalnız `Debug` çıktısının metni değişir.
+
 **Ham karma tablo (`src/karma.rs`, `src/sablon/karma_tablo.rs`, `kural karma`).** hashbrown'ın `raw.rs`'i ham bellekte durur.
 Rattle'da yerini güvenli bir tablo alır (`Vec<Option<T>>`, ardışık kovalara bakan arama); üst katmanların tabloya dokunduğu
 yerler `SWAPS`'ta sayılıdır ve her birini içeren öğenin ikizi yazılır. Sayılar tutmazsa sürüm başkadır, crate'e dokunulmaz.

@@ -249,6 +249,10 @@ pub(crate) fn gate(root: &Path, rattle: &Path, available: &HashSet<String>) -> V
                 edits.push((start, Edit::ConstTwin(end)));
             }
             for (line, roots) in tests.0 {
+                // Kendi yardımcımız: adı geçen crate orada yalnız Rust'ta kullanılır.
+                if text.lines().skip(line.saturating_sub(1)).take(4).any(|l| l.contains(crate::esanli::NAME)) {
+                    continue;
+                }
                 let mut uses: Vec<&String> = roots.iter().filter(|r| missing.contains(*r)).collect();
                 if uses.is_empty() {
                     continue;

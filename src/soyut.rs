@@ -10,7 +10,7 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use syn::spanned::Spanned;
-use syn::visit::Visit;
+use syn::visit::{self, Visit};
 
 pub(crate) type Edit = (Range<usize>, String);
 
@@ -108,16 +108,32 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
 pub(crate) const PROOF_FEATURE: &str = "r2r_kanit";
 
 /// `fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }` (rand_core): Rattle derler, ama kanıtı
-/// "no proof can be generated yet for passing on a bound"; üstelik trait'in öteki hazır yöntemlerinin kanıtını da
-/// bozar. Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır.
+/// "no proof can be generated yet for passing on a bound". Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır. Sınırı
+/// başka çağrıya aktarmayan yöntemler (bytes, tinyvec, http-body-util) kanıtlanır, onlara dokunulmaz.
 fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    close_in_proof(before, li, attempt, "`where Self: Trait`", &|_, f| {
-        f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
-            matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
-                // `core::marker::Sized` da `Sized`'dır (winnow'un bütün yöntemleri).
-                && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident != "Sized"))))
-        })
-    })
+    close_in_proof(before, li, attempt, "`where Self: Trait`", &|_, f| passes_self_bound(f))
+}
+
+fn passes_self_bound(f: &syn::TraitItemFn) -> bool {
+    struct Passed(bool);
+    impl<'v> Visit<'v> for Passed {
+        fn visit_expr_call(&mut self, c: &'v syn::ExprCall) {
+            // `Self::from_rng(self)`; `Next(self)` gibi kurucular değil.
+            let small = matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident.to_string().starts_with(char::is_lowercase)));
+            self.0 |= small && c.args.iter().any(|a| toks(a) == "self");
+            visit::visit_expr_call(self, c);
+        }
+    }
+    let bound = f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
+        matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
+            // `core::marker::Sized` da `Sized`'dır (winnow'un bütün yöntemleri).
+            && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| !["Sized", "Send", "Sync", "Unpin"].contains(&s.ident.to_string().as_str())))))
+    });
+    let mut v = Passed(false);
+    if let Some(b) = &f.default {
+        v.visit_block(b);
+    }
+    bound && v.0
 }
 
 /// `trait Parser { fn and_then<G: Parser>(self, g: G) }` (winnow): genel parametresinin sınırı yöntemin kendi trait'i.
@@ -1610,6 +1626,14 @@ mod tests {
         pub unsafe fn deref_mut(self) -> &'a mut T { unsafe { &mut *self.ptr.as_ptr() } }\n\
         pub fn as_ptr(self) -> *const T { self.ptr.as_ptr().cast_const() } }\n\
         fn r<'k, E: std::fmt::Debug + 'static>(e: NonNull<E>, _k: &'k u8) -> Ref<dyn std::fmt::Debug + 'static> { Ref::from_raw(e) }\n";
+
+    #[test]
+    fn self_siniri_aktaran_yontem() {
+        let f = |t: &str| passes_self_bound(&syn::parse_str(t).unwrap());
+        assert!(f("fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }"));
+        assert!(!f("fn frame(&mut self) -> F<'_, Self> where Self: Unpin { F(self) }"));
+        assert!(!f("fn copy_to(&mut self) where Self: Buf { self.len(); }"));
+    }
 
     #[test]
     fn dyn_gosterici_yapisi_calisir() {

@@ -29,6 +29,8 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     rule(crate_names, "`#![crate_name]` kaldırıldı (Cargo aynı adı zaten veriyor)");
     rule(readme_tests, "belge sınaması makrosu Rattle'da kapalı");
     rule(cow_impls, "genel `Cow<T>` impl'i Rattle'da `Cow<str>` için");
+    rule(cow_sources, "genel `Cow<T>`'den dönüşüm Rattle'da `Cow<str>` ve `Cow<[T]>` için");
+    rule(param_names, "genel parametrenin `type_name`'i Rattle'da parametrenin kendi adı");
     rule(primitive_str, "`core::primitive::str` takma adı yerine düz `str`");
     rule(deref_through_text_tests, "`String`'in `Deref`'ine sarmalayıcı üzerinden dayanan test Rattle'da kapalı");
     rule(type_name_tests, "tip adının metnini karşılaştıran test Rattle'da kapalı (`type_name`'in biçimi garanti değil)");
@@ -391,6 +393,100 @@ fn cow_impls(text: &str) -> Vec<Edit> {
                 twin.to_token_stream()
             ),
         ));
+    }
+    out
+}
+
+/// `impl<D, B: ToOwned + ?Sized> From<Cow<'static, B>> for Full<D> where D: From<&'static B> + From<B::Owned>` (http-body-util):
+/// Rattle'da `Cow` tipin biçimine göre ayrıdır. Metin ve dilim için birer ikiz yazılır.
+fn cow_sources(text: &str) -> Vec<Edit> {
+    struct Put(String, syn::Type, syn::Type);
+    impl VisitMut for Put {
+        fn visit_type_mut(&mut self, t: &mut syn::Type) {
+            let s = toks(t);
+            if s == self.0 {
+                *t = self.1.clone();
+            } else if s == format!("{} :: Owned", self.0) || s == format!("< {} as ToOwned > :: Owned", self.0) {
+                *t = self.2.clone();
+            } else {
+                visit_mut::visit_type_mut(self, t);
+            }
+        }
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut out = vec![];
+    for i in all_items(&ast) {
+        let syn::Item::Impl(i) = i else { continue };
+        let Some((_, tr, _)) = &i.trait_ else { continue };
+        if off_in_rattle(&i.attrs) || !toks(tr).contains("Cow <") {
+            continue;
+        }
+        let Some(p) = i.generics.type_params().map(|p| p.ident.to_string()).find(|p| {
+            let t = toks(tr);
+            t.contains(&format!(", {p} >")) && (toks(&i.generics) + &i.generics.where_clause.as_ref().map(toks).unwrap_or_default()).contains("ToOwned")
+                || t.contains(&format!("Cow < '_ , {p} >"))
+        }) else {
+            continue;
+        };
+        let twin = |to: syn::Type, owned: syn::Type, extra: Option<syn::GenericParam>| {
+            let mut twin = i.clone();
+            twin.attrs.clear();
+            twin.generics.params = twin.generics.params.into_iter().filter(|g| !matches!(g, syn::GenericParam::Type(t) if t.ident == p)).chain(extra).collect();
+            if let Some(w) = &mut twin.generics.where_clause {
+                w.predicates = std::mem::take(&mut w.predicates).into_iter().filter(|x| !matches!(x, syn::WherePredicate::Type(t) if toks(&t.bounded_ty) == p)).collect();
+            }
+            Put(p.clone(), to, owned).visit_item_impl_mut(&mut twin);
+            twin.to_token_stream()
+        };
+        let str_ = twin(syn::parse_quote!(str), syn::parse_quote!(::std::string::String), None);
+        let slice = twin(syn::parse_quote!([R2rU]), syn::parse_quote!(::std::vec::Vec<R2rU>), Some(syn::parse_quote!(R2rU: Clone + 'static)));
+        let at = start_of(&i.attrs, i.span());
+        let end = i.span().byte_range().end;
+        out.push((
+            at..end,
+            format!(
+                "#[cfg(not(feature = \"rattle\"))]\n{}\n\n// rattle-tr: Rattle'ın `Cow`'u genel tiple yazılamıyor; metin ve dilim için\n#[cfg(feature = \"rattle\")]\n{str_}\n\n#[cfg(feature = \"rattle\")]\n{slice}",
+                &text[at..end]
+            ),
+        ));
+    }
+    out
+}
+
+/// `.field("f", &type_name::<F>())` (http-body-util'in `Debug`'ları), `F`: sınırsız kapanış parametresi. Rattle'da tip adı `Any` ister;
+/// parametrenin adı yazılır (`type_name`'in metni zaten garanti değil).
+fn param_names(text: &str) -> Vec<Edit> {
+    if !text.contains("type_name::<") {
+        return vec![];
+    }
+    let Some(ast) = parse(text) else { return vec![] };
+    let mut out = vec![];
+    for i in all_items(&ast) {
+        let syn::Item::Impl(i) = i else { continue };
+        if off_in_rattle(&i.attrs) {
+            continue;
+        }
+        let bounds = toks(&i.generics) + &i.generics.where_clause.as_ref().map(toks).unwrap_or_default();
+        if bounds.contains("'static") || bounds.contains("Any") {
+            continue;
+        }
+        for x in &i.items {
+            let syn::ImplItem::Fn(f) = x else { continue };
+            if off_in_rattle(&f.attrs) {
+                continue;
+            }
+            let (at, end) = (start_of(&f.attrs, f.span()), f.span().byte_range().end);
+            let old = &text[at..end];
+            let mut new = old.to_string();
+            for p in i.generics.type_params() {
+                for path in ["::std::any::type_name", "std::any::type_name", "core::any::type_name", "any::type_name", "type_name"] {
+                    new = new.replace(&format!("{path}::<{}>()", p.ident), &format!("\"{}\"", p.ident));
+                }
+            }
+            if new != old {
+                out.push((at..end, format!("#[cfg(not(feature = \"rattle\"))]\n    {old}\n\n    #[cfg(feature = \"rattle\")]\n    {new}")));
+            }
+        }
     }
     out
 }
@@ -1327,6 +1423,14 @@ mod tests {
 
     #[test]
     fn cow_str_ikizi() {
+        let t = done(
+            cow_sources,
+            "impl<D, B> From<Cow<'static, B>> for Full<D> where D: Buf + From<&'static B> + From<B::Owned>, B: ToOwned + ?Sized { fn from(c: Cow<'static, B>) -> Self { x(c) } }",
+        );
+        assert!(t.contains("From < Cow < 'static , str > > for Full < D > where D : Buf + From < & 'static str > + From < :: std :: string :: String >"), "{t}");
+        assert!(t.contains("R2rU : Clone + 'static > From < Cow < 'static , [R2rU] > >") && t.contains("From < :: std :: vec :: Vec < R2rU > >"), "{t}");
+        let t = done(param_names, "impl<B: Debug, F> Debug for M<B, F> { fn fmt(&self) { a(&type_name::<F>()) } }");
+        assert!(t.contains("a(&\"F\")") && t.contains("a(&type_name::<F>())"), "{t}");
         let t = done(cow_impls, "impl<T> I for Cow<'_, T> where T: I + ToOwned + ?Sized { fn s(&self) -> u8 { T::s(self) } }");
         assert!(t.contains("impl I for Cow < '_ , str >") && t.contains("< str > :: s (self)"), "{t}");
     }

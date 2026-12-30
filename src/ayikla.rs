@@ -967,6 +967,10 @@ fn live_text(items: &[syn::Item], enabled: &[String]) -> String {
 fn collect_test_mods(file: &Path, items: &[syn::Item], enabled: &[String], out: &mut Vec<(PathBuf, usize, String, String)>) {
     for item in items {
         let syn::Item::Mod(m) = item else { continue };
+        // Rattle'da kendi yerine koyduğumuz yardımcı.
+        if m.ident == crate::esanli::NAME {
+            continue;
+        }
         let test_attr = m.attrs.iter().find(|a| {
             let t = quote::ToTokens::to_token_stream(*a).to_string().replace(' ', "");
             // `#[cfg(test)]` ya da `#[cfg(all(test, ..))]` (winnow'un `all(test, feature = "ascii")`'i).

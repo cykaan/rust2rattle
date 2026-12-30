@@ -130,6 +130,8 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::sistem::drop_barrier_asm(&root));
     // Rattle'da olmayan test bağımlılığını kullanan test modülleri kabuklanmadan önce Rattle derlemesinde kapanır.
     gated.extend(crate::ayikla::drop_pretty_assertions(&root));
+    // Kapatmadan önce: eş zamansız testler Rattle'da koşabilir.
+    gated.extend(crate::esanli::run(&root));
     gated.extend(crate::ayikla::gate_external_tests(&root));
     gated.extend(crate::ayikla::force_soft_backends(&root));
     gated.extend(crate::ayikla::gate_arch_select(&root));
@@ -139,6 +141,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::byte_slice_ptrs(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::pinmakro::run(&root));
+    gated.extend(crate::izdusum::run(&root));
     gated.extend(crate::igne::run(&root));
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));
@@ -833,7 +836,7 @@ fn has_open_test(text: &str) -> bool {
 
 /// Yalnız kanıtlı hedefi değiştiren kurallar (`rust2rattle kural kanit .`).
 pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
-    let rules: [fn(&Path) -> Vec<String>; 19] = [
+    let rules: [fn(&Path) -> Vec<String>; 20] = [
         crate::vektor::run,
         crate::bayt::run,
         crate::hucre::run,
@@ -852,6 +855,7 @@ pub(crate) fn proof_twins(root: &Path) -> Vec<String> {
         crate::sozdizim::run,
         crate::tipsayi::deep_in_tests,
         crate::kalip::run,
+        crate::son::run,
         // Ötekiler ham kodu kapattıktan sonra geriye kalan ölü kod.
         crate::olu::run,
     ];

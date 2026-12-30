@@ -42,6 +42,7 @@ mod dilimptr;
 mod dizi;
 mod dongu;
 mod duz;
+mod esanli;
 mod esit;
 mod gercek;
 mod guvenli;
@@ -52,6 +53,7 @@ mod igne;
 mod imza;
 mod incelt;
 mod inek;
+mod izdusum;
 mod kabukla;
 mod kalici;
 mod kalip;
@@ -79,6 +81,7 @@ mod rastgele;
 mod sabit;
 mod sargi;
 mod sistem;
+mod son;
 mod soyut;
 mod sozdizim;
 mod surec;
@@ -290,6 +293,9 @@ fn main() {
             "tampon" => tampon::run(&root),
             "dongu" => dongu::run(&root),
             "pinmakro" => pinmakro::run(&root),
+            "esanli" => esanli::run(&root),
+            "izdusum" => izdusum::run(&root),
+            "son" => son::run(&root),
             "karma" => karma::run(&root),
             "kanit" => port::proof_twins(&root),
             "cyuz" => cyuz::run(&root),

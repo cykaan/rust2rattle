@@ -328,7 +328,7 @@ fn safe_module(t: &str) -> Option<String> {
     let raw = old.replace("not(r2r_rustc)", "not(feature = \"r2r_kanit\"), not(r2r_rustc)");
     Some(t.replace(old, &format!("{SAFE}{raw}")).replace(
         uses,
-        "    #[cfg(not(feature = \"r2r_kanit\"))]\n    pub(crate) use with::{get_mut, map, map_mut};\n    #[allow(unused_imports)]\n    pub(crate) use with::{get_ref, get_unpin};",
+        "    #[cfg(any(not(feature = \"r2r_kanit\"), r2r_rustc))]\n    pub(crate) use with::{get_mut, map, map_mut};\n    #[allow(unused_imports)]\n    pub(crate) use with::{get_ref, get_unpin};",
     ))
 }
 
@@ -339,7 +339,12 @@ fn safe_item(text: &str, item: &syn::Item, edits: &mut Vec<Edit>) -> Option<usiz
     }
     let r = item.span().byte_range();
     let raw = |t: &str| ["::get_mut(", "::map_mut(", "::map(", "::Make::"].iter().any(|f| t.contains(&format!("__r2r_pin{f}")));
-    if !raw(&toks(item).replace(' ', "")) {
+    // Rattle'da kapalı yöntemler (`izdusum`'un özgün hâli) sayılmaz.
+    let mut live = item.clone();
+    if let syn::Item::Impl(im) = &mut live {
+        im.items.retain(|x| !matches!(x, syn::ImplItem::Fn(f) if crate::uyum::off_in_rattle(&f.attrs)));
+    }
+    if !raw(&toks(&live).replace(' ', "")) {
         return Some(0);
     }
     let syn::Item::Impl(im) = item else { return None };
