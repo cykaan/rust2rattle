@@ -142,6 +142,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::pinmakro::run(&root));
     gated.extend(crate::izdusum::run(&root));
+    gated.extend(crate::pinkutu::run(&root));
     gated.extend(crate::igne::run(&root));
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));

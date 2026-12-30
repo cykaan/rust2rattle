@@ -6,6 +6,7 @@ use crate::dilim::Texts;
 use crate::sargi::start_of;
 use crate::soyut::{Edit, apply, each_crate, toks};
 use syn::spanned::Spanned;
+use syn::visit::{self, Visit};
 
 const OFF: &str = crate::aile::OFF;
 const ON: &str = crate::aile::ON;
@@ -157,39 +158,44 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
         let dir = before[lib].0.parent()?.parent()?;
         let toml: toml::Table = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
         let has = |section: &str, name: &str| toml.get(section).and_then(|d| d.get(name)).is_some();
-        let mut texts = before.clone();
-        let mut n = 0;
-        for (_, t) in &mut texts {
-            if let Some((new, k)) = port(t) {
-                *t = new;
-                n += k;
+        for unpin in [true, false] {
+            let mut texts = before.clone();
+            let mut n = 0;
+            for (_, t) in &mut texts {
+                if let Some((new, k)) = port(t, unpin) {
+                    *t = new;
+                    n += k;
+                }
+            }
+            let any = |w: &str| texts.iter().any(|(_, t)| t.contains(w));
+            let yields = if any("__r2r_async::yield_now") { "    #[cfg(not(feature = \"rattle\"))]\n    pub(crate) use ::tokio::task::yield_now;\n" } else { "" };
+            let stream = if has("dependencies", "futures-core") { STREAM } else { "" };
+            let futures = if any("__r2r_async::fut") { FUTURES.replace("//STREAM", stream) } else { String::new() };
+            let module = RUN.replace("//YIELD", yields).replace("//FUTURES", &futures);
+            texts[lib].1 += &module;
+            if attempt(&texts) {
+                return Some(Ok(format!("{n} eş zamansız test Rattle'da küçük bir yoklama döngüsüyle koşuyor")));
             }
         }
-        let any = |w: &str| texts.iter().any(|(_, t)| t.contains(w));
-        let yields = if any("__r2r_async::yield_now") { "    #[cfg(not(feature = \"rattle\"))]\n    pub(crate) use ::tokio::task::yield_now;\n" } else { "" };
-        let stream = if has("dependencies", "futures-core") { STREAM } else { "" };
-        let futures = if any("__r2r_async::fut") { FUTURES.replace("//STREAM", stream) } else { String::new() };
-        let module = RUN.replace("//YIELD", yields).replace("//FUTURES", &futures);
-        texts[lib].1 += &module;
-        Some(if attempt(&texts) { Ok(format!("{n} eş zamansız test Rattle'da küçük bir yoklama döngüsüyle koşuyor")) } else { Err("eş zamansız testler çevrilemedi") })
+        Some(Err("eş zamansız testler çevrilemedi"))
     })
 }
 
-fn port(text: &str) -> Option<(String, usize)> {
+fn port(text: &str, unpin: bool) -> Option<(String, usize)> {
     let file = syn::parse_file(text).ok()?;
     let mut out: Vec<Edit> = vec![];
     let mut n = 0;
-    walk(&file.items, text, false, &mut out, &mut n);
+    walk(&file.items, text, (false, unpin), &mut out, &mut n);
     (!out.is_empty()).then(|| (apply(text, out), n))
 }
 
-fn walk(items: &[syn::Item], text: &str, test: bool, out: &mut Vec<Edit>, n: &mut usize) {
+fn walk(items: &[syn::Item], text: &str, (test, unpin): (bool, bool), out: &mut Vec<Edit>, n: &mut usize) {
     for i in items {
         match i {
             syn::Item::Mod(m) => {
                 let test = test || m.attrs.iter().any(|a| toks(a).replace(' ', "").starts_with("#[cfg(test") || toks(a).replace(' ', "").starts_with("#[cfg(all(test"));
                 if let Some((_, inner)) = &m.content {
-                    walk(inner, text, test, out, n);
+                    walk(inner, text, (test, unpin), out, n);
                 }
             }
             syn::Item::Fn(f) if test => {
@@ -200,11 +206,25 @@ fn walk(items: &[syn::Item], text: &str, test: bool, out: &mut Vec<Edit>, n: &mu
                     Some(k) if f.sig.asyncness.is_some() && matches!(f.sig.output, syn::ReturnType::Default) => {
                         let mark = &text[f.attrs[k].span().byte_range()];
                         let twin = new.replacen(mark, "#[test]", 1).replacen("async fn", "fn", 1);
-                        // Gövde bir eş zamansız bloğa girer.
-                        let Some(at) = twin.find('{') else { continue };
-                        let twin = format!("{}{{\n        crate::{NAME}::run(async {})\n    }}", &twin[..at], &twin[at..]);
+                        // Her `.await` yerinde sonuna kadar yoklanır; tanınmayan bir biçim varsa gövde bir eş zamansız bloğa girer.
+                        let twin = if let Some(twin) = waits(&twin) {
+                            twin
+                        } else {
+                            let Some(at) = twin.find('{') else { continue };
+                            format!("{}{{\n        crate::{NAME}::run(async {})\n    }}", &twin[..at], &twin[at..])
+                        };
                         out.push((r, format!("{OFF}\n    {new}\n\n    {ON}\n    {twin}")));
                         *n += 1;
+                    }
+                    // `fn body() -> impl Body`: Rust'ta gizli tipin `Unpin`'i görünür, Rattle'da yazılması gerekir.
+                    None if unpin
+                        && let syn::ReturnType::Type(_, t) = &f.sig.output
+                        && let syn::Type::ImplTrait(t) = &**t =>
+                    {
+                        let at = t.span().byte_range().end - r.start;
+                        let mut twin = text[r.clone()].to_string();
+                        twin.insert_str(at, " + Unpin");
+                        out.push((r, format!("{OFF}\n    {new}\n\n    {ON}\n    {}", paths(&twin))));
                     }
                     _ if new != text[r.clone()] => out.push((r, new)),
                     _ => {}
@@ -222,6 +242,49 @@ fn walk(items: &[syn::Item], text: &str, test: bool, out: &mut Vec<Edit>, n: &mu
     }
 }
 
+/// `x.await` → `crate::__r2r_async::run(x)`. İç içe `async` bloklarındakiler kalır.
+fn waits(f: &str) -> Option<String> {
+    struct Waits(Vec<Edit>, bool);
+    impl<'v> Visit<'v> for Waits {
+        fn visit_expr_await(&mut self, a: &'v syn::ExprAwait) {
+            let (base, all) = (a.base.span().byte_range(), a.span().byte_range());
+            self.0.push((base.start..base.start, format!("crate::{NAME}::run(")));
+            visit::visit_expr_await(self, a);
+            self.0.push((base.end..all.end, ")".into()));
+        }
+        fn visit_expr_async(&mut self, _: &'v syn::ExprAsync) {}
+        fn visit_macro(&mut self, m: &'v syn::Macro) {
+            if !toks(&m.tokens).contains(". await") {
+                return;
+            }
+            // Ayrıştırılan kopya yaşamaz, o yüzden düzeltmeleri ayrı toplanır.
+            match m.parse_body_with(syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+                Ok(args) => {
+                    let mut inner = Waits(vec![], false);
+                    args.iter().for_each(|e| inner.visit_expr(e));
+                    self.0.extend(inner.0);
+                    self.1 |= inner.1;
+                }
+                Err(_) => self.1 = true,
+            }
+        }
+    }
+    let ast: syn::ItemFn = syn::parse_str(f).ok()?;
+    let mut v = Waits(vec![], false);
+    v.visit_block(&ast.block);
+    if v.1 {
+        return None;
+    }
+    let mut out = f.to_string();
+    // Aynı yere iki ekleme olabilir (`a.await.b().await`); sondan başa, kararlı sırayla.
+    let mut edits: Vec<_> = v.0.into_iter().enumerate().collect();
+    edits.sort_by_key(|(k, (r, _))| (std::cmp::Reverse(r.start), std::cmp::Reverse(*k)));
+    for (_, (r, new)) in edits {
+        out.replace_range(r, &new);
+    }
+    Some(out)
+}
+
 fn paths(t: &str) -> String {
     t.replace("::futures_util::", "futures_util::")
         .replace("futures_util::", &format!("crate::{NAME}::fut::"))
@@ -231,6 +294,21 @@ fn paths(t: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn beklemeler() {
+        let f = |b: &str| waits(&format!("fn a() {{ {b} }}")).map(|t| t.replace("crate::__r2r_async::", ""));
+        assert_eq!(f("let x = b.f().await.unwrap().g().await;").unwrap(), "fn a() { let x = run(run(b.f()).unwrap().g()); }");
+        assert_eq!(f("assert!(b.f().await.is_none(), \"x\");").unwrap(), "fn a() { assert!(run(b.f()).is_none(), \"x\"); }");
+        assert_eq!(f("g(async { x.await }).await;").unwrap(), "fn a() { run(g(async { x.await })); }");
+        assert!(f("m!(a => b.await);").is_none());
+    }
+
+    #[test]
+    fn gizli_tip_unpin() {
+        let s = "#[cfg(test)]\nmod tests { fn b<I>(i: I) -> impl Body<D = u8> where I: X { i } }";
+        assert!(port(s, true).unwrap().0.contains("impl Body<D = u8> + Unpin where") && port(s, false).is_none());
+    }
 
     #[test]
     fn testler_doner() {
@@ -248,12 +326,12 @@ mod tests {
     fn iki() {}
 }
 ";
-        let (t, n) = port(s).unwrap();
+        let (t, n) = port(s, true).unwrap();
         assert_eq!(n, 1);
         syn::parse_file(&t).unwrap_or_else(|e| panic!("{e}\n{t}"));
         assert!(t.contains("use crate::__r2r_async::fut::StreamExt;"), "{t}");
         assert!(t.contains("#[cfg(not(feature = \"rattle\"))]\n    #[tokio::test]\n    async fn bir()"), "{t}");
-        assert!(t.contains("#[cfg(feature = \"rattle\")]\n    #[test]\n    fn bir() {\n        crate::__r2r_async::run(async {"), "{t}");
+        assert!(t.contains("#[cfg(feature = \"rattle\")]\n    #[test]\n    fn bir() {\n        crate::__r2r_async::run(crate::__r2r_async::yield_now());"), "{t}");
         assert!(t.contains("crate::__r2r_async::yield_now().await") && t.contains("crate::__r2r_async::fut::pin_mut!(x)"), "{t}");
         assert_eq!(t.matches("fn iki").count(), 1);
         let module = RUN.replace("//YIELD", "").replace("//FUTURES", &FUTURES.replace("//STREAM", STREAM));
