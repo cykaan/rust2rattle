@@ -171,6 +171,7 @@ Look, without changing anything:
 Port. These edit the folder in place, so commit first:
   port   --rattle <checkout>      every step below, then the Bazel files Rattle builds with
       --partial                   switch off what Rattle rejects, and list it
+      --deps                      port the libraries it uses that nobody has ported yet
       --features a,b              build with these features
       --no-default-features       build without the default ones
       --without-serde             leave the serde feature out
@@ -183,6 +184,7 @@ Port. These edit the folder in place, so commit first:
   shell  [--rattle <checkout>]    move code that calls other crates to *_kabuk.rs files
   thin   [--target <triple>]      take pure code back out of those files
   bridge <shell.rs>               write the Rattle side of a shell file
+  close                           switch off what stands at each `file:line why` on its input
 
 Options for every command:
   --ported a,b                    count these libraries as ported
@@ -205,6 +207,7 @@ Yalnız bakar:
 Taşır. Klasörü yerinde değiştirir, önce commit'leyin:
   port   --rattle <depo>          aşağıdakilerin hepsi, sonra Bazel dosyaları
       --kismi                     Rattle'ın reddettiğini kapatır ve listeler
+      --eksikler                  kayıtta olmayan kütüphanelerini de çevirir
       --ozellikler a,b            bu özelliklerle
       --varsayilansiz             varsayılan özellikler olmadan
       --serdesiz                  serde özelliği olmadan
@@ -217,6 +220,7 @@ Taşır. Klasörü yerinde değiştirir, önce commit'leyin:
   shell (kabukla) [--rattle ..]   dışa dokunan kodu *_kabuk.rs dosyalarına taşır
   thin (incelt)  [--hedef ..]     saf kodu oradan geri alır
   bridge (kopru) <kabuk.rs>       kabuğun Rattle tarafını yazar
+  close                           girdideki her `dosya:satır neden` yerindeki öğeyi kapatır
 
 Her komutta:
   --var a,b                       bu kütüphaneler taşınmış sayılır

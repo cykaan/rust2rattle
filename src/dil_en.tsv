@@ -633,3 +633,17 @@ Rattle'ın MODULE.bazel'inde Rust derleyici ayarı bulunamadı	Rattle's MODULE.b
 {}: Rattle'a giren crate'lerin klasörleri çıkarıldı	{}: took out the folders of crates that enter Rattle
 `{}`: testleri Rattle'da kurulmadı: {} içinde ASCII olmayan ad `{}` var, Rattle okuyamıyor	`{}`: its tests aren't set up in Rattle: {} has the non-ASCII name `{}`, which Rattle can't read
 `{}` kütüphanesinin `{}` özelliği kutuphaneler'de kapalı	library `{}` has its feature `{}` off in kutuphaneler
+{}: kütüphanenin kökü `{}` yerine artık `src/lib.rs`	{}: the library's root is now `src/lib.rs`, not `{}`
+denetimler projenin `rust-toolchain`'iyle değil, kurulu varsayılan Rust ile yapıldı ({})	checked with your default Rust ({}), not the project's `rust-toolchain`
+bağımlılık `{}` çevrilmedi: {}	dependency `{}` not ported: {}
+bağımlılık `{}` daha önce çevrilmiş	dependency `{}` was ported before
+bağımlılık {}/{}: {}	dependency {}/{}: {}
+bağımlılık `{}` Rattle'a çevrildi, {} öğesi kapalı{}	dependency `{}` ported, {} items off{}
+; kanıtı elle yazılmalı	; its proof has to be written by hand
+bağımlılık `{}` çevrilemedi: {} (ayrıntı: {}/{}.md)	dependency `{}` couldn't be ported: {} (details: {}/{}.md)
+işletim sistemine ya da C'ye bağlanıyor, Rust'ta kalır	it calls the operating system or C, so it stays in Rust
+`read_volatile(&x)` Rattle'da düz okuma (süre sabitliği orada garanti değil)	`read_volatile(&x)` is a plain read under Rattle (constant time isn't guaranteed there)
+{}/{} işlev Rattle derlemesinde kapalı	{}/{} functions are off in the Rattle build
+{}: Rust 2015 yolları (`use a::b`) 2018 biçiminde (`use crate::a::b`)	{}: Rust 2015 paths (`use a::b`) are written the 2018 way (`use crate::a::b`)
+denetimsiz dilim işlemi Rattle'da denetimli	unchecked slice operations are checked under Rattle
+boyutsuz tipli takma ad kendi adıyla yazıldı	uses of an alias with an unsized type have an alias of their own

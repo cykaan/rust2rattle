@@ -4,6 +4,7 @@
 #   scripts/prove.sh strsim           a library from rattle-tr/kutuphaneler
 #   scripts/prove.sh path/to/crate    a crate that `rust2rattle port` has converted
 #   scripts/prove.sh --tests strsim   its unit tests are proved too
+#   scripts/prove.sh --close path     switch off what can't be proved, one round after another, and prove the rest
 #
 # It downloads a prebuilt compiler (150 MB), checks its SHA-256, and fetches the library's sources from GitHub. All of
 # it goes to ~/.cache/rust2rattle (RUST2RATTLE_CACHE): 2 GB, and about 0.5 GB more for each dependency while a proof
@@ -17,10 +18,15 @@ COMMIT=0c74e14ef31924293d8eb30f60b7db1a0b558cd1
 SHA=fe8f6340c6e8b0823b7c5e399e7709b39bd836e4067a8413a30fc18f6309325a
 
 tests=()
-if [ "${1:-}" = --tests ]; then
-  tests=(--testli)
+close=
+while :; do
+  case "${1:-}" in
+    --tests) tests=(--testli) ;;
+    --close) close=1 ;;
+    *) break ;;
+  esac
   shift
-fi
+done
 if [ $# -ne 1 ] || [ "$1" = -h ] || [ "$1" = --help ]; then
   sed -n '2,/^set /{/^set /!s/^# \{0,1\}//p}' "$0"
   exit 2
@@ -34,6 +40,10 @@ for tool in git curl zstd python3 sha256sum; do
 done
 
 here=$(cd "$(dirname "$0")" && pwd)
+if [ -n "$close" ]; then
+  tool=${RUST2RATTLE:-$here/../target/release/rust2rattle}
+  [ -x "$tool" ] || tool=$(command -v rust2rattle) || { echo "prove.sh: --close needs rust2rattle (cargo install --path $here/..)" >&2; exit 2; }
+fi
 cache=${RUST2RATTLE_CACHE:-$HOME/.cache/rust2rattle}/$NAME
 mkdir -p "$cache"
 if [ "$(df -Pk "$cache" | awk 'NR == 2 { print $4 }')" -lt 5000000 ]; then
@@ -66,9 +76,10 @@ if [ ! -e "$cache/ready" ]; then
   [ -n "${RATTLE_PROVER:-}" ] || rm -f "$package"
 fi
 
+registry=$cache/rattle-tr/kutuphaneler
 crate=$1
-if [ ! -d "$crate" ] && [ -d "$cache/rattle-tr/kutuphaneler/$crate" ]; then
-  crate=$cache/rattle-tr/kutuphaneler/$crate
+if [ ! -d "$crate" ] && [ -d "$registry/$crate" ]; then
+  crate=$registry/$crate
 fi
 if [ ! -e "$crate/BUILD.bazel" ]; then
   echo "prove.sh: no library called \`$1\`, and no converted crate there (run \`rust2rattle port\` on it first)" >&2
@@ -80,12 +91,68 @@ if ! grep -q '\.kanitli"' "$crate/BUILD.bazel"; then
 fi
 export TMPDIR=${TMPDIR:-/tmp}
 # What a proof leaves behind, about 0.5 GB for each library, takes only seconds to make again.
-trap 'rm -rf "$cache/rattle-prover/onbellek"' EXIT
+trap 'rm -rf "$cache/rattle-prover/onbellek" "$cache/registry"' EXIT
+
+prove() {
+  if [ -z "$close" ]; then
+    attempt "$@"
+    return
+  fi
+  local out places
+  for _ in $(seq 40); do
+    if out=$(attempt "$@"); then
+      local off all left
+      left=$("$tool" close "$1" --count || true)
+      IFS='/ ' read -r off all _ <<< "$left"
+      if [ "$off" -gt 0 ] && [ $((off * 2)) -gt "$all" ]; then
+        echo "$(basename "$1"): NOT proved in any useful sense: $left, over half of it"
+        return 1
+      fi
+      echo "$out"
+      echo "  $left"
+      return 0
+    fi
+    # `  src/lib.rs:12:5 | why` in this crate; a path elsewhere is another library's.
+    places=$(sed -nE 's/^  ([^/ |][^ |]*:[0-9]+):[0-9]+ \| (.*)/\1 \2/p' <<< "$out")
+    if [ -z "$places" ] || ! "$tool" close "$1" <<< "$places" > "$cache/closed" 2>&1; then
+      echo "$out"
+      return 1
+    fi
+    sed -nE 's/^partial: /  off: /p' "$cache/closed"
+  done
+  return 1
+}
+
+attempt() {
+  python3 "$here/yerel-rattle.py" --kanit --en "${@:2}" --derleyici "$cache/rattle-prover" \
+    --rattle "$cache/rattle-tr/rattle" --kayit "$registry" "$1"
+}
+
+failed=0
+if [ -d "$crate/rattle-deps/kutuphaneler" ]; then
+  # `port --deps` left the libraries it ported there; they stand next to the ones from rattle-tr, and are proved first.
+  mkdir -p "$cache/registry/kutuphaneler"
+  ln -sfn "$registry"/* "$cache/registry/kutuphaneler/"
+  deps=$(cd "$crate" && pwd)/rattle-deps
+  mapfile -t own < "$deps/order"
+  for dep in "${own[@]}"; do
+    ln -sfn "$deps/kutuphaneler/$dep" "$cache/registry/kutuphaneler/"
+  done
+  registry=$cache/registry/kutuphaneler
+  for dep in "${own[@]}"; do
+    echo "proving $dep, which $1 uses ..."
+    force=()
+    grep -q '\.kanitli"' "$registry/$dep/BUILD.bazel" || force=(--zorla)
+    prove "$registry/$dep" "${force[@]}" || failed=1
+  done
+fi
 echo "proving $1 ..."
-if python3 "$here/yerel-rattle.py" --kanit --en "${tests[@]}" --derleyici "$cache/rattle-prover" \
-  --rattle "$cache/rattle-tr/rattle" --kayit "$cache/rattle-tr/kutuphaneler" "$crate"; then
-  echo "Proved means free of undefined behaviour. It says nothing about panics or right answers."
-else
+if ! prove "$crate" "${tests[@]}"; then
   echo "Not proved. That doesn't have to mean a bug: raw pointers, for one, need a proof written by hand."
   exit 1
 fi
+if [ $failed = 1 ]; then
+  echo "$1 is proved only if the libraries above that weren't proved keep to their contracts."
+  exit 1
+fi
+echo "Proved means free of undefined behaviour. It says nothing about panics or right answers."

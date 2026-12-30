@@ -205,7 +205,9 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
         if pinned_out {
             report.push(format!("`{}`: derleme betiğinin `OUT_DIR`'a ürettiği dosyalar kaynağa kopyalandı (Rattle'da sabit yolla okunur)", c.name));
         }
-        if o.libs || (uses_out_dir && !pinned_out) {
+        // Betik bu özelliklerle dosya üretmediyse `OUT_DIR`'ı okuyan kod da kapalıdır (libm'in karşılaştırma testleri).
+        let wrote = o.out_dir.as_deref().is_none_or(|d| fs::read_dir(d).is_ok_and(|mut e| e.next().is_some()));
+        if o.libs || (uses_out_dir && wrote && !pinned_out) {
             report.push(format!("`{}`: derleme betiği {}, sabitlenmedi", c.name, if o.libs { "yerel kütüphane bağlıyor" } else { "OUT_DIR'a kod üretiyor" }));
             continue;
         }

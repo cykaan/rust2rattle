@@ -23,6 +23,101 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>) -> Ve
     close(root, rattle, available, &wanted, vec![], HashSet::new(), false)
 }
 
+/// `rust2rattle close <crate>`: girdiden okunan her `dosya:satır ileti` (Rattle'ın derleyicisinin ya da kanıtlayıcısının
+/// takıldığı yer) için oradaki öğeyi Rattle derlemesinde kapatır, sonra ona bağlı olanları da. Döner: rapor satırları.
+pub(crate) fn close_at(root: &Path, input: &str) -> Vec<String> {
+    let targets: Vec<(PathBuf, usize, String)> = input
+        .lines()
+        .filter_map(|l| {
+            let (at, why) = l.trim().split_once(' ')?;
+            let (file, line) = at.rsplit_once(':')?;
+            Some((root.join(file), line.parse().ok()?, format!("Rattle: {}", why.trim())))
+        })
+        .collect();
+    let (mut report, mut touched) = (vec![], HashSet::new());
+    if gate(root, &targets, &mut report, &mut touched, false) == 0 {
+        return report;
+    }
+    for _ in 0..40 {
+        let errs = rattle_errors(root, &|_: &Crate| true, false);
+        if errs.is_empty() || gate(root, &errs, &mut report, &mut touched, false) == 0 {
+            break;
+        }
+    }
+    crate::kapat::ensure_rattle_feature(&root.join("Cargo.toml"));
+    report
+}
+
+/// Crate'in işlevlerinden (testler hariç) kaçı Rattle derlemesinde kapalı: (kapalı, hepsi).
+pub(crate) fn share(dir: &Path) -> (usize, usize) {
+    struct V(bool, usize, usize);
+    impl V {
+        fn inside(&mut self, attrs: &[syn::Attribute], visit: impl FnOnce(&mut Self)) {
+            let old = self.0;
+            self.0 |= off(attrs);
+            visit(self);
+            self.0 = old;
+        }
+        fn count(&mut self) {
+            self.1 += self.0 as usize;
+            self.2 += 1;
+        }
+    }
+    impl<'a> Visit<'a> for V {
+        fn visit_item(&mut self, i: &'a syn::Item) {
+            let attrs = attrs_of(i);
+            // Bizim yardımcılarımız ve yalnız Rattle'da açık ikizler crate'in kendi kodu değil; testler sayılmaz.
+            let skip = attrs.iter().any(|a| {
+                let t = quote::ToTokens::to_token_stream(a).to_string().replace(' ', "");
+                t.contains("cfg(test)")
+                    || t.contains("cfg(all(test")
+                    || t == "#[test]"
+                    || t.starts_with("#[cfg(feature=\"rattle\"")
+                    || t.starts_with("#[cfg(all(feature=\"rattle\"")
+            }) || matches!(i, syn::Item::Mod(m) if m.ident.to_string().starts_with("__r2r"));
+            if !skip {
+                self.inside(attrs, |v| {
+                    if matches!(i, syn::Item::Fn(_)) {
+                        v.count();
+                    }
+                    syn::visit::visit_item(v, i);
+                });
+            }
+        }
+        fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+            self.inside(&f.attrs, |v| v.count());
+        }
+        fn visit_trait_item_fn(&mut self, f: &'a syn::TraitItemFn) {
+            if f.default.is_some() {
+                self.inside(&f.attrs, |v| v.count());
+            }
+        }
+        fn visit_block(&mut self, _: &'a syn::Block) {}
+    }
+    let mut files = Vec::new();
+    rust_files_all(&dir.join("src"), &HashSet::new(), &mut files);
+    let mut v = V(false, 0, 0);
+    let mut closed: Vec<PathBuf> = vec![];
+    let asts: Vec<(PathBuf, syn::File)> = files.into_iter().filter_map(|f| Some((f.clone(), syn::parse_file(&fs::read_to_string(&f).ok()?).ok()?))).collect();
+    for (f, ast) in &asts {
+        let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let base = if matches!(stem, "lib" | "main" | "mod") { f.parent().unwrap_or(dir).to_path_buf() } else { f.with_extension("") };
+        for i in &ast.items {
+            if let syn::Item::Mod(m) = i
+                && m.content.is_none()
+                && off(&m.attrs)
+            {
+                closed.extend([base.join(format!("{}.rs", m.ident)), base.join(m.ident.to_string())]);
+            }
+        }
+    }
+    for (f, ast) in &asts {
+        v.0 = closed.iter().any(|c| f == c || f.starts_with(c));
+        v.visit_file(ast);
+    }
+    (v.1, v.2)
+}
+
 /// Programların çekirdeği (`program`): Rattle'a kabuk girmez, köprü de kurulmaz. Programda kabuk çekirdeği çağırır,
 /// çekirdek kabuğu değil; kabuğa ya da Rattle'da olmayan bir kütüphaneye dokunan öğeler Rattle'da kapanır, kalan
 /// çekirdek Rattle'a kendi başına girer. Rust programı değişmez.
@@ -727,6 +822,15 @@ fn enclosing_test(items: &[syn::Item], line: usize, in_test: bool) -> Option<(us
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kapali_islev_payi() {
+        let d = std::env::temp_dir().join(format!("r2r-pay-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("src")).unwrap();
+        std::fs::write(d.join("src/lib.rs"), "fn a() {}\n#[cfg(not(feature = \"rattle\"))]\nfn b() {}\nstruct S;\nimpl S { fn c() {} }\n#[cfg(not(feature = \"rattle\"))]\nimpl S { fn d() {} fn e() {} }\n#[cfg(test)]\nmod t { fn x() {} }\n").unwrap();
+        assert_eq!(super::share(&d), (3, 5));
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     use super::*;
 
     #[test]

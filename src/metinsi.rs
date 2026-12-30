@@ -12,8 +12,8 @@ use std::path::Path;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
-type Attempt<'a> = &'a dyn Fn(&Texts) -> bool;
-type Outcome = Option<Result<String, &'static str>>;
+pub(crate) type Attempt<'a> = &'a dyn Fn(&Texts) -> bool;
+pub(crate) type Outcome = Option<Result<String, &'static str>>;
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = vec![];
@@ -327,7 +327,7 @@ fn static_asserts(text: &str) -> Vec<Edit> {
 }
 
 /// Kökte yardımcı modül isteyen kural; hiçbir yer değişmezse modül de yazılmaz.
-fn with_helper(before: &Texts, li: usize, attempt: Attempt, find: fn(&str) -> Vec<Edit>, helper: &str, what: &str) -> Outcome {
+pub(crate) fn with_helper(before: &Texts, li: usize, attempt: Attempt, find: fn(&str) -> Vec<Edit>, helper: &str, what: &str) -> Outcome {
     let name = helper.split("mod ").nth(1)?.split(' ').next()?;
     if before[li].1.contains(&format!("mod {name}")) || before.iter().all(|(_, t)| find(t).is_empty()) {
         return None;

@@ -40,6 +40,7 @@ mod bosyer;
 mod boylu;
 mod cyuz;
 mod denetimli;
+mod deyim;
 mod dilim;
 mod dilimptr;
 mod dizi;
@@ -48,6 +49,7 @@ mod duz;
 mod esanli;
 mod esit;
 mod gercek;
+mod getir;
 mod guvenli;
 mod hata;
 mod havuz;
@@ -90,16 +92,19 @@ mod sozdizim;
 mod surec;
 mod surum;
 mod tablo;
+mod takma;
 mod tampon;
 mod tarayici;
 mod tipsayi;
 mod tipyaz;
 mod turet;
+mod ucucu;
 mod uygulama;
 mod uyum;
 mod vektor;
 mod vektorsuz;
 mod yazici;
+mod yer;
 mod yerel;
 mod yuva;
 
@@ -258,6 +263,8 @@ fn main() {
             "--no-default-features" => *a = "--varsayilansiz".into(),
             "--closed-when-proved" => *a = "--kanitta-kapali".into(),
             "--without-serde" => *a = "--serdesiz".into(),
+            "--no-shell" => *a = "--kabuksuz".into(),
+            "--deps" => *a = "--eksikler".into(),
             _ => {}
         }
     }
@@ -281,6 +288,20 @@ fn main() {
             std::process::exit(1);
         }
         return;
+    }
+    if args.first().is_some_and(|a| a == "close") {
+        let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
+        let root = fs::canonicalize(&root).unwrap_or(root);
+        // SAFETY: tek iş parçacıklı başlangıç; başka iş parçacığı ortamı okumuyor.
+        unsafe { std::env::set_var("RUSTFLAGS", "--cfg r2r_rustc --check-cfg cfg(r2r_rustc) --cap-lints warn") };
+        yer::newer_rust(&root);
+        let report = if args.iter().any(|a| a == "--count") { vec![] } else { kismi::close_at(&root, &std::io::read_to_string(std::io::stdin()).unwrap_or_default()) };
+        for r in &report {
+            println!("{}", dil::out(r));
+        }
+        let (off, all) = kismi::share(&root);
+        println!("{}", dil::out(&format!("{off}/{all} işlev Rattle derlemesinde kapalı")));
+        std::process::exit(if report.is_empty() { 1 } else { 0 });
     }
     // Geliştirme: tek kuralı dönüştürülmüş bir projede çalıştırır (`rust2rattle kural kiyas .`).
     if args.first().is_some_and(|a| a == "kural") {
@@ -443,6 +464,17 @@ fn main() {
             }
             None => false,
         };
+        if let Some(i) = args.iter().position(|a| a == "--kabuksuz") {
+            args.remove(i);
+            port::NO_SHELL.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let deps = match args.iter().position(|a| a == "--eksikler") {
+            Some(i) => {
+                args.remove(i);
+                true
+            }
+            None => false,
+        };
         let closed = args.iter().position(|a| a == "--kanitta-kapali").map(|i| args.drain(i..(i + 2).min(args.len())).nth(1).unwrap_or_default());
         let extra: Vec<String> = match args.iter().position(|a| a == "--ozellikler") {
             Some(i) => {
@@ -479,7 +511,7 @@ fn main() {
         {
             let _ = port::FEATURES.set((r, no_default, extra));
         }
-        if let Err(e) = port::run(Path::new(&root), Path::new(&rattle), &available, thin) {
+        if let Err(e) = port::run(Path::new(&root), Path::new(&rattle), &available, thin, deps) {
             esay!("rust2rattle port: {e}");
             std::process::exit(1);
         }
@@ -702,7 +734,7 @@ fn find_crates(dir: &Path, out: &mut Vec<Crate>) {
         let name = e.file_name().to_string_lossy().to_string();
         // Kısayollar (ör. Bazel'in `bazel-*` çıktıları) projenin parçası değil.
         let link = e.file_type().is_ok_and(|t| t.is_symlink());
-        if p.is_dir() && !link && !name.starts_with('.') && !name.starts_with("bazel-") && name != "target" && name != bicim::DEPS {
+        if p.is_dir() && !link && !name.starts_with('.') && !name.starts_with("bazel-") && name != "target" && name != bicim::DEPS && name != getir::DIR {
             find_crates(&p, out);
         }
     }

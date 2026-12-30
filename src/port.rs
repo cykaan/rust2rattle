@@ -8,6 +8,10 @@ use std::fmt::Write as _;
 /// Bazel dosyalarının üretildiğini gösteren ilk satır; yalnız bunu taşıyan dosyalar yeniden yazılır.
 const MARK: &str = "# rust2rattle port üretti";
 
+/// `--kabuksuz`: dışa dokunan kod kabuğa taşınmaz, yerinde kalır; `--kismi` onu Rattle'da kapatır. Ortak kayda giren
+/// kütüphanenin köprüsü olamaz.
+pub(crate) static NO_SHELL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// crates.io'dan gelen bir bağımlılık.
 #[derive(Clone)]
 struct Ext {
@@ -35,14 +39,15 @@ struct Info {
     checked: Vec<String>,
 }
 
-pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin: bool) -> Result<(), String> {
+pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin: bool, deps: bool) -> Result<(), String> {
     let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
     // Rust'taki bütün denetimler `r2r_rustc` işaretiyle: Rattle'a özgü kod (std'nin sistem çağrısı sarmalayıcıları gibi,
     // Rust'ta yok) yalnız Rattle'da derlenir; Rust aynı yerde asıl kodu görür. Rattle bu işareti tanımaz, kapalı sayar.
     {
         let mut flags = std::env::var("RUSTFLAGS").unwrap_or_default();
         if !flags.contains("r2r_rustc") {
-            flags.push_str(" --cfg r2r_rustc --check-cfg cfg(r2r_rustc)");
+            // `deny(warnings)` yazan crate'te (libm) yeni Rust'ın bir uyarısı öğeleri kapattırmasın.
+            flags.push_str(" --cfg r2r_rustc --check-cfg cfg(r2r_rustc) --cap-lints warn");
             // SAFETY: tek iş parçacıklı başlangıç; başka iş parçacığı ortamı okumuyor.
             unsafe { std::env::set_var("RUSTFLAGS", flags.trim()) };
         }
@@ -53,6 +58,24 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     if !module_dir.join("MODULE.bazel").exists() {
         return Err(format!("{}: Rattle deposu değil (rattle/MODULE.bazel yok)", rattle.display()));
     }
+    let mut gated: Vec<String> = crate::yer::newer_rust(&root).into_iter().collect();
+    gated.extend(crate::yer::run(&root));
+    gated.extend(crate::yer::edition_2018(&root));
+    // Kayıtta olmayan kütüphaneler: çevrilenler kayıttakilerin yanında durur, bundan sonrası farkı bilmez.
+    let (rattle, module_dir) = if deps {
+        let options: Vec<String> = match FEATURES.get() {
+            Some((_, no_default, extra)) => {
+                no_default.then(|| "--no-default-features".to_string()).into_iter().chain((!extra.is_empty()).then(|| format!("--features={}", extra.join(",")))).collect()
+            }
+            None => vec![],
+        };
+        let (over, report) = crate::getir::run(&root, &rattle, &options)?;
+        gated.extend(report);
+        let module = over.join("rattle");
+        (over, module)
+    } else {
+        (rattle, module_dir)
+    };
     // rattle-tr'nin `kutuphaneler/` klasöründe Rattle'a çevrilmiş kütüphaneler: kodları kabuğa gitmez.
     let ported: HashSet<String> = fs::read_dir(rattle.join("kutuphaneler"))
         .into_iter()
@@ -65,7 +88,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     // Rattle'da proc makro yok: bilinenler (thiserror, deprecate-until) önce düz Rust'a açılır, o
     // crate'ler bağımlılıktan çıkar; böylece kabuğa gitmezler.
     // Program olan crate'ler önce kütüphane + ince `main` olur; sonraki adımlar yalnız kütüphaneye bakar.
-    let mut gated = crate::uygulama::copy_shared(&root);
+    gated.extend(crate::uygulama::copy_shared(&root));
     gated.extend(crate::program::run(&root));
     crate::program::find_parts(&root, available);
     gated.extend(crate::tarayici::run(&root));
@@ -141,14 +164,20 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::byte_slice_ptrs(&root));
     // Kabuklamadan önce: Rattle'ın bilmediği yöntem fonksiyonu kabuğa göndermesin (http-body).
     gated.extend(crate::pinmakro::run(&root));
+    gated.extend(crate::ucucu::run(&root));
     gated.extend(crate::izdusum::run(&root));
     gated.extend(crate::igne::run(&root));
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));
     gated.extend(crate::gercek::before_shelling(&root));
-    esay!("1/6 kabuklama");
-    analyze(&root, available, Mode::Shell);
-    if thin {
+    let shelled = !NO_SHELL.load(std::sync::atomic::Ordering::Relaxed);
+    if shelled {
+        esay!("1/6 kabuklama");
+        analyze(&root, available, Mode::Shell);
+    }
+    if !shelled {
+        // Kabuk yoksa inceltilecek bir şey de yok.
+    } else if thin {
         esay!("2/6 inceltme (rust-analyzer; birkaç dakika sürebilir)");
         analyze(&root, available, Mode::Thin(None));
     } else {
@@ -184,6 +213,8 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::metin::run(&root));
     // `utf8_checked`'ten önce: metni hazır olan yerde denetim hiç gerekmez.
     gated.extend(crate::guvenli::run(&root));
+    gated.extend(crate::deyim::run(&root));
+    gated.extend(crate::takma::run(&root));
     gated.extend(crate::ayikla::utf8_checked(&root));
     gated.extend(crate::ayikla::safe_unaligned_reads(&root));
     gated.extend(crate::ayikla::ref_casts(&root));
@@ -1024,7 +1055,7 @@ fn bazel(root: &Path, module_dir: &Path, infos: &[Info]) -> Result<Vec<String>, 
                 "{MARK}.\nbuild --@rules_rust//rust/toolchain/channel=nightly\nbuild --incompatible_strict_action_env\nbuild --sandbox_default_allow_network=false\ntest --test_output=errors\ntry-import %workspace%/user.bazelrc\n"
             ),
         ),
-        (".bazelignore", format!("target\n{}\n", crate::bicim::DEPS)),
+        (".bazelignore", format!("target\n{}\n{}\n", crate::bicim::DEPS, crate::getir::DIR)),
     ] {
         if f == ".bazelignore" {
             match fs::read_to_string(root.join(f)) {
