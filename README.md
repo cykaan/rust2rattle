@@ -423,8 +423,7 @@ writes its futures with it. `project_replace` on an enum stays `unsafe`, and its
 
 `rust2rattle kural izdusum` does the same for a pin projection written out by hand (http-body-util's `Either`).
 `rust2rattle kural esanli` runs `#[tokio::test]` functions in Rattle as plain tests, on a small polling loop with the few
-`futures_util` helpers that they use; each `.await` is polled to its end in place. `rust2rattle kural pinkutu` reaches the
-`&self` methods of a `Pin<Box<dyn Trait>>` field through a small safe trait, at the price of a second box.
+`futures_util` helpers that they use.
 `rust2rattle kural son` marks a trait's provided methods `final` in Rattle when a blanket impl means that nothing can override
 them, since the prover needs that for a bound like `F: Future`. http-body-util is proved with its tests this way and is in the
 registry, and so is a crate that uses it.

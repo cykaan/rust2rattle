@@ -74,7 +74,6 @@ mod metinsi;
 mod muhur;
 mod olu;
 mod parca;
-mod pinkutu;
 mod pinmakro;
 mod port;
 mod program;
@@ -295,7 +294,6 @@ fn main() {
             "dongu" => dongu::run(&root),
             "pinmakro" => pinmakro::run(&root),
             "esanli" => esanli::run(&root),
-            "pinkutu" => pinkutu::run(&root),
             "izdusum" => izdusum::run(&root),
             "son" => son::run(&root),
             "karma" => karma::run(&root),

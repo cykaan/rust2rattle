@@ -296,15 +296,10 @@ sürümde "tanınmıyor" der ve eski yol (`igne`) sürer. `enum`'da `project_rep
 Proj::Left(Pin::new_unchecked(x)) }` (http-body-util'in `Either`'ı) Rattle'da `pin` alanlı bir ikiz tip ve aynı kalıbın güvenli
 hâli olur. Gövdede tanınmayan bir ham işlem varsa dokunulmaz.
 
-**Eş zamansız testler (`src/esanli.rs`, `kural esanli`).** tokio Rattle'da yok. `#[tokio::test]` Rattle'da düz bir `#[test]`'tir ve
-her `.await`'i `__r2r_async::run` ile yerinde bitene kadar yoklar; tanınmayan bir biçim varsa bütün gövde bir `async` bloğuna
-girer. Testlerdeki `-> impl Trait` işlevleri ikizde `+ Unpin` alır (Rust'ta gizli tipin `Unpin`'i zaten görünür). Testlerin kullandığı birkaç `futures_util` parçasının küçük karşılığı da
+**Eş zamansız testler (`src/esanli.rs`, `kural esanli`).** tokio Rattle'da yok. `#[tokio::test]` Rattle'da düz bir
+`#[test]`'tir ve gövdesini `__r2r_async::run` ile bitene kadar yoklar. Testlerdeki `-> impl Trait` işlevleri ikizde `+ Unpin`
+alır (Rust'ta gizli tipin `Unpin`'i zaten görünür). Testlerin kullandığı birkaç `futures_util` parçasının küçük karşılığı da
 o modüldedir; Rust'ta aynı ad gerçek crate'i gösterir. Zamanlayıcı ve iş parçacığı isteyen testler için yetmez.
-
-**Sabitli `dyn` kutusu (`src/pinkutu.rs`, `kural pinkutu`).** Rattle'da `Pin<Box<dyn Body>>`'nin yalnız `as_mut`'ı vardır, `&self`
-alan yöntem çağrılamaz. Trait'i yalnız alana aktararak uygulayan tiplerde (`BoxBody`) kutunun içine `R2rHeldBody<B>(Pin<Box<B>>)`
-girer, `dyn` de yöntemleri `&mut self`/`&self` alan `R2rPinnedBody`'nin olur. `unsafe` yoktur, bir kutu fazla ayrılır. Kanıtlı
-hedefte kurucu parametrelerine `'static` ister. Alan başka türlü kullanılıyorsa dokunulmaz.
 
 **`final` yöntemler ve kapanış ömrü (`src/son.rs`, `kural son`).** `impl<T: Body> BodyExt for T {}` varsa hazır yöntemleri hiçbir
 impl değiştiremez; Rattle'da `final fn` yazılır, ispatlayıcı `F: Future` gibi sınırları ancak öyle kabul eder. Ayrıca `dyn .. +

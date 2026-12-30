@@ -135,9 +135,7 @@ fn lasting(text: &str, items: &[&syn::Item], held: &HashSet<String>) -> Vec<Edit
     for i in items {
         let syn::Item::Impl(im) = i else { continue };
         let syn::Type::Path(ty) = &*im.self_ty else { continue };
-        // `pinkutu` ikizi zaten yazmış olabilir.
-        let split = im.attrs.iter().any(|a| toks(a).contains("r2r_kanit"));
-        if split || off_in_rattle(&im.attrs) || !ty.path.segments.last().is_some_and(|s| held.contains(&s.ident.to_string())) {
+        if off_in_rattle(&im.attrs) || !ty.path.segments.last().is_some_and(|s| held.contains(&s.ident.to_string())) {
             continue;
         }
         let mut v = Closure(false);
