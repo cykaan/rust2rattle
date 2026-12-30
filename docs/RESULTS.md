@@ -1,6 +1,6 @@
 # Results
 
-103 published crates have a proved build in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler). **Proved** means that Rattle's
+105 published crates have a proved build in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler). **Proved** means that Rattle's
 checker accepted a proof that the crate has no undefined behaviour, as long as its callers are safe code. It says nothing
 about panics or right answers, and nobody outside this project has reviewed the ports.
 
@@ -10,15 +10,15 @@ those parts. This page sorts the crates by how much of `src/` changed:
 
 | | Crates |
 | --- | ---: |
-| [The published code](#the-published-code): no line of code added | 14 |
-| [Small edits](#small-edits): up to 2% of the lines added or gone | 30 |
+| [The published code](#the-published-code): no line of code added | 15 |
+| [Small edits](#small-edits): up to 2% of the lines added or gone | 31 |
 | [Parts replaced](#parts-replaced): more than that, or most of the crate is off | 59 |
 
 *Lines* are lines of code in the published `src/`, tests included. *Added* and *gone* count the lines that only one side
 has, so an edited line counts in both. *`cfg` lines* are attributes, which mostly switch code off. `scripts/results.py`
 makes these tables; each folder's `BENIOKU.md` (Turkish) says which tests ran. `scripts/prove.sh <crate>` runs a proof.
 
-On 30 December 2026, `prove.sh` proved 88 of the 103 in one run with the prebuilt compiler, half of them in 40 seconds
+On 30 December 2026, `prove.sh` proved 88 of the 103 crates of that day in one run with the prebuilt compiler, half of them in 40 seconds
 or less, on a machine with 8 GB of memory. The other 15 need `serde_core` or `typenum`, which don't fit there: block-buffer,
 crypto-common, digest, hybrid-array, idna, serde, serde_core, serde_json, serde_spanned, sha2, smallvec, toml,
 toml_datetime, typenum and url. Those were proved earlier on bigger machines, some with older versions of the fork.
@@ -41,6 +41,7 @@ toml_datetime, typenum and url. Those were proved earlier on bigger machines, so
 | [rustc-hash](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/rustc-hash) | 2.1.5 | 282 | 0 | 0 | 0 |  |
 | [strsim](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/strsim) | 0.11.1 | 645 | 0 | 0 | 0 |  |
 | [sys-locale](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/sys-locale) | 0.3.2 | 390 | 0 | 0 | 0 |  |
+| [tower-service](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/tower-service) | 0.3.3 | 32 | 0 | 0 | 0 |  |
 
 ## Small edits
 
@@ -60,7 +61,7 @@ toml_datetime, typenum and url. Those were proved earlier on bigger machines, so
 | [fdeflate](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/fdeflate) | 0.3.7 | 1,452 | 9 | 3 | 15 |  |
 | [flate2](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/flate2) | 1.1.11 | 3,644 | 36 | 4 | 17 | fills spare room with zeros first, so it is slower |
 | [heck](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/heck) | 0.5.0 | 379 | 4 | 4 | 0 |  |
-| [itertools](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/itertools) | 0.16.0 | 6,371 | 91 | 22 | 118 | `EitherOrBoth::insert_left` and `insert_right` are off |
+| [itertools](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/itertools) | 0.16.0 | 6,371 | 91 | 22 | 118 | `take_while_ref`, `set_from`, `EitherOrBoth::insert_left`, `insert_right` and their four callers are off |
 | [jpeg-decoder](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/jpeg-decoder) | 0.3.2 | 3,293 | 17 | 17 | 25 | runs without `rayon` |
 | [log](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/log) | 0.4.35 | 2,269 | 36 | 6 | 23 | its `std` feature is on |
 | [nanomp3-core](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/nanomp3-core) | 0.2.0 | 5,337 | 3 | 1 | 5 |  |
@@ -73,6 +74,7 @@ toml_datetime, typenum and url. Those were proved earlier on bigger machines, so
 | [serde_spanned](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/serde_spanned) | 1.1.3 | 171 | 1 | 1 | 0 |  |
 | [tinyvec](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/tinyvec) | 1.13.3 | 2,294 | 35 | 29 | 32 | `count`, `last` and `nth` are the trait's own; no `tiny_vec!` |
 | [toml_parser](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/toml_parser) | 1.1.7 | 4,596 | 2 | 2 | 2 |  |
+| [tower-layer](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/tower-layer) | 0.3.3 | 323 | 4 | 0 | 3 |  |
 | [unicode-normalization](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/unicode-normalization) | 0.1.26 | 23,678 | 28 | 6 | 13 |  |
 | [zune-core](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/zune-core) | 0.4.12 | 790 | 7 | 0 | 13 |  |
 | [zune-jpeg](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/zune-jpeg) | 0.4.21 | 3,638 | 1 | 1 | 21 | vector code is off |
