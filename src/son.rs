@@ -37,6 +37,15 @@ pub(crate) fn run(root: &std::path::Path) -> Vec<String> {
             Err("`'static` sınırı eklenemedi")
         })
     }));
+    out.extend(each_crate(root, |before: &Texts, li, attempt| {
+        let (texts, n) = over(before, rewriters)?;
+        proof_feature(before, li)?;
+        Some(if attempt(&texts) {
+            Ok(format!("kendini ham bellekte değiştiren {n} yöntem (çağıranlarıyla) kanıtlı hedefte kapalı"))
+        } else {
+            Err("kendini ham bellekte değiştiren yöntemler kapatılamadı")
+        })
+    }));
     out
 }
 
@@ -92,7 +101,10 @@ fn finals(text: &str, items: &[&syn::Item], blankets: &HashSet<String>) -> Vec<E
         for x in &tr.items {
             let syn::TraitItem::Fn(f) = x else { continue };
             let plain = f.sig.constness.is_none() && f.sig.asyncness.is_none() && f.sig.unsafety.is_none() && f.sig.abi.is_none();
-            if f.default.is_none() || !plain || off_in_rattle(&f.attrs) {
+            // İspatlayıcı yalnız böyle sınırlarda ister; öteki yöntemlerde fark etmez.
+            let bounds = toks(&f.sig.generics) + &f.sig.generics.where_clause.as_ref().map(toks).unwrap_or_default();
+            let needs = bounds.contains("Future") || bounds.contains("Unpin");
+            if f.default.is_none() || !needs || !plain || off_in_rattle(&f.attrs) {
                 continue;
             }
             let r = start_of(&f.attrs, f.span())..f.span().byte_range().end;
@@ -171,6 +183,36 @@ fn lasting(text: &str, items: &[&syn::Item], held: &HashSet<String>) -> Vec<Edit
     out
 }
 
+/// `Right(r) => unsafe { let r = ptr::read(r); ptr::write(self, Both(val, r)) }` (itertools'un `EitherOrBoth::insert_left`'i):
+/// arada `self` boştur ve ispat bunu bilmez. Yöntem ve aynı impl'de onu çağıranlar kanıtlı hedefte kapanır.
+fn rewriters(_: &str, items: &[&syn::Item]) -> Vec<Edit> {
+    let mut out = vec![];
+    for i in items {
+        let syn::Item::Impl(im) = i else { continue };
+        if im.trait_.is_some() || off_in_rattle(&im.attrs) {
+            continue;
+        }
+        let fns: Vec<_> = im.items.iter().filter_map(|x| if let syn::ImplItem::Fn(f) = x { Some((f, toks(&f.block))) } else { None }).collect();
+        let mut shut: HashSet<String> = fns
+            .iter()
+            .filter(|(_, b)| b.contains("ptr :: read (") && (b.contains("ptr :: write (self as * mut") || b.contains("ptr :: write (:: core :: ptr :: from_mut (self)")))
+            .map(|(f, _)| f.sig.ident.to_string())
+            .collect();
+        while let Some((f, _)) = fns.iter().find(|(f, b)| !shut.contains(&f.sig.ident.to_string()) && shut.iter().any(|s| b.contains(&format!("self . {s} (")))) {
+            shut.insert(f.sig.ident.to_string());
+        }
+        for (f, _) in fns {
+            let gated = off_in_rattle(&f.attrs) || f.attrs.iter().any(|a| toks(a).contains("r2r_kanit"));
+            if shut.contains(&f.sig.ident.to_string()) && !gated {
+                let at = start_of(&f.attrs, f.span());
+                out.push((at..at, "#[cfg(not(feature = \"r2r_kanit\"))]\n    ".into()));
+            }
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,9 +228,18 @@ mod tests {
         let f = |b: &Texts, t: &str, i: &[&syn::Item]| finals(t, i, &blankets(b));
         let t = done("pub trait X: B { /// a\n fn w<F: Future>(self, f: F) -> u8 where Self: Sized { 1 } fn n(&self); }\nimpl<T: ?Sized> X for T where T: B {}", f).unwrap();
         assert_eq!((t.matches("__r2r_final!").count(), t.matches("fn w<F").count()), (1, 2), "{t}");
+        assert!(done("trait X { fn w<F: Fn()>(&self, f: F) {} } impl<T> X for T {}", f).is_none());
         // Değiştirilebilen trait.
-        assert!(done("trait X { fn w(&self) {} } impl X for u8 {}", f).is_none());
-        assert!(done("trait X { fn w(&self) {} } impl<T: Copy> X for T { fn w(&self) {} }", f).is_none());
+        assert!(done("trait X { fn w<F: Future>(&self) {} } impl X for u8 {}", f).is_none());
+        assert!(done("trait X { fn w<F: Future>(&self) {} } impl<T: Copy> X for T { fn w(&self) {} }", f).is_none());
+    }
+
+    #[test]
+    fn kendini_degistiren_yontem() {
+        let s = "impl<A> E<A> { fn a(&mut self) { match self { R(r) => unsafe { let r = std::ptr::read(r as *mut A); std::ptr::write(self as *mut E<A>, B(r)); } } } fn b(&mut self) { self.a() } fn c(&self) {} }";
+        let t = done(s, |_, t, i| rewriters(t, i)).unwrap();
+        assert_eq!(t.matches("r2r_kanit").count(), 2, "{t}");
+        assert!(done("impl E { fn a(&mut self) { self.b() } }", |_, t, i| rewriters(t, i)).is_none());
     }
 
     #[test]

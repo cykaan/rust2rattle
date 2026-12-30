@@ -182,7 +182,7 @@ undefined behaviour, went through with no hand-written contracts.
 | smallvec 1.16.7 | yes | yes (53) | yes | ported with no hand edits; proved 24 Dec 2026. The proved build keeps its items in a `Vec`, so it always allocates; it passes 52 of the 53 tests, and the other one (`drain_forget`) checks what a leaked `Drain` leaves behind, which smallvec leaves unspecified. The `serde` feature is in the proved build too (25 Dec 2026) |
 | once_cell 1.21.4, lazy_static 1.5.1, slab 0.4.12, scopeguard 1.2.0 | yes | yes | yes | ported with no hand edits; proved 24 Dec 2026. The proved once_cell and lazy_static keep their values in the standard library's proved `OnceCell` and `OnceLock`, so a cell is bigger and `lazy_static!` also needs `T: Send`; the proved `ScopeGuard` is `Sync` only if its closure is. The crates' own `tests/` were run with the proved builds too: once_cell 64, slab 43 and lazy_static 9 pass (tests that go on after a panic, start a process, or ask for more memory than there is can't pass there) |
 | anyhow 1.0.105 | yes | yes (3, and 64 of its own `tests/`) | yes | ported with no hand edits; proved 24 Dec 2026. The proved `Error` holds a `Box<dyn ..>`, not a thin pointer, so it is two words wide; an error made from a `Box<dyn Error>` can't be asked for as that box type, which a proved program can't write anyway |
-| itertools 0.16.0, either 1.19.0, earcutr 0.5.0 | yes | yes (4, 7 and 27, and 110 of itertools' own `tests/`) | yes | ported with no hand edits; proved 24 Dec 2026. Some methods exist only in the build that isn't proved: in itertools those whose `where` clause bounds `Self` (`map_ok`, `while_some`, `peeking_take_while`, ..) and `EitherOrBoth::insert_left`/`insert_right`, in either `as_pin_ref`, `as_pin_mut` and `Future` |
+| itertools 0.16.0, either 1.19.0, earcutr 0.5.0 | yes | yes (4, 7 and 27, and 110 of itertools' own `tests/`) | yes | ported with no hand edits; proved 24 Dec 2026. Some methods exist only in the build that isn't proved: in itertools `take_while_ref`, `set_from` and `EitherOrBoth::insert_left`/`insert_right` with their four callers (26 more were opened on 30 Dec 2026), in either `as_pin_ref`, `as_pin_mut` and `Future` |
 | anstream 1.0.1 | yes | not run | yes | proved 24 Dec 2026. It can't write to a `dyn Write` under `rattle`, so its test doesn't build there |
 | futures-core 0.3.34, futures-sink 0.3.34, pin-project-lite 0.2.19 | yes | not run | not yet | ported with no hand edits; measured 22 Dec 2026. The `proc-macro` feature stays off, since Rattle has no compiler plugins |
 | adler2 2.0.1, crc32fast 1.5.6, base64 0.23.1, bitflags 2.13.2, regex-syntax 0.8.12, rustc-hash 2.1.5 | yes | yes | yes | measured again with the current compiler on 23 Dec 2026 |
@@ -422,11 +422,11 @@ with no `unsafe`. Code that calls the macro stays as it is. pin-project-lite is 
 writes its futures with it. `project_replace` on an enum stays `unsafe`, and its caller has to prove it.
 
 `rust2rattle kural izdusum` does the same for a pin projection written out by hand (http-body-util's `Either`).
-`rust2rattle kural esanli` runs `#[tokio::test]` functions in Rattle as plain tests, on a small polling loop with the few
-`futures_util` helpers that they use.
-`rust2rattle kural son` marks a trait's provided methods `final` in Rattle when a blanket impl means that nothing can override
-them, since the prover needs that for a bound like `F: Future`. http-body-util is proved with its tests this way and is in the
-registry, and so is a crate that uses it.
+`rust2rattle kural esanli` runs `#[tokio::test]` functions in Rattle as plain tests, on a small polling loop with the
+few `futures_util` helpers that they use. `rust2rattle kural son` marks a trait's provided methods `final` in Rattle
+when a blanket impl means that nothing can override them, since the prover needs that for a bound like `F: Future`.
+http-body-util is proved with its tests this way and is in the registry, and so is a crate that uses it. A method that
+rewrites `self` through raw memory (itertools' `insert_left`) stays out of the proved target, with its callers.
 
 `rust2rattle kural karma` swaps hashbrown's raw memory table, in Rattle only, for a table in safe code
 (`src/sablon/karma_tablo.rs`), and rewrites each place where `map`, `set`, `table` and `raw_entry` reach into it. The Rust

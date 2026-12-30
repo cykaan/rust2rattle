@@ -302,8 +302,14 @@ alır (Rust'ta gizli tipin `Unpin`'i zaten görünür). Testlerin kullandığı 
 o modüldedir; Rust'ta aynı ad gerçek crate'i gösterir. Zamanlayıcı ve iş parçacığı isteyen testler için yetmez.
 
 **`final` yöntemler ve kapanış ömrü (`src/son.rs`, `kural son`).** `impl<T: Body> BodyExt for T {}` varsa hazır yöntemleri hiçbir
-impl değiştiremez; Rattle'da `final fn` yazılır, ispatlayıcı `F: Future` gibi sınırları ancak öyle kabul eder. Ayrıca `dyn .. +
+impl değiştiremez; Rattle'da `final fn` yazılır, ispatlayıcı `F: Future` ve `Self: Unpin` sınırlarını ancak öyle kabul eder; öteki yöntemlere dokunulmaz. Ayrıca `dyn .. +
 'static` tutan tipin impl'inde kapanış varsa kanıtlı hedefte bütün parametreler `'static` ister (öteki derlemelerde istemez).
+
+**Kanıtlı hedefte kapanan hazır yöntemler (`src/soyut.rs`, `unproved_self_bounds`).** Yalnız iki biçim kapanır: ödünç alınan
+`self`'i, çağrılan işlevin de istediği bir sınırla aktaran (`fork(&mut self) where Self: Rng { Self::from_rng(self) }`) ve
+`Self: Iterator<Item = &'a mut A>` isteyen (`set_from`). Sınırı kendi trait'ine dönen (`chain<U: Buf>`) ve `self`'i değer olarak
+alan yöntemler açık kalır, derleyici ccba7e7df onları kanıtlar. `ptr::read`/`ptr::write` ile kendini değiştiren yöntem
+(`insert_left`) de çağıranlarıyla kapanır (`src/son.rs`).
 
 **`Cow` ve `type_name` (`src/gercek.rs`).** `From<Cow<'static, B>>` Rattle'da `str` ve `[T]` için iki impl olur. Sınırsız bir genel
 parametrenin `type_name::<F>()`'i Rattle'da parametrenin adıdır (`"F"`); yalnız `Debug` çıktısının metni değişir.

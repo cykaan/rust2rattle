@@ -96,7 +96,6 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
     out.extend(each_crate(root, str_keys_in_tests));
     out.extend(each_crate(root, pointer_blankets));
     out.extend(each_crate(root, unproved_self_bounds));
-    out.extend(each_crate(root, looping_methods));
     out.extend(each_crate(root, hidden_constructors));
     out.extend(each_crate(root, crate::tablo::split_tables));
     out
@@ -107,51 +106,56 @@ pub(crate) fn run(root: &Path) -> Vec<String> {
 /// Yalnız `.kanitli` hedefinde açık özellik (BUILD'i `port` yazar).
 pub(crate) const PROOF_FEATURE: &str = "r2r_kanit";
 
-/// `fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }` (rand_core): Rattle derler, ama kanıtı
-/// "no proof can be generated yet for passing on a bound". Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır. Sınırı
-/// başka çağrıya aktarmayan yöntemler (bytes, tinyvec, http-body-util) kanıtlanır, onlara dokunulmaz.
+/// `fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }` (rand_core), itertools'ta `take_while_ref`: Rattle derler,
+/// ama ödünç alınan `self`'i sınırıyla birlikte aktarmayı kanıtlayamaz. `set_from<'a, ..> where Self: Iterator<Item = &'a mut A>`
+/// de öyle. Yöntem Rattle'da kalır, yalnız kanıtlı hedefte kapanır. Çağrılan işlev o sınırı istemiyorsa ya da `self` değer olarak
+/// geçiyorsa kanıtlanır, dokunulmaz.
 fn unproved_self_bounds(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    close_in_proof(before, li, attempt, "`where Self: Trait`", &|_, f| passes_self_bound(f))
+    let words = |t: &str| t.split(|c: char| !c.is_alphanumeric() && c != '_').map(String::from).collect::<HashSet<_>>();
+    // Adı çağrılanın imzası (`self` alan, yani çağıranın kendisi olabilecek yöntemler sayılmaz); bulunamazsa istiyor sayılır.
+    let asks = |name: &str, bound: &str| {
+        let head = format!("fn {name}");
+        let heads = before.iter().flat_map(|(_, t)| t.split(head.as_str()).skip(1).filter(|r| r.starts_with(['<', '('])).collect::<Vec<_>>());
+        let heads: Vec<_> = heads.filter_map(|r| r.split(['{', ';']).next().map(words)).filter(|w| !w.contains("self")).collect();
+        heads.is_empty() || heads.iter().any(|w| w.contains(bound))
+    };
+    close_in_proof(before, li, attempt, "`where Self: Trait`", &|_, f| passes_self_bound(f, &asks))
 }
 
-fn passes_self_bound(f: &syn::TraitItemFn) -> bool {
-    struct Passed(bool);
+fn passes_self_bound(f: &syn::TraitItemFn, asks: &dyn Fn(&str, &str) -> bool) -> bool {
+    struct Passed(Vec<String>);
     impl<'v> Visit<'v> for Passed {
         fn visit_expr_call(&mut self, c: &'v syn::ExprCall) {
             // `Self::from_rng(self)`; `Next(self)` gibi kurucular değil.
-            let small = matches!(&*c.func, syn::Expr::Path(p) if p.path.segments.last().is_some_and(|s| s.ident.to_string().starts_with(char::is_lowercase)));
-            self.0 |= small && c.args.iter().any(|a| toks(a) == "self");
+            if let syn::Expr::Path(p) = &*c.func
+                && let Some(s) = p.path.segments.last()
+                && s.ident.to_string().starts_with(char::is_lowercase)
+                && c.args.iter().any(|a| toks(a) == "self")
+            {
+                self.0.push(s.ident.to_string());
+            }
             visit::visit_expr_call(self, c);
         }
     }
-    let bound = f.sig.generics.where_clause.iter().flat_map(|w| &w.predicates).any(|p| {
-        matches!(p, syn::WherePredicate::Type(x) if toks(&x.bounded_ty) == "Self"
-            // `core::marker::Sized` da `Sized`'dır (winnow'un bütün yöntemleri).
-            && x.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| !["Sized", "Send", "Sync", "Unpin"].contains(&s.ident.to_string().as_str())))))
-    });
-    let mut v = Passed(false);
+    let bounds: Vec<&syn::PathSegment> = f
+        .sig
+        .generics
+        .where_clause
+        .iter()
+        .flat_map(|w| &w.predicates)
+        .filter_map(|p| if let syn::WherePredicate::Type(x) = p { (toks(&x.bounded_ty) == "Self").then_some(&x.bounds) } else { None })
+        .flatten()
+        .filter_map(|b| if let syn::TypeParamBound::Trait(t) = b { t.path.segments.last() } else { None })
+        // `core::marker::Sized` da `Sized`'dır (winnow'un bütün yöntemleri).
+        .filter(|s| !["Sized", "Send", "Sync", "Unpin"].contains(&s.ident.to_string().as_str()))
+        .collect();
+    let lends = f.sig.generics.lifetimes().any(|l| bounds.iter().any(|s| toks(&s.arguments).contains(&format!("= & {}", toks(&l.lifetime)))));
+    let borrowed = matches!(f.sig.inputs.first(), Some(syn::FnArg::Receiver(r)) if r.reference.is_some());
+    let mut v = Passed(vec![]);
     if let Some(b) = &f.default {
         v.visit_block(b);
     }
-    bound && v.0
-}
-
-/// `trait Parser { fn and_then<G: Parser>(self, g: G) }` (winnow): genel parametresinin sınırı yöntemin kendi trait'i.
-/// İspatlayıcı bunu reddeder (`leads_back`).
-fn looping_methods(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    close_in_proof(before, li, attempt, "genel parametresi trait'in kendisine dönüyor", &loops)
-}
-
-pub(crate) fn loops(tr: &syn::ItemTrait, f: &syn::TraitItemFn) -> bool {
-    let own: HashSet<String> = f.sig.generics.type_params().map(|p| p.ident.to_string()).collect();
-    let back = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == tr.ident));
-    f.sig.generics.type_params().any(|p| p.bounds.iter().any(back))
-        || f.sig
-            .generics
-            .where_clause
-            .iter()
-            .flat_map(|w| &w.predicates)
-            .any(|p| matches!(p, syn::WherePredicate::Type(x) if own.contains(&toks(&x.bounded_ty)) && x.bounds.iter().any(back)))
+    lends || borrowed && v.0.iter().any(|name| bounds.iter().any(|s| asks(name, &s.ident.to_string())))
 }
 
 /// `which`'in seçtiği hazır yöntemleri yalnız kanıtlı hedefte kapatır.
@@ -1629,8 +1633,12 @@ mod tests {
 
     #[test]
     fn self_siniri_aktaran_yontem() {
-        let f = |t: &str| passes_self_bound(&syn::parse_str(t).unwrap());
+        let f = |t: &str| passes_self_bound(&syn::parse_str(t).unwrap(), &|name, bound| (name, bound) != ("peek", "Next"));
         assert!(f("fn fork(&mut self) -> Self where Self: Rng { Self::from_rng(self) }"));
+        assert!(f("fn set<'a, A: 'a>(&mut self) where Self: Iterator<Item = &'a mut A> { self.count(); }"));
+        // Değer olarak geçen, çağrılanın istemediği sınır, kurucu, aktarmayan.
+        assert!(!f("fn map_ok(self) -> M<Self> where Self: Iterator<Item = u8> + Sized { map_ok(self) }"));
+        assert!(!f("fn take(&mut self) -> F<'_, Self> where Self: Next { peek(self) }"));
         assert!(!f("fn frame(&mut self) -> F<'_, Self> where Self: Unpin { F(self) }"));
         assert!(!f("fn copy_to(&mut self) where Self: Buf { self.len(); }"));
     }
@@ -1751,18 +1759,6 @@ mod tests {
 #[cfg(test)]
 mod proof_tests {
     use super::*;
-
-    fn hits(src: &str) -> bool {
-        let tr: syn::ItemTrait = syn::parse_str(src).unwrap();
-        tr.items.iter().any(|i| matches!(i, syn::TraitItem::Fn(f) if loops(&tr, f)))
-    }
-
-    #[test]
-    fn method_that_leads_back() {
-        assert!(hits("trait P<I> { fn a<G>(self, g: G) where Self: core::marker::Sized, G: P<I> {} }"));
-        assert!(hits("trait P { fn a<G: x::P>(self, g: G) {} }"));
-        assert!(!hits("trait P { fn a<G: Q>(self, g: G) where Self: P {} }"));
-    }
 
     #[test]
     fn unused_cast_is_closed() {

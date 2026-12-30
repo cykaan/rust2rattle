@@ -10,7 +10,6 @@ use syn::spanned::Spanned;
 
 pub(crate) fn run(root: &Path) -> Vec<String> {
     let mut out = each_crate(root, shared_parts);
-    out.extend(each_crate(root, unbounded_loops));
     out.extend(each_crate(root, short_text));
     out.extend(each_crate(root, backward_fill));
     out
@@ -159,65 +158,6 @@ fn backward_fill_twin(text: &str) -> Option<(String, String)> {
     }
     edits.push((s..s + set.len(), both(&set, &format!("let _ = {len};\n{v}.reverse();"))));
     Some((name, apply(text, edits)))
-}
-
-/// `trait Buf { fn chain<U: Buf>(self, next: U) -> Chain<Self, U> }`: sınırı trait'in kendisine döndüğü için kanıtlı hedefte
-/// kapanmıştı. Gövde sınırı kullanmıyorsa ikizi sınırsız açılır: her eski çağrı aynen geçer.
-fn unbounded_loops(before: &Texts, li: usize, attempt: &dyn Fn(&Texts) -> bool) -> Option<Result<String, &'static str>> {
-    let mut texts = before.clone();
-    let mut opened = vec![];
-    for i in 0..texts.len() {
-        let mut done = 0;
-        while let Some((name, edit)) = closed_loops(&texts[i].1).into_iter().nth(done) {
-            let old = texts[i].1.clone();
-            texts[i].1 = apply(&old, vec![edit]);
-            proof_feature(before, li)?;
-            done += 1;
-            if attempt(&texts) {
-                opened.push(name);
-            } else {
-                texts[i].1 = old;
-            }
-        }
-    }
-    if opened.is_empty() {
-        return None;
-    }
-    crate::dilim::write_all(&texts);
-    Some(Ok(format!("sınırı kendi trait'ine dönen yöntemler kanıtlı hedefte sınırsız ikizle açıldı: {}", opened.join(", "))))
-}
-
-fn closed_loops(text: &str) -> Vec<(String, Edit)> {
-    let Ok(ast) = syn::parse_file(text) else { return vec![] };
-    let mut out = vec![];
-    for i in &ast.items {
-        let syn::Item::Trait(tr) = i else { continue };
-        for x in &tr.items {
-            let syn::TraitItem::Fn(f) = x else { continue };
-            let Some(gate) = f.attrs.iter().find(|a| toks(a).replace(' ', "").contains(&format!("not(feature=\"{PROOF_FEATURE}\")"))) else { continue };
-            if f.default.is_none() || !crate::soyut::loops(tr, f) {
-                continue;
-            }
-            let own = |b: &syn::TypeParamBound| matches!(b, syn::TypeParamBound::Trait(t) if t.path.segments.last().is_some_and(|s| s.ident == tr.ident));
-            let mut twin = f.clone();
-            twin.attrs.retain(|a| toks(a) != toks(gate));
-            for p in twin.sig.generics.type_params_mut() {
-                p.bounds = p.bounds.iter().filter(|b| !own(b)).cloned().collect();
-            }
-            for p in twin.sig.generics.where_clause.iter_mut().flat_map(|w| &mut w.predicates) {
-                if let syn::WherePredicate::Type(t) = p
-                    && toks(&t.bounded_ty) != "Self"
-                {
-                    t.bounds = t.bounds.iter().filter(|b| !own(b)).cloned().collect();
-                }
-            }
-            let end = f.span().byte_range().end;
-            let sig = twin.sig;
-            let body = f.default.as_ref().map(|b| &text[b.span().byte_range()]).unwrap_or_default();
-            out.push((f.sig.ident.to_string(), (end..end, format!("\n\n    {}\n    {} {body}", on(), toks(&sig)))));
-        }
-    }
-    out
 }
 
 /// `Bytes`: ortak sahip ve onun içindeki aralık.
@@ -797,15 +737,6 @@ fn req(i: &str, out: &mut Vec<C>, depth: usize) -> Result<usize, E> { let c = on
         for (_, b) in PARTS.iter().chain(TRAIT_BODIES).chain(&[("", VECTORED)]) {
             syn::parse_str::<syn::Block>(&format!("{{{b}}}")).unwrap();
         }
-    }
-
-    #[test]
-    fn loop_opens_without_its_bound() {
-        let src = "trait Buf { #[cfg(not(feature = \"r2r_kanit\"))] fn chain<U: Buf>(self, next: U) -> Chain<Self, U> where Self: Sized { Chain::new(self, next) } }";
-        let (name, edit) = closed_loops(src).pop().unwrap();
-        let t = apply(src, vec![edit]);
-        syn::parse_file(&t).unwrap();
-        assert!(name == "chain" && t.contains("fn chain < U >") && t.matches("Chain::new(self, next)").count() == 2, "{t}");
     }
 
     #[test]
