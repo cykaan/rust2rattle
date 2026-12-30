@@ -30,8 +30,12 @@ CI runs all of these and scans every commit for secrets.
 - `src/kabukla.rs`: `kabukla`, which moves code into shell files
 - `src/incelt.rs`: `incelt`, which talks to rust-analyzer, extracts pure code and checks it with cargo
 - `src/uyum.rs`: `uyum`, Rattle's rules and library
+- `src/dil.rs`, `src/dil_en.tsv`: the output's language. Messages are Turkish in the code, and the table has the
+  English for each. A test fails if a new message isn't in it
+- `scripts/prove.sh`: a proof with a prebuilt compiler
+- `scripts/results.py`: writes `docs/RESULTS.md`; run it when a library is added or changed
 - `tests/ornek/`: a small project with every case the report knows
-- `docs/`: [the full guide](docs/REHBER.md) (Turkish)
+- `docs/`: [the results](docs/RESULTS.md), [what `port` rewrites](docs/REWRITES.md), [the full guide](docs/REHBER.md) (Turkish)
 
 ## Five Rules to Keep in Mind
 

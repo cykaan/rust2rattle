@@ -66,7 +66,7 @@ impl Ra {
             let m = ra.recv();
             if m["method"] == "experimental/serverStatus" {
                 if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
-                    eprintln!("  RA: {}", m["params"]);
+                    esay!("  RA: {}", m["params"]);
                 }
                 if m["params"]["quiescent"] == true && loaded {
                     break;
@@ -149,7 +149,7 @@ impl Ra {
         self.set(path, text);
         let r = self.request("textDocument/hover", json!({"textDocument": {"uri": uri(path)}, "position": lsp_pos(text, at)}));
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
-            eprintln!("  hover@ {:?}: {}", &text[at..(at + 12).min(text.len())], r);
+            esay!("  hover@ {:?}: {}", &text[at..(at + 12).min(text.len())], r);
         }
         Some(r["contents"]["value"].as_str()?.to_string())
     }
@@ -160,7 +160,7 @@ impl Ra {
         let (a, b) = (lsp_pos(text, start), lsp_pos(text, end));
         let r = self.request("textDocument/hover", json!({"textDocument": {"uri": uri(path)}, "position": {"start": a, "end": b}}));
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
-            eprintln!("  hover {:?}: {}", &text[start..end], r);
+            esay!("  hover {:?}: {}", &text[start..end], r);
         }
         // Makro içinde rust-analyzer sorulan aralığın değil, çevresindeki ifadenin (bütün makronun) tipini
         // verebilir; cevaptaki aralık sorulanla aynı değilse bu tip bizim ifademizin değildir.
@@ -692,7 +692,7 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
     }
     // Parça çıkarmadan önce de derlenmiyorsa her parça suçlu görünürdü: hiç başlanmaz.
     if !cargo_check(&ctx.c.dir, &ctx.c.pkg, target).0.is_empty() {
-        eprintln!("{}: inceltmeden önce derlenmiyor, atlandı", ctx.c.name);
+        esay!("{}: inceltmeden önce derlenmiyor, atlandı", ctx.c.name);
         return 0;
     }
     let mut blocked = HashSet::new();
@@ -723,7 +723,7 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
             let src = text.lines().nth(line.saturating_sub(1)).unwrap_or("");
             let at = fn_at(file, *line);
             if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
-                eprintln!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), at);
+                esay!("  hata {}:{line}: {} → {:?}", file.display(), src.trim(), at);
             }
             inside.extend(done.iter().filter(|d| at.as_deref() == Some(d.name.as_str())).map(|d| d.key.clone()));
             named.extend(done.iter().filter(|d| src.contains(&format!("{}(", d.name))).map(|d| d.key.clone()));
@@ -739,10 +739,10 @@ pub(crate) fn crate_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], targe
         };
         if std::env::var("RUST2RATTLE_DEBUG").is_ok() {
             for d in done.iter().filter(|d| bad.contains(&d.key)) {
-                eprintln!("  yasak: {} ← {}", d.name, d.key.lines().nth(1).unwrap_or("").trim());
+                esay!("  yasak: {} ← {}", d.name, d.key.lines().nth(1).unwrap_or("").trim());
             }
         }
-        eprintln!("{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı", ctx.c.name, round, errors.len(), bad.len());
+        esay!("{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı", ctx.c.name, round, errors.len(), bad.len());
         blocked.extend(bad);
     }
     for (p, t) in &files {
@@ -890,7 +890,7 @@ pub(crate) fn cargo_check(dir: &Path, pkg: &str, target: Option<&str>) -> (Vec<A
                 let at = (f.clone(), sp["line_start"].as_u64().unwrap_or(0) as usize);
                 if level == "error" {
                     if std::env::var("RUST2RATTLE_DEBUG").is_ok() && sp["is_primary"] == true {
-                        eprintln!("  derleyici {}:{}: {}", at.0.file_name().unwrap_or_default().to_string_lossy(), at.1, m["message"]["message"].as_str().unwrap_or(""));
+                        esay!("  derleyici {}:{}: {}", at.0.file_name().unwrap_or_default().to_string_lossy(), at.1, m["message"]["message"].as_str().unwrap_or(""));
                     }
                     errors.push(at);
                 } else if m["message"]["code"]["code"] == "unused_mut" {
@@ -1013,7 +1013,7 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
             let globs: Vec<String> = globs.into_iter().filter(|g| ctx.c.external.contains(g)).collect();
             let t = Text::new(&text);
             if std::env::var("RUST2RATTLE_DEBUG").is_ok() && n == 0 && tried.is_empty() {
-                eprintln!("  {}: {} aday", shell.display(), candidates(ctx, &imports, &globs, &ast, &t).len());
+                esay!("  {}: {} aday", shell.display(), candidates(ctx, &imports, &globs, &ast, &t).len());
             }
             let Some(c) = candidates(ctx, &imports, &globs, &ast, &t).into_iter().find(|c| !tried.contains(&format!("{}\n{}", c.host, &text[c.start..c.end]))) else {
                 break;
@@ -1031,7 +1031,7 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
             };
             let Some(new) = new else {
                 if debug {
-                    eprintln!("  RA çıkaramadı: {} {}..", c.host, text[c.start..c.end].lines().next().unwrap_or(""));
+                    esay!("  RA çıkaramadı: {} {}..", c.host, text[c.start..c.end].lines().next().unwrap_or(""));
                 }
                 continue;
             };
@@ -1045,20 +1045,20 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
             let new = replace_word(&new, "fun_name", &name);
             let Ok(nast) = syn::parse_file(&new) else {
                 if debug {
-                    eprintln!("  RA'nın çıktısı ayrıştırılamadı: {}", c.host);
+                    esay!("  RA'nın çıktısı ayrıştırılamadı: {}", c.host);
                 }
                 continue;
             };
             let nt = Text::new(&new);
             let Some(made) = find_made(ctx, &imports, &globs, &nast, &nt, &name) else {
                 if debug {
-                    eprintln!("  yeni fonksiyon bulunamadı: {} ({name})", c.host);
+                    esay!("  yeni fonksiyon bulunamadı: {} ({name})", c.host);
                 }
                 continue;
             };
             if !made.pure {
                 if debug {
-                    eprintln!("  saf değil: {}", new[made.start..made.end].lines().find(|l| l.contains("fn ")).unwrap_or(""));
+                    esay!("  saf değil: {}", new[made.start..made.end].lines().find(|l| l.contains("fn ")).unwrap_or(""));
                 }
                 continue; // RA'nın açtığı parametreler dış tipte: geri al (metin eskisi gibi kalır)
             }
@@ -1094,7 +1094,7 @@ fn thin_files(ra: &mut Ra, ctx: &CrateCtx, shells: &[PathBuf], blocked: &HashSet
             ra.set(shell, &text);
             fs::write(&parent_path, &parent).unwrap();
             fs::write(shell, &text).unwrap();
-            eprintln!("{}: {name} dosyaya geri alındı ({} satır)", parent_path.display(), body.lines().count());
+            esay!("{}: {name} dosyaya geri alındı ({} satır)", parent_path.display(), body.lines().count());
             n += 1;
             done.push(Done { key, name, host: c.host.clone() });
         }

@@ -1,0 +1,67 @@
+aho-corasick	SIMD search is off under `rattle`, and the proved build leaves out internal code it never calls
+anstream	can't write to a `dyn Write` under `rattle`
+anyhow	`Error` holds a `Box<dyn ..>` instead of a thin pointer, so it is two words wide
+base64	the SIMD feature is off
+block-buffer	uninitialised bytes start as zeros
+bytes	`Bytes` is an `Arc<Vec<u8>>` and a range, `BytesMut` a `Vec` and a start. No `chunk_mut`, `advance_mut`, `set_len` or `spare_capacity_mut`; a split `BytesMut` copies. 1027 of its own `tests/` pass on the proved target and 17 fail: they check addresses, sizes, capacities or sharing
+chacha20	SIMD backends are off
+clap_builder	`AsRef<Path>` for `Str` and `OsStr` is off
+crossbeam-utils	`AtomicCell` is a `Mutex` (`is_lock_free` says `false`), `ShardedLock` one `RwLock`. No `thread::scope`, no raw-pointer conversions of `Parker`
+crypto-common	aliases are written out
+either	`as_pin_ref`, `as_pin_mut` and `Future` are off
+flate2	fills spare room with zeros first, so it is slower
+foldhash	seeds come from std's `RandomState` instead of a stack address
+futures-channel	the hand-made locks are a std `Mutex`
+futures-core	`AtomicWaker` is a std `Mutex`; pinned values are opened with `Unpin`
+futures-io	pinned values are opened with `Unpin`
+futures-sink	pinned values are opened with `Unpin`
+getrandom	fills the slice through Rattle's checked `getrandom`; no `fill_uninit`
+glam	`f32` types and scalar code only; the rest was deleted from the copy
+hashbrown	the raw table is a table over `Vec`; no custom allocator; a key can't have the type `str`
+http	the header map's iterators borrow its two lists separately. Two of its own `tests/` fail: they go on after a panic
+http-body	`Body` for `Request<B>` and `Response<B>` needs `B: Unpin`
+http-body-util	`Default` for `BoxBody` needs `E: 'static`
+hybrid-array	147 array sizes instead of 700; uninitialised arrays are arrays of `Option`
+idna_mapping	its table is split, since the prover takes constants of at most 10,000 elements. Checked in Rust against the original on every `char`
+unicode-joining-type	its table is split, since the prover takes constants of at most 10,000 elements. Checked in Rust against the original on every `char`
+indexmap	**not the real crate**: a small `IndexMap` and `IndexSet` with the same interface, written from scratch on `HashMap`
+itertools	`EitherOrBoth::insert_left` and `insert_right` are off
+itoa	**a safe rewrite** with the same interface
+jpeg-decoder	runs without `rayon`
+lazy_static	values sit in std's `OnceLock`, so `lazy_static!` needs `T: Send`
+log	its `std` feature is on
+memchr	SIMD search is off; the fallback is safe slice code
+miniz_oxide	the C-style interface keeps what it lends in a list; large tables are written another way
+num-traits	`ConstZero` and `ConstOne` for `Wrapping<T>` are off
+once_cell	cells are std's `OnceCell` and `OnceLock`, so they are bigger
+pin-project-lite	projections use the language's own `pin` fields
+ppv-lite86	the SIMD code was deleted from the copy; plain `u32`s remain
+quick-xml	no `serde` feature
+rand	`fill` reads numbers from a separate buffer; a thread's generator is a `RefCell` that is never freed
+rand_chacha	the core runs on plain `u32`s instead of vector types: same numbers, slower
+rand_core	`SeedableRng::fork` and `try_fork` are off; `TryRng::Error` is `Debug + Display`, not `Error`
+regex	its own suite gives the same results in Rust with the proved build's settings; `caps["name"]` is `caps.name("name")`
+regex-automata	DFAs built ahead of time are off; `meta::Regex` uses them only for speed
+regex-lite	renamed to `regex`, for crates that ask for it; `caps[..]` is off
+scopeguard	`ScopeGuard` is `Sync` only if its closure is
+semver	an `Identifier` is a `String` instead of text packed into a pointer
+serde	the derive's output and the reader and writer traits are rewritten to have no proof cycles; same JSON and error texts
+serde_core	the reader and writer traits are rewritten to have no proof cycles; same JSON and error texts
+serde_json	number formatting and string slices are safe code; follows serde_core's new traits
+slab	`get_disjoint_mut` splits the slice instead of using raw pointers
+sha2	aliases are written out; only the software backend
+simd-adler32	SIMD is off
+smallvec	keeps its items in a `Vec`, so it always allocates. 52 of its 53 tests pass; the other checks what a leaked `Drain` leaves
+syn	`Cursor` is a slice and an index, token buffers are never freed; `proc-macro` and `full` are off. Same output as the original on 433,000 lines
+tinyvec	`count`, `last` and `nth` are the trait's own; no `tiny_vec!`
+toml	follows serde_core's new traits
+toml_datetime	follows serde_core's new traits
+toml_writer	writes through `core::fmt::Write`
+typenum	a generic number's value is a function, `N::to_usize()` for `N::USIZE`; named numbers keep `USIZE`
+unicode-bidi	the class tables only (what idna uses), not the paragraph algorithm
+url	`url[..]` is off: use `as_str()`. Same answers as the original on 23 addresses
+utf8_iter	slices instead of raw pointers
+utf_types	a sequence also stores its bytes, so its size differs
+winnow	**only the `stream` module**: `parser`, `ascii` and `binary` don't compile in Rattle
+zmij	digits go into a zeroed buffer; prints every `f32` like the original
+zune-jpeg	vector code is off

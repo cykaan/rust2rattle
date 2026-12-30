@@ -27,7 +27,15 @@ ap.add_argument('--test-ele', action='store_true', help='Rattle`da derlenmeyen t
 ap.add_argument('--cikar', default='', help='`--zorla` ile: kanıt hedefinde kapanacak seçenekler ve aynı adlı bağımlılıklar (ör. serde)')
 ap.add_argument('--sure', default='60')
 ap.add_argument('--test', action='store_true'); ap.add_argument('--ham', action='store_true')
+ap.add_argument('--en', action='store_true', help='sonuç İngilizce (scripts/prove.sh)')
 A = ap.parse_args()
+if A.en:
+    import builtins
+    CEVIRI = [('KANITLANDI', 'PROVED'), ('kanıt DÜŞTÜ', 'NOT proved'), ('sözleşme DÜŞTÜ (çıkış', 'contracts FAILED (exit'), ('testi yok, eklenecek kanıt yok', 'has no tests, so nothing to add'), ('kanıt hedefi yok', 'no target to prove'), ('BAĞIMLILIK', 'DEPENDENCY'), ('düştü', 'failed'), (' (dilimli)', ' (sliced)'), ('derlenmedi', "didn't compile"), (' sn)', ' s)'), ('.kanitli', '')]
+    def print(*x, **k):
+        t = ' '.join(map(str, x))
+        for a, b in CEVIRI: t = t.replace(a, b)
+        builtins.print(t, **k)
 KAYIT = A.kayit if A.kayit.endswith('kutuphaneler') or not A.kayit else os.path.join(A.kayit, 'kutuphaneler')
 R = os.path.join(A.derleyici, 'rattle'); STD = os.path.join(A.derleyici, 'std/external/rattle+/library')
 ONB = os.path.join(A.derleyici, 'onbellek'); os.makedirs(ONB, exist_ok=True)

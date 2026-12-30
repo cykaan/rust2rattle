@@ -936,14 +936,14 @@ pub fn bridge(shell: &Path) -> Result<Bridged, String> {
 pub fn run(shell: &Path) -> Result<(), String> {
     let b = bridge(shell)?;
     if b.already {
-        println!("köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın", b.id);
+        say!("köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın", b.id);
         return Ok(());
     }
-    println!("köprü kopru_{}: {} fonksiyon, elle yazılacak: {}", b.id, b.bridged, b.hand.len());
+    say!("köprü kopru_{}: {} fonksiyon, elle yazılacak: {}", b.id, b.bridged, b.hand.len());
     for h in &b.hand {
-        println!("  elle: {h}");
+        say!("  elle: {h}");
     }
-    println!("Dene: cargo test --features kopru-dene (crate'in testleri köprüden geçer)");
+    say!("Dene: cargo test --features kopru-dene (crate'in testleri köprüden geçer)");
     Ok(())
 }
 

@@ -1,0 +1,635 @@
+# Türkçe kalıp <sekme> İngilizcesi. {} değişen yer; sırası değişirse {1}, {2}. Her mesaj burada olmalı: `dil` sınaması eksik olanı söyler.
+Rattle makronun tanımladığı modülleri okumuyor	Rattle doesn't read modules that a macro defines
+{} {}: modül tanımlayan {} makro çağrısı açıldı	{} {}: opened {} macro calls that define modules
+; {} trait'in genel yöntemleri ara trait'ten geçiyor	; {} traits have their generic methods in a helper trait
+{} tipinin kanıtlanamayan sınırları Rattle'da kalktı, yinelemesi trait'in kendi işleviyle{}	bounds of {} that can't be proved are gone under Rattle; it iterates through the trait's own function{}
+tip alan ilişkili tipin sınırları kaldırılamadı	couldn't remove the bounds on an associated type that takes a type
+`AtomicCell` kanıtlı hedefte kilitli değer (`as_ptr` orada yok)	in the proved build `AtomicCell` is a locked value (no `as_ptr` there)
+`ShardedLock` kanıtlı hedefte tek bir `RwLock`	in the proved build `ShardedLock` is a single `RwLock`
+kanıtlı hedefte {}	in the proved build: {}
+eşzamanlılık parçaları kanıtlı hedefte güvenli yazılamadı	couldn't write the concurrency parts safely for the proved build
+`WaitGroup::wait` alanını ham okumaz, kopyalayıp kendini bırakır	`WaitGroup::wait` clones and drops itself instead of reading its field raw
+`Unparker`'ın ham gösterici çevirileri yok	`Unparker` has no raw-pointer conversions
+`thread` modülü (`scope`) yok, std'ninki var	no `thread` module (`scope`); std has one
+{} {}: {} denetimsiz UTF-8 dönüşümü Rattle'da denetimli	{} {}: {} unchecked UTF-8 conversions are checked under Rattle
+{} {}: {} `#[repr(packed)]` Rattle derlemesinde kalktı (yalnız bellek düzeni)	{} {}: dropped {} `#[repr(packed)]` in the Rattle build (memory layout only)
+{} {}: {} makro çağrısı (boyutsuz tip trait argümanı) Rattle derlemesinde kapalı	{} {}: {} macro calls with an unsized type as a trait argument are off in the Rattle build
+{} {}: {} hata ayıklama denetimi (boyutsuz tipe ham işaretçi) Rattle derlemesinde kapalı	{} {}: {} debug checks (raw pointer to an unsized type) are off in the Rattle build
+{} {}: {} yazılmış `clone_from` Rattle derlemesinde kapalı (varsayılanı kullanılır)	{} {}: {} hand-written `clone_from` are off in the Rattle build (the default is used)
+{} {}: ASCII olmayan adlı test kodundan {} satır çıkarıldı ({})	{} {}: removed {} lines of test code with non-ASCII names ({})
+ayrık `&mut`ler kanıtlı hedef için dilim bölünerek yazılamadı	couldn't write disjoint `&mut`s by splitting the slice for the proved build
+{} yöntem ayrık `&mut`leri kanıtlı hedefte dilimi bölerek veriyor (ham gösterici yerine)	{} methods give disjoint `&mut`s by splitting the slice in the proved build (instead of a raw pointer)
+kapılar bağlanamadı: bağlayan kod derlenmedi, geri alındı (kapılar eskisi gibi durur)	couldn't wire the gates: the wiring didn't compile and was undone (the gates stay as they were)
+`{}`: Rust'ta kalan işler Rattle programına bağlandı (`{}_program`, özellik `{}`)	`{}`: the work that stays in Rust is wired to the Rattle program (`{}_program`, feature `{}`)
+`{}`: {} bağlanmadı: kabuğu bulunamadı	`{}`: {} not wired: its shell wasn't found
+`{}`: {}: bağlanmayan kapı: {}	`{}`: {}: gates left unwired: {}
+bağlı kovaların gezginleri kanıtlı hedefte ayrı ödünç alınan dizilerle	iterators over linked buckets borrow separate arrays in the proved build
+bağlı kovaların gezginleri kurulamadı	couldn't build iterators over linked buckets
+dokunulmadı	left as it was
+kullanılmayan ham gösterici adımı kanıtlı hedefte kapalı	an unused raw-pointer step is off in the proved build
+ham gösterici adımı kapatılamadı	couldn't switch off a raw-pointer step
+`Any` ile tür seçen makro kanıtlı hedefte `Option` yerine `Box` ile	a macro that picks a type through `Any` uses `Box` instead of `Option` in the proved build
+`Any` makrosu çevrilemedi	couldn't convert the `Any` macro
+yazılmamış baytlı küçük tampon kanıtlı hedefte sıfırla başlıyor	a small buffer of unwritten bytes starts as zeros in the proved build
+küçük tampon çevrilemedi	couldn't convert the small buffer
+`Arc<dyn Any>`'den sahiplenilen değer kanıtlı hedefte `downcast_ref` ve kopyayla	a value taken out of an `Arc<dyn Any>` goes through `downcast_ref` and a clone in the proved build
+`Arc::downcast` çevrilemedi	couldn't convert `Arc::downcast`
+bayt görünümleri kanıtlı hedef için yazılamadı	couldn't write byte views for the proved build
+`{}` bayt görünümünü kanıtlı hedefte kendi alanından veriyor (ham gösterici yerine)	`{}` gives its byte view from its own field in the proved build (instead of a raw pointer)
+{} yerde hata metnine verilen okuyucu, serde'nin `Wanted`'ıyla	{} readers passed to error text go through serde's `Wanted`
+okuyucunun ömrü hata metnine taşınamadı	couldn't carry the reader's lifetime into the error text
+{} yerde hata metnine verilen okuyucu, okuma ömrünü taşıyan sarmalayıcıyla	{} readers passed to error text use a wrapper that carries the reading lifetime
+`{}`: derleme betiği çalıştırılamadı, sabitlenmedi	`{}`: the build script couldn't run, so it isn't pinned
+`{}`: derleme betiğinin `OUT_DIR`'a ürettiği dosyalar kaynağa kopyalandı (Rattle'da sabit yolla okunur)	`{}`: files that the build script writes to `OUT_DIR` were copied into the source (Rattle reads them by a fixed path)
+`{}`: derleme betiği {}, sabitlenmedi	`{}`: the build script {}, so it isn't pinned
+yerel kütüphane bağlıyor	links a native library
+OUT_DIR'a kod üretiyor	generates code into OUT_DIR
+`{}`: sabitlenen betikle derlenmedi, geri alındı	`{}`: didn't compile with the pinned script, undone
+`{}`: derleme betiği sabitlendi ({} ayar, {} yer{})	`{}`: pinned the build script ({} settings, {} places{})
+, {} ortam değişkeni	, {} environment variables
+{} {}: {} `include!` yerinde açıldı	{} {}: opened {} `include!` in place
+serde bağlanmadı: `{}` altında döngüsü kesilmiş serde yok	serde not wired: no serde without proof cycles under `{}`
+kendi serde biçimini yazan bağımlılıklar da bağlandı: {}	also wired dependencies that write their own serde format: {}
+bağımlılıklar serde için taranamadı: {}	couldn't scan the dependencies for serde: {}
+serde bağlanmadı: {}	serde not wired: {}
+bağımlılık `{}`:	dependency `{}`:
+`{}`: kendi serde biçimini yazıyor; {} uygulama döngüsü kesilmiş serde'ye bağlandı	`{}`: writes its own serde format; wired {} impls to the serde without proof cycles
+bir kez yazılan hücre kanıtlı hedef için std'ninkiyle kurulamadı	couldn't build the write-once cell on std's for the proved build
+bir kez yazılan hücre kanıtlı hedefte std'nin `OnceCell`/`OnceLock`'u (`{}`)	the write-once cell is std's `OnceCell`/`OnceLock` in the proved build (`{}`)
+uzun işlev bölünemedi (kanıt sınırını aşabilir)	couldn't split a long function (it may exceed the prover's limit)
+; hâlâ uzun, kanıt sınırını aşabilir: {}	; still long, may exceed the prover's limit: {}
+uzun işlevlerden {} parça ayrıldı, her biri ayrı kanıtlanır{}	split {} parts off long functions; each is proved on its own{}
+ilk değersiz yer kanıtlı hedef için sıfırlanamadı	couldn't zero uninitialised room for the proved build
+ilk değersiz yere yazan kod kanıtlı hedefte önce sıfırlanan yere yazıyor (ham gösterici yerine)	code that writes to uninitialised room writes to zeroed room in the proved build (instead of a raw pointer)
+`{}`: bellek düzenine güvenen {} gövde Rattle'da `{}`'in kendi işlevlerinden geçiyor	`{}`: {} bodies that rely on memory layout go through `{}`'s own functions under Rattle
+boyu tipte duran dizinin gövdeleri değiştirilemedi	couldn't change the bodies of an array whose length is in its type
+yerde ham adres ve uzunluk çifti kanıtlı hedefte dilim (`&[u8]`), C tarafı aynı; `null` adresle sıfırdan büyük uzunluk orada yakalanmaz, onu sınayan test kapalı	address-and-length pairs are a slice (`&[u8]`) in the proved build, and the same on the C side; a `null` address with a length above zero isn't caught there, and its test is off
+yerde C'ye bellek veren ve geri alan işlev çifti kanıtlı hedefte verdiklerini listede tutar	function pairs that hand memory to C and take it back keep a list of what they gave in the proved build
+iş parçacığı değeri kanıtlı hedefte kalıcı (yıkımının bittiği kanıtlanamaz)	a thread's value is never dropped in the proved build (its destructor can't be proved to end)
+C yüzü kanıtlı hedef için güvenli yazılamadı	couldn't write the C interface safely for the proved build
+cyuz: `{}` dilime çevrilemedi	cyuz: couldn't turn `{}` into a slice
+`Drop`'lu türden `ptr::read` ile alınan alan Rattle'da `mem::replace` ile	a field taken with `ptr::read` from a type with `Drop` uses `mem::replace` under Rattle
+ilk değersiz `[&[T]; N]` dizisi Rattle'da boş dilimlerle başlıyor	an uninitialised `[&[T]; N]` array starts with empty slices under Rattle
+eksik koşullu `Send`/`Sync` beyanı kanıtlı hedefte kapatılamadı	couldn't switch off a `Send`/`Sync` claim with a missing condition in the proved build
+{} eksik koşullu `Send`/`Sync` beyanı kanıtlı hedefte kapalı: tür bunu alanlarından alır	{} `Send`/`Sync` claims with a missing condition are off in the proved build: the type gets them from its fields
+{}: hazır trait yöntemleri dilim/`str` impl'ine yazılamadı (derlenmedi), dokunulmadı	{}: couldn't write provided trait methods into a slice/`str` impl (didn't compile), left as it was
+; {} yöntem derlenmedi, yazılmadı	; {} methods didn't compile and weren't written
+{}: {} hazır trait yöntemi dilim/`str` impl'ine yazıldı (yalnız Rattle){}	{}: wrote {} provided trait methods into a slice/`str` impl (Rattle only){}
+{}: dilime uygulanan {} `size_of_val` Rattle'da uzunluk × öğe boyu	{}: {} `size_of_val` of a slice are length × element size under Rattle
+alanda tutulan ham dilim göstericisi gösterici + uzunluğa çevrilemedi	couldn't turn a raw slice pointer in a field into a pointer and a length
+{} alandaki ham dilim göstericisi (`*mut [T]`) Rattle'da gösterici + uzunluk ({} kullanım yeri)	{} raw slice pointers in fields (`*mut [T]`) are a pointer and a length under Rattle ({} uses)
+sınırı kendine dönen {} trait Rattle'da yalnız kullandığı tipi alıyor	{} traits whose bound leads back to them take only the type they use under Rattle
+kendine dönen sınır çözülemedi	couldn't resolve a bound that leads back to itself
+`{}`: bir özelliğe bağlı	`{}`: depends on a feature
+`{}`: başka bir biçimi sarıyor	`{}`: wraps another format
+`{}` (okuma): kendi genel parametresi ya da ek ömrü var	`{}` (reading): has its own generic parameter or an extra lifetime
+`{}` (okuma): tipi başka yerde tanımlı	`{}` (reading): its type is defined elsewhere
+`{}` (okuma): genel bir tipin tek biçimi	`{}` (reading): one form of a generic type
+değeri ödünç alıp tüketiyor (kendi ömrü ya da genel parametresi var)	borrows the value and consumes it (has its own lifetime or generic parameter)
+sonucu ödünç	its result borrows
+parça tipi yok	no chunk type
+`{}` okunamadı	couldn't read `{}`
+`{}` ayrılamıyor	can't split `{}`
+düz yol denenmedi: yedek yolla derlenmiyor ({})	direct path not tried: it doesn't compile with the fallback path ({})
+{}: yerel tipler taşınmadı: {}	{}: local types not moved: {}
+{}: bırakıldı: {}	{}: gave up: {}
+{}: düz yolda{}	{}: on the direct path{}
+düz yol geri alındı: son hâli derlenmedi	direct path undone: its final form didn't compile
+{} eş zamansız test Rattle'da küçük bir yoklama döngüsüyle koşuyor	{} async tests run in a small polling loop under Rattle
+eş zamansız testler çevrilemedi	couldn't convert the async tests
+`str`/dilim impl'inde `Self::Owned` açık tipiyle yazıldı	`Self::Owned` is written as its real type in a `str`/slice impl
+`union` ile dönüştürme `mem::transmute_copy` ile yazıldı	conversion through a `union` is written with `mem::transmute_copy`
+dilimin yerinde bırakılması öğe öğe yazıldı	dropping a slice in place is written element by element
+ilişkili tip adıyla kurulan yapı kendi adıyla yazıldı	a struct built through an associated type's name uses its own name
+serde'ye doğrudan verilen metin `&` ile	text given straight to serde is passed with `&`
+sözlük araması Rattle'da başvuru tipiyle	map look-ups use the reference type under Rattle
+`SliceIndex` ile genel dizinleme Rattle'da yalnız `usize` ile	generic indexing by `SliceIndex` takes only `usize` under Rattle
+`deny(warnings)` Rust'a ayrılamadı	couldn't limit `deny(warnings)` to Rust
+`deny(warnings)` yalnız Rust derlemesinde (Rattle biçiminde zararsız uyarılar kalabilir)	`deny(warnings)` applies only to the Rust build (the Rattle form may keep harmless warnings)
+iki dilde ortak yazım bulunamadı	found no spelling that both languages accept
+{} {} ({} tanesi derlenmedi, dokunulmadı)	{} {} ({} didn't compile, left as they were)
+{} `as *const _` dönüşümü `.cast()` ile yazıldı	wrote {} `as *const _` casts with `.cast()`
+`as *const _` dönüşümlerine ortak yazım bulunamadı	found no shared spelling for the `as *const _` casts
+{} `as *const _` dönüşümü hedefi yazılmadan geçen biçimle yazıldı ({} tanesi derlenmedi, dokunulmadı)	wrote {} `as *const _` casts in a form that needs no target type ({} didn't compile, left as they were)
+dilim karşılaştırması dilimin kendi yöntemiyle	slices are compared with the slice's own method
+kutulu dilimin göstericisi `Vec` üzerinden	a boxed slice's pointer goes through `Vec`
+fonksiyon göstericisi veri göstericisine kopyalanarak	a function pointer is copied into a data pointer
+dilimden dizi göstericisi `as_ptr` ile	a slice becomes an array pointer through `as_ptr`
+sarmalanan değerin sırası dilimi üzerinden	a wrapped value's index goes through its slice
+`AssertUnwindSafe` için `Future` isteyen impl Rattle'da kapalı	the impl that asks `Future` of `AssertUnwindSafe` is off under Rattle
+hata tipine geri dönen genel yöntem Rattle'da `NotGeneric` sınırıyla	a generic method that gets an error's type back has the bound `NotGeneric` under Rattle
+`#![crate_name]` kaldırıldı (Cargo aynı adı zaten veriyor)	removed `#![crate_name]` (Cargo gives the same name)
+belge sınaması makrosu Rattle'da kapalı	a doc-test macro is off under Rattle
+genel `Cow<T>` impl'i Rattle'da `Cow<str>` için	a generic `Cow<T>` impl is for `Cow<str>` under Rattle
+genel `Cow<T>`'den dönüşüm Rattle'da `Cow<str>` ve `Cow<[T]>` için	a conversion from a generic `Cow<T>` is for `Cow<str>` and `Cow<[T]>` under Rattle
+genel parametrenin `type_name`'i Rattle'da parametrenin kendi adı	a generic parameter's `type_name` is the parameter's own name under Rattle
+`core::primitive::str` takma adı yerine düz `str`	plain `str` instead of the alias `core::primitive::str`
+`String`'in `Deref`'ine sarmalayıcı üzerinden dayanan test Rattle'da kapalı	a test that reaches `String`'s `Deref` through a wrapper is off under Rattle
+tip adının metnini karşılaştıran test Rattle'da kapalı (`type_name`'in biçimi garanti değil)	a test that compares a type name's text is off under Rattle (`type_name`'s format isn't guaranteed)
+kutudan desenle taşıma `match` ile (öbür dal değeri geri koyar)	moving out of a box by pattern uses `match` (the other arm puts the value back)
+adın metinle karşılaştırması başvurusuz	a name is compared with text without a reference
+genel impl'e üst trait'i sınır olarak yazıldı	a generic impl has the supertrait written as a bound
+ilişkili tipte gereksiz `Sized` sınırı kaldırıldı	removed a redundant `Sized` bound on an associated type
+`dyn Fn` takma adından Rattle'da `UnwindSafe` çıkarıldı (orada her tip öyle)	the `dyn Fn` alias drops `UnwindSafe` under Rattle (every type has it there)
+yalnız Windows yolunu çözen fonksiyon Rattle'da kapalı (`std::path::Prefix` yok)	a function that only parses Windows paths is off under Rattle (no `std::path::Prefix`)
+test bağımlılığının trait'ini uygulayan test kodu Rattle'da kapalı	test code that implements a test dependency's trait is off under Rattle
+`is_x86_feature_detected!` isteyen dal Rattle'da kapalı	the branch that asks `is_x86_feature_detected!` is off under Rattle
+`LayoutErr` yeni adıyla	`LayoutErr` goes by its new name
+dilimin hücreleri (`as_slice_of_cells`) ayrılamadı	couldn't split a slice's cells (`as_slice_of_cells`)
+{} `as_slice_of_cells` Rattle'da gösterici dönüşümüyle	{} `as_slice_of_cells` use a pointer conversion under Rattle
+dilimi kendi tipiyle dizinleyen yerler çevrilemedi	couldn't convert places that index a slice by its own type
+dilimi crate'in kendi tipiyle dizinleyen {} makro impl'i Rattle'da kapalı, {} yer `as_usize()` ile	{} macro impls that index a slice by the crate's own type are off under Rattle; {} places use `as_usize()`
+dönüş tipindeki takma ad açık yazılamadı	couldn't write out an alias in a return type
+{} dönüş tipinde takma ad açık yazıldı (Rattle kapanışın dönüş tipini takma addan bulamıyor)	wrote out the alias in {} return types (Rattle can't find a closure's return type through an alias)
+aralıkla dizinlenen kendi kabı çevrilemedi	couldn't convert the crate's own container that is indexed by a range
+`SliceIndex` ile dizinlenen kap Rattle'da `usize` ile, aralıklı {} yer dilimi üzerinden	a container indexed by `SliceIndex` takes `usize` under Rattle; {} range uses go through its slice
+metin ve bayt dilimine genel fonksiyon ayrılamadı	couldn't split functions generic over text and byte slices
+metin ve bayt dilimine genel {} fonksiyon Rattle'da göstericiye genel	{} functions generic over text and byte slices are generic over the pointer under Rattle
+Rattle'ın okuyamadığı kapalı öğe makroya alınamadı	couldn't put a closed item that Rattle can't read into a macro
+Rattle'ın okuyamadığı {} kapalı öğe (`union`, `static mut` ..) makro içinde	{} closed items that Rattle can't read (`union`, `static mut` ..) are in a macro
+`ManuallyDrop` sarmalayıcısındaki `dyn` kutudan çıkarılamadı	couldn't take the `dyn` in a `ManuallyDrop` wrapper out of its box
+`{}<dyn ..>` {} yerde Rattle'da çıplak `dyn` (bırakılması boş tipler)	`{}<dyn ..>` is a bare `dyn` in {} places under Rattle (types with nothing to drop)
+tipin kendisinden `TryFrom`'u yazılamadı	couldn't write `TryFrom` from the type itself
+{} hazır `TryFrom` (tipin kendisinden ya da `From`'dan) Rattle için yazıldı	wrote {} provided `TryFrom` (from the type itself or from `From`) for Rattle
+denetimsiz dilim yöntemi Rattle'da kapalı (crate içinde çağıranı yok)	an unchecked slice method is off under Rattle (nothing in the crate calls it)
+`Bytes` ve `BStr` Rattle'da kapalı: dilimi kendi tipine `transmute` ile çeviriyorlar	`Bytes` and `BStr` are off under Rattle: they `transmute` a slice to their own type
+`HexUint for u128` Rattle'da kapalı: `u128`'in kendisi kadar kaydırması (`Shl<u128>`) Rattle'da yok	`HexUint for u128` is off under Rattle, which has no shift of a `u128` by a `u128` (`Shl<u128>`)
+`Bytes` ve `BStr`'ın dışa açılışı Rattle'da kapalı	the re-export of `Bytes` and `BStr` is off under Rattle
+ondalık sayı yazımı Rattle'da ham işaretçisiz (hesap aynı)	decimal formatting uses no raw pointer under Rattle (same arithmetic)
+`format_escaped_str_contents`: Rattle'da parçalar eldeki metinden kesilir, UTF-8 yeniden denetlenmez	`format_escaped_str_contents`: under Rattle the pieces are cut from the text at hand, so UTF-8 isn't checked again
+32 bitten büyük sabit argümanı alandan çıktı (Rattle'ın kanıtı alanda desteklemiyor), değeri aynı	a const argument over 32 bits moved out of a field (Rattle's prover doesn't support it there); same value
+yazma trait'lerinin sınırı Rattle'da `core::fmt::Write`: `TomlWrite` zaten her `Write` için, ama ikisi birbirine dönüyor	the bound of the writing traits is `core::fmt::Write` under Rattle: `TomlWrite` is already for every `Write`, but the two lead to each other
+sınır `write::Out`	the bound is `write::Out`
+`Reference`'ın metni `as_str` ile	`Reference`'s text comes from `as_str`
+io hatası tek dalda taşınır (koşullu taşımayı Rattle izlemiyor)	an io error moves in a single arm (Rattle doesn't track a conditional move)
+ödünç verilen varsayılan `const` yerine `static`	a borrowed default is a `static` instead of a `const`
+`skip_to_escape`: işaretçi farkı yerine parça sırası	`skip_to_escape`: a chunk index instead of a pointer difference
+hata tablosu kanıtlı hedef için `dyn` ile kurulamadı	couldn't build the error table on `dyn` for the proved build
+hata tablosu kanıtlı hedefte `Box<dyn ..>` (ham gösterici yerine)	the error table is a `Box<dyn ..>` in the proved build (instead of a raw pointer)
+`AtomicPtr` ile tek seferlik kurulan `Lazy` kanıtlı hedefte `OnceLock`	a `Lazy` set once through `AtomicPtr` is a `OnceLock` in the proved build
+havuzda sahibin değeri kanıtlı hedefte kilitli bir gözde	the owner's value in the pool sits in a locked slot in the proved build
+rust2rattle: sahibin gözü	rust2rattle: the owner's slot
+hücre dilimi kanıtlı hedef için yazılamadı	couldn't write a slice of cells for the proved build
+{} yerde hücre dilimi kanıtlı hedefte ödünç dilim ve sıra numarası (ham gösterici yerine)	{} slices of cells are a borrowed slice and an index in the proved build (instead of a raw pointer)
+{} dosyada `Pin`'in denetimsiz yöntemleri Rattle'da `transmute` ile	`Pin`'s unchecked methods use `transmute` under Rattle in {} files
+`Pin`'in denetimsiz yöntemleri çevrilemedi	couldn't convert `Pin`'s unchecked methods
+{} dosyada `Pin`'in denetimsiz yöntemleri Rattle'da `transmute` ile ({} dosya derlenmedi, dokunulmadı)	`Pin`'s unchecked methods use `transmute` under Rattle in {} files ({} files didn't compile, left as they were)
+`Pin` kanıtlı hedefte dilin güvenli yoluyla açılamadı	couldn't open `Pin` the language's safe way in the proved build
+`Pin` kanıtlı hedefte dilin güvenli yoluyla açılıyor ({} impl `Unpin` koşulu aldı)	`Pin` is opened the language's safe way in the proved build ({} impls got an `Unpin` condition)
+serde metodunun adları trait'teki gibi `&'static`	a serde method's names are `&'static`, as in the trait
+serde uygulamasında tipin zaten söylediği `R: 'a` kaldırıldı	removed `R: 'a` from a serde impl, which the type already says
+serde uygulamasının imzası trait'inkine getirilemedi	couldn't match a serde impl's signature to its trait's
+{} çalıştırılamadı ({}); `rustup component add rust-analyzer` ya da RUST2RATTLE_RA	couldn't run {} ({}); try `rustup component add rust-analyzer` or set RUST2RATTLE_RA
+rust-analyzer kapandı	rust-analyzer stopped
+{}: inceltmeden önce derlenmiyor, atlandı	{}: doesn't compile before thinning, skipped
+{}: {}. tur derlenmedi ({} hata), {} parça yasaklandı	{}: round {} didn't compile ({} errors), {} parts ruled out
+{} çalıştırılamadı: {}	couldn't run {}: {}
+  RA çıkaramadı: {} {}..	  rust-analyzer couldn't extract: {} {}..
+  RA'nın çıktısı ayrıştırılamadı: {}	  couldn't parse rust-analyzer's output: {}
+  yeni fonksiyon bulunamadı: {} ({})	  the new function wasn't found: {} ({})
+  saf değil: {}	  not pure: {}
+{}: {} dosyaya geri alındı ({} satır)	{}: {} moved back to its file ({} lines)
+{}: {} genel `Cow`/`Box`/`&T` impl'i (`T: ?Sized`) Rattle'da {} biçime ayrıldı	{}: {} generic `Cow`/`Box`/`&T` impls (`T: ?Sized`) split into {} forms under Rattle
+{}: genel `Cow`/`Box`/`&T` impl'i biçimlere ayrılamadı (derlenmedi), dokunulmadı	{}: couldn't split generic `Cow`/`Box`/`&T` impls into forms (didn't compile), left as they were
+Rattle'ın `Cow`/`Box` biçimleri için	for Rattle's `Cow`/`Box` forms
+elle açılmış {} sabitleme izdüşümü Rattle'da dilin `pin` alanlarıyla	{} hand-written pin projections use the language's `pin` fields under Rattle
+sabitleme izdüşümü çevrilemedi	couldn't convert a pin projection
+{}: `dyn` kutusuna uygulanan {} `Box::leak` Rattle'da çift kutuyla	{}: {} `Box::leak` of a `dyn` box use a double box under Rattle
+{}: {} `Location::caller()` Rattle'da saklanan `&'static` yer döndürür	{}: {} `Location::caller()` return a stored `&'static` place under Rattle
+çevrilmiş tür koşulu (`T: Tuple<Item = Self::Item>`)	a converted type condition (`T: Tuple<Item = Self::Item>`)
+içteki yineleyicinin alanları açık	the inner iterator's fields are open
+sayım döngüyle	counting is a loop
+işlev göstericisi yerine genel parametre	a generic parameter instead of a function pointer
+ilk değersiz dizi yerine `Option` dizisi	an array of `Option` instead of an uninitialised array
+değeri yerinden alan yöntemler kapalı	methods that take a value out of its place are off
+iç işlev `&mut dyn` yerine genel tür alıyor	an inner function takes a generic type instead of `&mut dyn`
+`AsRef<Path>` kapalı (belirtim ister)	`AsRef<Path>` is off (it needs a specification)
+ömrü belli olmayan tür parametresi `'static`	a type parameter with no known lifetime is `'static`
+kanıtı kurulamayan kalıplar kanıtlı hedef için yazılamadı	couldn't write the patterns that have no proof for the proved build
+`Pin`'e dokunan yerler kanıtlı hedefte kapatılamadı	couldn't switch off what touches `Pin` in the proved build
+`Pin`'i denetimsiz açan `{}` yalnız kanıtlı hedefte kapalı	`{}`, which opens `Pin` unchecked, is off only in the proved build
+kapalı özellikle boş kalan `str`/`[T]` impl'i Rattle'da kapalı	a `str`/`[T]` impl left empty by a feature that is off is off under Rattle
+`io::Error` içindeki hatayı arayan kol Rattle'da kapalı (genel kola düşer)	the arm that looks for the error in an `io::Error` is off under Rattle (it falls to the general arm)
+{}: gömülü ikili dosya kullanan {} test öğesi Rattle'da kapalı	{}: {} test items that use an embedded binary file are off under Rattle
+{} {}:{} `const fn {}`: Rattle'da `const` değil (`{}` çağırıyor), Rattle derlemesinde `const`'suz ikizi	{} {}:{} `const fn {}`: not `const` under Rattle (it calls {}); the Rattle build has a twin without `const`
+{} {}:{} test modülü Rattle derlemesinde kapalı: `{}` Rattle'da yok (yalnız testte kullanılıyor)	{} {}:{} test module is off in the Rattle build: Rattle has no `{}` (only the tests use it)
+`{}`: {} kabukta küçük bir fonksiyona alındı	`{}`: {} moved to a small function in the shell
+kapı bağlı değil: {}	gate not wired: {}
+not in the Rattle build yet: {} (kapı bağlı değil)	not in the Rattle build yet: {} (gate not wired)
+hashbrown'ın bu sürümü tanınmıyor: tabloya dokunan yerler beklenenden farklı	unknown version of hashbrown: what touches the table isn't as expected
+ham bellek tablosu Rattle'da güvenli tabloyla değişti	the raw memory table is a safe table under Rattle
+güvenli tabloya geçilemedi	couldn't move to the safe table
+ham bellek tablosunun güvenli karşılığı	the safe counterpart of the raw memory table
+elle kurulmuş kilit kanıtlı hedef için `Mutex` ile kurulamadı	couldn't build the hand-made lock on `Mutex` for the proved build
+elle kurulmuş kilitler kanıtlı hedefte std `Mutex`'iyle: `{}`	hand-made locks are std's `Mutex` in the proved build: `{}`
+kısmi: {}:{} alan ya da kol Rattle'da kapalı (dış kütüphane tipi)	partial: {}:{} field or arm is off under Rattle (type of an outside library)
+`{}`: gerçek kabuğu isteyen {} test Rattle'da kapalı	`{}`: {} tests that need the real shell are off under Rattle
+kapı bağlı değil	gate not wired
+kısmi: {}:{} `use`'un bir kısmı Rattle'da kapalı ({})	partial: {}:{} part of a `use` is off under Rattle ({})
+kısmi: {}:{} `{}` Rattle'da kapalı ({})	partial: {}:{} `{}` is off under Rattle ({})
+{} (`Drop`'u kapanacağına tip kapandı)	{} (its type is off, rather than only its `Drop`)
+öğe	item
+Rust (Rattle özellikleriyle): {}	Rust (with Rattle's features): {}
+test: {}:{} `{}` Rattle'da kapalı ({})	test: {}:{} `{}` is off under Rattle ({})
+boyutsuz karşı taraflı karşılaştırmalar yönteme taşınamadı	couldn't move comparisons with an unsized right side to methods
+, {} test Rattle'da kapalı	, {} tests off under Rattle
+{} boyutsuz karşı taraflı karşılaştırma (`PartialEq<str>`, `PartialEq<[T]>`) Rattle'da tipin yöntemiyle ve `&` ile ({} kullanım yeri{})	{} comparisons with an unsized right side (`PartialEq<str>`, `PartialEq<[T]>`) use the type's method and `&` under Rattle ({} uses{})
+`{}`: program çalıştırma (`Command`) Rattle'da düz veri, yalnız çalıştırma anı kapıda ({} dosya)	`{}`: running programs (`Command`) is plain data under Rattle; only the moment of running is behind a gate ({} files)
+`{}`: `Command` modeli derlenmedi, geri alındı	`{}`: the model of `Command` didn't compile, undone
+kapı bağlı değil: komut	gate not wired: command
+dönüş tipi	return type
+referans parametresiz `&str` dönüşü	returns `&str` with no reference parameter
+kabuk okunamadı: {}	couldn't read the shell: {}
+{}::{}: tür kabukta değil, metodu köprüden geçmez	{}::{}: its type isn't in the shell, so the method doesn't cross the bridge
+{}: `{}` uygulaması	{}: impl of `{}`
+{}: trait köprüden geçmez (dayandığı kütüphane Rattle'a taşınmalı)	{}: a trait doesn't cross the bridge (the library it relies on has to be ported)
+{}: açık alanları var, Rattle tarafında opak olur	{}: has open fields, so it is opaque on the Rattle side
+{}: türetmeler köprüde yok: {}	{}: derives that the bridge lacks: {}
+{}: Clone köprüde yok	{}: no Clone on the bridge
+Cargo.toml bulunamadı	no Cargo.toml found
+kütüphane değil (src/lib.rs yok)	not a library (no src/lib.rs)
+kabuk lib.rs'ten modül olarak bulunamadı	the shell wasn't found as a module of lib.rs
+paket adı okunamadı	couldn't read the package name
+köprü zaten kurulu (kopru_{}); kabuk değiştiyse üretilen dosyaları silip yeniden çalıştırın	the bridge is already there (kopru_{}); if the shell has changed, delete the generated files and run this again
+köprü kopru_{}: {} fonksiyon, elle yazılacak: {}	bridge kopru_{}: {} functions, to write by hand: {}
+Dene: cargo test --features kopru-dene (crate'in testleri köprüden geçer)	Try: cargo test --features kopru-dene (the crate's tests go through the bridge)
+{} {}: `static mut` {} kilitli küresele çevrilemedi (derlenmedi), dokunulmadı	{} {}: couldn't turn `static mut` {} into a locked global (didn't compile), left as it was
+{} {}: `static mut` {} Rattle'da kilitli küresel (`Mutex`)	{} {}: `static mut` {} is a locked global under Rattle (`Mutex`)
+kutulu yük `&mut **a` ile açıldı	a boxed payload is opened with `&mut **a`
+koşullu `match`'in başvurusu önce ada alındı	a conditional `match` takes its reference into a name first
+kapanışta başvuru yerine değer karşılaştırılıyor	a closure compares values instead of references
+açıldı: {}	expanded: {}
+açılamadı: {}	couldn't expand: {}
+serde açıldı: {}	expanded serde: {}
+{}: {} fonksiyon geri alındı	{}: moved {} functions back
+dosya yazılamadı	couldn't write the file
+kabuk yazılamadı	couldn't write the shell
+{}: {} öğe kabuğa → {}	{}: {} items to the shell → {}
+`{}`: {} kapı: kabuğun fonksiyonları Rattle'da dışarıdan bağlanan göstericiyle durur	`{}`: {} gates: under Rattle the shell's functions are pointers wired from outside
+--rattle verilmedi: kütüphane metotları denetlenmeyecek	no --rattle: library methods won't be checked
+dış kütüphane: {}	outside library: {}
+dış kütüphane: {} (glob)	outside library: {} (glob)
+bilinmeyen metot: .{}() (dış kütüphane tipinin olabilir)	unknown method: .{}() (may belong to an outside type)
+dolaylı: {}()	indirect: {}()
+Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir. "kayan nokta" ve "işletim sistemi" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.	Portable = a function that uses only Rust itself and the project's own code, with no `async`: it can go to Rattle almost as it is. "floating point" and "OS" notes aren't blockers (Rattle has both); they only mean the proof will be harder.
+Rattle'a taşınmış sayılan kütüphaneler: {}.	Libraries counted as ported to Rattle: {}.
+Sınır = `kabuk.rs` dosyalarındaki ince fonksiyonlar: tarayıcıya, ekran kartına ya da başka bir dış kütüphaneye açılan kapı. Rattle'da dış fonksiyon olurlar; sözleşmeleri kanıtsız kabul edilir.	Boundary = thin functions in `*_kabuk.rs` (shell) files: the door to a browser, a GPU or another library. They are foreign functions in Rattle, and their contracts are taken without proof.
+| Crate | Fonksiyon | Taşınabilir | Sınır | Dışa bağlı |	| Crate | Functions | Portable | Boundary | External |
+dolaylı	indirect
+dolaylı (bağlı bir fonksiyonu çağırıyor)	indirect (calls a function that isn't portable)
+{} (dış tipte alan üzerinden)	{} (through a field of an outside type)
+## En sık engeller	## Most common blockers
+### Taşınabilir	### Portable
+ · işletim sistemi/async	 · OS/async
+### Sınır (kabuk)	### Boundary (shell)
+`{}` — {}:{} ({} satır)	`{}` — {}:{} ({} lines)
+### Dışa bağlı	### External
+`{}` için `#[error(...)]` yok	no `#[error(...)]` for `{}`
+`#[from]` yalnız tek alanlı varyantta açılıyor	`#[from]` is expanded only on a variant with one field
+`{}`: {} gömülü dosya (`include_str!`/`include_bytes!`) Rattle derlemesinde sabit metin (Rust'ta yine dosyadan)	`{}`: {} embedded files (`include_str!`/`include_bytes!`) are fixed text in the Rattle build (Rust still reads the file)
+uzun gömülü dosya taşıyan sabit işleve çevrilemedi (kanıt sınırı)	couldn't turn a constant with a long embedded file into a function (prover's limit)
+uzun gömülü dosya taşıyan sabit Rattle'da işlev: {}	a constant with a long embedded file is a function under Rattle: {}
+uzun gömülü dosya düzenlemesi: Rattle'da parçalardan birleşir (kanıt sınırı)	a long embedded file is joined from pieces under Rattle (prover's limit)
+metin saran tipe `Option::as_deref` için Rattle'da `ToTarget` yazıldı	wrote `ToTarget` under Rattle for `Option::as_deref` on a type that wraps text
+`Borrow<OsStr>`/`PartialEq<OsStr>` türü impl Rattle'da kapalı (`&OsStr` biçimi kullanılır)	impls such as `Borrow<OsStr>`/`PartialEq<OsStr>` are off under Rattle (use the `&OsStr` form)
+`&Tip == &str` için Rattle'da ayrı `PartialEq` yazıldı	wrote a separate `PartialEq` under Rattle for `&Type == &str`
+iki trait'te aynı adlı yöntem hangi trait'ten olduğu açık yazılarak çağrıldı	a method that two traits share is called with its trait's name
+`type_name` isteyen genel öğe Rattle'da boyutlu parametreyle	a generic item that asks for `type_name` takes a sized parameter under Rattle
+`static_assertions` denetimi Rattle'da kapalı	a `static_assertions` check is off under Rattle
+metinden `&OsStr` ömrünü koruyan dönüşümle	text becomes `&OsStr` by a conversion that keeps its lifetime
+arama anahtarı başvuruyla verildi (`K = &str`)	a search key is passed by reference (`K = &str`)
+iç içe tiplerde ikiye katlanan {} mühür impl'i Rattle'da yalnız mührü istiyor	{} seal impls that double on nested types ask only for the seal under Rattle
+mühür impl'inin sınırları daraltılamadı	couldn't narrow the bounds of a seal impl
+kanıtlı hedefte kullanılmayan iç kod kapatılamadı	couldn't switch off internal code that the proved build doesn't use
+kanıtlı hedefte hiç kullanılmayan {} iç öğe orada kapalı	{} internal items that the proved build never uses are off there
+ham bayt karşılaştırması kanıtlı hedefte dilimle yazılamadı	couldn't write a raw byte comparison on slices for the proved build
+{} ham bayt karşılaştırması kanıtlı hedefte dilimle	{} raw byte comparisons use slices in the proved build
+metni göstericiye sıkıştıran tür kanıtlı hedef için `String` ile kurulamadı	couldn't build a type that packs text into a pointer on `String` for the proved build
+metni göstericinin baytlarına sıkıştıran `{}` kanıtlı hedefte `String`	`{}`, which packs text into a pointer's bytes, is a `String` in the proved build
+sondan başa dolan `Vec` kanıtlı hedef için sırayla doldurulamadı	couldn't fill a `Vec` in order for the proved build (it fills from the end)
+`{}` kanıtlı hedefte `Vec`'i sırayla doldurup ters çeviriyor	`{}` fills the `Vec` in order and reverses it in the proved build
+ortak bellek parçaları kanıtlı hedef için güvenli türlerle kurulamadı	couldn't build shared memory from safe types for the proved build
+ortak bellek parçaları kanıtlı hedefte `Arc<Vec<u8>>` + aralık, `BufMut` belleği vermeden yazıyor	shared memory is an `Arc<Vec<u8>>` and a range in the proved build, and `BufMut` writes without lending memory
+pin_project makrosunun bu sürümü tanınmıyor	unknown version of the pin_project macro
+pin_project makrosu Rattle'da dilin kendi `pin` alanlarını kullanıyor, `unsafe`'siz	the pin_project macro uses the language's own `pin` fields under Rattle, with no `unsafe`
+pin_project makrosu çevrilemedi	couldn't convert the pin_project macro
+{}: Rattle deposu değil (rattle/MODULE.bazel yok)	{}: not a Rattle checkout (no rattle/MODULE.bazel)
+`{}`: proc makrolar ({}) düz Rust'a açıldı	`{}`: expanded proc macros ({}) to plain Rust
+`{}`: {} clap türetmesi (`Parser`, `Args`, `Subcommand`, `ValueEnum`) düz Rust'a açıldı	`{}`: expanded {} clap derives (`Parser`, `Args`, `Subcommand`, `ValueEnum`) to plain Rust
+`{}`: clap türetmeleri açılamadı: {}	`{}`: couldn't expand the clap derives: {}
+`{}`: serde türetmeleri (`Serialize`/`Deserialize`) düz Rust'a açıldı ({} dosya)	`{}`: expanded the serde derives (`Serialize`/`Deserialize`) to plain Rust ({} files)
+`{}`: serde türetmeleri açılamadı: {}	`{}`: couldn't expand the serde derives: {}
+2/6 inceltme (rust-analyzer; birkaç dakika sürebilir)	2/6 thinning (rust-analyzer; may take a few minutes)
+2/6 inceltme atlandı (--no-thin)	2/6 thinning skipped (--no-thin)
+{}: {} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi	{}: {} index expressions replaced by the body of the impl that is off
+5/6 köprüler ve sınama	5/6 bridges and checks
+modül olarak bulunamadı	not found as a module
+{}: köprü kurulamadı: {}	{}: couldn't build the bridge: {}
+{} dizinleme kapatılan uygulamanın gövdesiyle değiştirildi	{} index expressions replaced by the body of the impl that is off
+{} yalnız-test öğesi Rattle'ın özellikleriyle derlenmiyordu, Rattle'da kapalı	{} test-only items didn't compile with Rattle's features and are off under Rattle
+DİKKAT, Rattle'da derlenmez: {}	WARNING, won't compile in Rattle: {}
+testleri kabuklamadan önce de derlenmiyordu: yalnız kütüphane denetlendi	its tests didn't compile before shelling either: only the library was checked
+`tests/` klasörü Rattle biçiminde derlenmiyor (boyutsuz tipli API orada farklı)	the `tests/` folder doesn't compile in the Rattle form (its API with unsized types differs there)
+geçti	passed
+`rattle` özelliğiyle Rust'ta derlenmedi (Rattle'da kapatılan bir öğeyi crate kendisi kullanıyor)	didn't compile in Rust with the `rattle` feature (the crate itself uses an item that is off under Rattle)
+köprü Rust'ta denenirken derlenmedi ({} öğe elle yazılmalı)	the bridge didn't compile when tried in Rust ({} items have to be written by hand)
+çekirdek: fonksiyon satırlarının %{}'i Rattle'da ({}/{})	core: {}% of the function lines are in Rattle ({}/{})
+6/6 Bazel dosyaları	6/6 Bazel files
+`{}`'e bağlı, o Rattle'a girmiyor	depends on `{}`, which isn't in Rattle
+kütüphane değil (src/lib.rs yok); Rattle'a şimdilik kütüphaneler giriyor	not a library (no src/lib.rs); only libraries enter Rattle for now
+yalnız {} olarak derleniyor (tarayıcı ya da C kütüphanesi)	compiles only as {} (a browser or C library)
+`{}` Rattle'a çevrildi ama henüz Rattle'da derlenmedi (rattle-tr kutuphaneler/{}, BUILD.bazel yok)	`{}` was converted but hasn't been compiled in Rattle yet (rattle-tr kutuphaneler/{}, no BUILD.bazel)
+tarayıcıya yazılmış (web-sys / wasm-bindgen): Rust'ta kalır	written for the browser (web-sys / wasm-bindgen): stays in Rust
+uyum denetiminde {} engel (`rust2rattle check` ayrıntıyı verir, `port --partial` onları Rattle'da kapatır)	{} blockers (`rust2rattle check` has the details, `port --partial` switches them off under Rattle)
+uyum denetimi okuyamadı	the check couldn't read it
+{} elle yazılmış, dokunulmadı	{} is hand-written, left as it was
+{} yazıldı	wrote {}
+dış kütüphane	outside library
+`{}`: program kütüphaneye ayrılamadı: {}	`{}`: couldn't split the program into a library: {}
+`{}`: program kütüphaneye ayrılmadı: zaten derlenmiyordu	`{}`: program not split into a library: it didn't compile before
+`{}`: program kütüphaneye ayrılamadı: ayrılınca derlenmedi, geri alındı	`{}`: couldn't split the program into a library: it didn't compile afterwards, undone
+`{}`: program kütüphaneye ayrıldı: kod `src/lib.rs`'te, `src/main.rs` yalnız onu çağırıyor	`{}`: split the program into a library: the code is in `src/lib.rs`, and `src/main.rs` only calls it
+`{}`: `main.rs` taşınamadı: `lib.rs` okunamadı	`{}`: couldn't move `main.rs`: `lib.rs` is unreadable
+`{}`: `main.rs` taşınmadı: `src/program_main.rs` zaten var	`{}`: `main.rs` not moved: `src/program_main.rs` already exists
+`{}`: `main.rs` taşınamadı: {}	`{}`: couldn't move `main.rs`: {}
+`{}`: `main.rs` taşınmadı: zaten derlenmiyordu	`{}`: `main.rs` not moved: it didn't compile before
+`{}`: `main.rs` taşınamadı: taşınınca derlenmedi, geri alındı	`{}`: couldn't move `main.rs`: it didn't compile afterwards, undone
+`{}`: `main.rs`'in kodu `src/program_main.rs` modülünde, `main.rs` yalnız onu çağırıyor	`{}`: `main.rs`'s code is in the module `src/program_main.rs`, and `main.rs` only calls it
+okunamadı: {}	unreadable: {}
+`fn main` dosyanın kendisinde değil	`fn main` isn't in the file itself
+`{}`: program Rattle'da da çalıştırılabilir (`{}_program`)	`{}`: the program can run in Rattle too (`{}_program`)
+işletim sisteminden gelen baytlar kanıtlı hedefte std'nin denetimli çağrısıyla (`fill_uninit` orada kapalı)	bytes from the OS come through std's checked call in the proved build (`fill_uninit` is off there)
+takma adlı `NonZero`'nun `new_unchecked`'i kanıtlı hedefte denetimli	`new_unchecked` of an aliased `NonZero` is checked in the proved build
+sayı dizisi kanıtlı hedefte ayrı bir bayt dizisinden doldurulur	an array of numbers is filled from a separate byte array in the proved build
+`type Error: Error` kanıtlı hedefte `Debug + Display`: `Error = Infallible` bağlı üst trait'te kanıtı üretilmiyor	`type Error: Error` is `Debug + Display` in the proved build: no proof is made for `Error = Infallible` in a bound supertrait
+karma tohumu kanıtlı hedefte yığın adresinden değil std'nin `RandomState`'inden, küresel tohum `OnceLock`'ta	in the proved build the hash seed comes from std's `RandomState` instead of a stack address, and the global seed is in a `OnceLock`
+`Rc<UnsafeCell<..>>` kanıtlı hedefte `RefCell`	`Rc<UnsafeCell<..>>` is a `RefCell` in the proved build
+{}: tipe bağlı sabitler `const fn`'e çevrilemedi (derlenmedi), dokunulmadı	{}: couldn't turn constants that depend on a type into `const fn` (didn't compile), left as they were
+{}: tipe bağlı sabit Rattle'da `const fn` ({})	{}: a constant that depends on a type is a `const fn` under Rattle ({})
+{}: trait'in `Self`'e bağlı varsayılan sabitleri impl'lere taşınamadı (derlenmedi), dokunulmadı	{}: couldn't move a trait's default constants that depend on `Self` to its impls (didn't compile), left as they were
+{}: trait'te `Self`'e bağlı {} varsayılan sabit Rattle'da {} impl'e taşındı	{}: moved {} default constants that depend on `Self` from a trait to {} impls under Rattle
+rattle-tr: Rattle tip parametresine bağlı sabiti kabul etmiyor; aynı değer fonksiyonla	rattle-tr: Rattle takes no constant that depends on a type parameter; a function gives the same value
+{}: trait'in `Self`'e bağlı varsayılan sabitleri fonksiyona çevrilemedi (derlenmedi), dokunulmadı	{}: couldn't turn a trait's default constants that depend on `Self` into functions (didn't compile), left as they were
+{}: trait'te `Self`'e bağlı {} varsayılan sabit fonksiyona çevrildi (her tipe uygulanan trait)	{}: turned {} default constants that depend on `Self` into functions (the trait is implemented for every type)
+boyutsuz dilim sarmalayan yapı referans yapılarına çevrilemedi	couldn't turn a struct that wraps an unsized slice into reference structs
+boyutsuz sarmalayıcı	unsized wrapper
+boyutsuz dilim sarmalayan {} Rattle'da referans yapılarıyla yazıldı ({} kullanım yeri uyarlandı{})	{}, which wraps an unsized slice, is written as reference structs under Rattle ({} uses adapted{})
+, {} test Rattle'da kapalı: boyutsuz tiple çağırıyor	, {} tests off under Rattle: they call it with an unsized type
+{} {}: {} `asm!` sistem çağrısı Rattle'da std sarmalayıcısıyla	{} {}: {} `asm!` system calls use std's wrapper under Rattle
+{} {}: {} komutsuz `asm!` engeli Rattle derlemesinde kapalı	{} {}: {} `asm!` barriers with no instruction are off in the Rattle build
+hiçbir impl'in değiştiremeyeceği {} hazır yöntem Rattle'da `final`	{} provided methods that no impl can change are `final` under Rattle
+`final` ikizleri yazılamadı	couldn't write the `final` twins
+`dyn .. + 'static`'e kapanış veren {} impl kanıtlı hedefte bütün parametrelerine `'static` istiyor	{} impls that give a closure to a `dyn .. + 'static` ask `'static` of all their parameters in the proved build
+`'static` sınırı eklenemedi	couldn't add the `'static` bound
+kendini ham bellekte değiştiren {} yöntem (çağıranlarıyla) kanıtlı hedefte kapalı	{} methods that change themselves in raw memory are off in the proved build, with their callers
+kendini ham bellekte değiştiren yöntemler kapatılamadı	couldn't switch off methods that change themselves in raw memory
+{}: {} (derlenmedi), dokunulmadı	{}: {} (didn't compile), left as it was
+kanıtsız hazır yöntemler ayrılamadı	couldn't set apart provided methods that have no proof
+{} hazır yöntem ({}) yalnız kanıtlı hedefte kapalı	{} provided methods ({}) are off only in the proved build
+gizli kurucu yardımcıları ayrılamadı	couldn't set apart hidden constructor helpers
+{} gizli yardımcı (genel enum kurucusunu fonksiyon olarak saklıyor) yalnız kanıtlı hedefte kapalı	{} hidden helpers (they keep a generic enum's constructor as a function) are off only in the proved build
+kullanılmayan ham dilim dönüşümü ayrılamadı	couldn't set apart an unused raw slice conversion
+ham dilim dönüşümü yapan, crate içinde çağrılmayan işlev yalnız kanıtlı hedefte kapalı: `{}`	a function that converts raw slices and that nothing in the crate calls is off only in the proved build: `{}`
+göstericiye genel impl tek tek yazılamadı	couldn't write out an impl generic over pointers
+{} göstericiye genel impl (`impl<R: DerefMut> .. for R`) Rattle'da gösterici başına yazıldı	{} impls generic over pointers (`impl<R: DerefMut> .. for R`) are written per pointer under Rattle
+{} `'static` tip parametresi sınırına `Any` yazıldı (Rust'ta aynı anlam)	wrote `Any` on {} type parameters bound by `'static` (it means the same in Rust)
+testlerde {} dize anahtar başvuruyla (`a[&key]`)	{} string keys in tests go by reference (`a[&key]`)
+tip parametresine bağlı sabit tablo yerine yazılamadı	couldn't write a constant table that depends on a type parameter in place
+tip parametresine bağlı {} sabit tablo kullanıldığı {} yere yazıldı	wrote {} constant tables that depend on a type parameter into the {} places that use them
+`for<'a> &'a T` sınırlı yöntem ömür adıyla yazılamadı	couldn't write a method bound by `for<'a> &'a T` with a named lifetime
+`for<'a> &'a T` sınırlı {} yöntem Rattle'da ömür adıyla	{} methods bound by `for<'a> &'a T` have a named lifetime under Rattle
+Rattle'da olmayan `std::os` modülünü kullanan modül kapatılamadı	couldn't switch off a module that uses a `std::os` module which Rattle lacks
+Rattle'da olmayan `std::os` modülünü kullanan {} modül kapalı	{} modules that use a `std::os` module which Rattle lacks are off
+`Drop` sınırlı impl kapatılamadı	couldn't switch off an impl bound by `Drop`
+{} `Drop` sınırlı impl Rattle'da kapalı	{} impls bound by `Drop` are off under Rattle
+genel tipli kalıcı tablo saklanan biçime çevrilemedi	couldn't store a permanent table of a generic type
+{} genel tipli `'static` tablo Rattle'da tip başına bir kez kurulup saklanır	{} `'static` tables of a generic type are built once per type and kept under Rattle
+`dyn` gösterici saran tip Rattle biçimine çevrilemedi	couldn't convert a type that wraps a `dyn` pointer to Rattle's form
+{} yerde `dyn` gösterici saran tip Rattle'da veri + dönüştüren fonksiyonlar	{} types that wrap a `dyn` pointer are data and converting functions under Rattle
+hedefi `dyn` olan `Deref` Rattle biçimine çevrilemedi	couldn't convert a `Deref` to a `dyn` to Rattle's form
+; Rattle'da yok, kapalı: {}	; off, Rattle lacks: {}
+Rattle'da tipin kendi yöntemiyle: {}{}	through the type's own method under Rattle: {}{}
+boyutsuz tip alan trait impl'leri kapatılamadı	couldn't switch off trait impls that take an unsized type
+Rattle'da yok, kapalı: {}	off, Rattle lacks: {}
+simge dizisinde gezen `Cursor` kanıtlı hedefte ham gösterici değil, dilim ve sıra	a `Cursor` over tokens is a slice and an index in the proved build, not a raw pointer
+`Cursor`'ın kanıtlı ikizi	the proved twin of `Cursor`
+tek karakterlik simgelerin `span` kısayolu (`Deref`) kanıtlı hedefte kapalı; `spans[0]` duruyor	the `span` shortcut (`Deref`) of one-character tokens is off in the proved build; `spans[0]` is still there
+tek karakterlik simgelerin `Deref`'i kapatılamadı	couldn't switch off the `Deref` of one-character tokens
+ayrıştırıcının ömür çevirileri, işlev göstericileri ve durum tabloları kanıtlı hedefte güvenli	the parser's lifetime casts, function pointers and state tables are safe code in the proved build
+ayrıştırıcının ömür çevirileri kanıtlı hedefte güvenli yazılamadı	couldn't write the parser's lifetime casts safely for the proved build
+`{}` isteği kayıttaki sürüme ({}) eşitlendi	the `{}` requirement matches the registry's version ({})
+DİKKAT: kod `{}` {} ile derlenmiyor, istek eski hâlinde; Rattle'da kayıttaki {} kullanılır ve hata verebilir	WARNING: the code doesn't compile with `{}` {}, so the requirement is unchanged; Rattle uses the registry's {} and may fail
+Cargo.lock kayıttaki sürümlere eşitlendi: {}	Cargo.lock matches the registry's versions: {}
+DİKKAT: kod kayıttaki sürümlerle derlenmiyor, Cargo.lock eski hâlinde: {}	WARNING: the code doesn't compile with the registry's versions, so Cargo.lock is unchanged: {}
+büyük tablo parçalara bölünemedi	couldn't split a large table
+{} büyük tablo yalnız kanıtlı hedefte parçalara bölündü (ispatlayıcı en çok {} öğe alır)	split {} large tables in the proved build only (the prover takes at most {} elements)
+boyu tipte duran ilk değersiz bayt tamponu Rattle'da sıfırla başlıyor, ham işaretçiler dilim oldu	an uninitialised byte buffer whose length is in its type starts as zeros under Rattle, and its raw pointers are slices
+ilk değersiz bayt tamponu dilime çevrilemedi	couldn't turn an uninitialised byte buffer into a slice
+yalnız trait ve impl	only a trait and an impl
+`{}`: tarayıcıya yazılmış; tarayıcıyı bilmeyen çekirdeği Rattle'a girer{}	`{}`: written for the browser; its core, which doesn't know the browser, enters Rattle{}
+, {} işlevin `#[wasm_bindgen]` işareti yalnız Rust'ta	, {} functions keep `#[wasm_bindgen]` only in Rust
+{} çağrıda yöntemi veren sınır açık yazıldı (`<Self as Trait<A>>::m(self, ..)`)	{} calls name the bound that gives the method (`<Self as Trait<A>>::m(self, ..)`)
+sınırın verdiği yöntemler açık yazılamadı	couldn't write out the methods that a bound gives
+tip düzeyindeki sayının değeri sabitten değil işlevden (`N::USIZE` → `N::to_usize()`)	a type-level number's value comes from a function, not a constant (`N::USIZE` → `N::to_usize()`)
+tip düzeyindeki sayıların değeri işleve çevrilemedi	couldn't turn type-level numbers' values into functions
+testlerde {} satır (12 bitten derin sayı tipi) kanıtlı test hedefinde kapalı	{} test lines (number types over 12 bits deep) are off in the proved test target
+derin sayı tipli test satırları kapatılamadı	couldn't switch off test lines with deep number types
+{} sabit Rattle'da yok, aynı değeri veren işlevleri var (`T::USIZE` → `T::to_usize()`)	{} constants aren't in Rattle; functions give the same values (`T::USIZE` → `T::to_usize()`)
+tipten hesaplanan sabitler işleve çevrilemedi	couldn't turn constants computed from a type into functions
+{} (tip bulunamadı; tip fork'u yeniden yazmadıysa: `{}` → `<TİP>::{}(&mut {})`)	{} (type not found; if the type doesn't override fork: `{}` → `<TYPE>::{}(&mut {})`)
+{} (genel tip `{}`: bir tip fork'u yeniden yazmış olabilir)	{} (generic type `{}`: some type may override fork)
+{} (`{}` fork'u kendi gövdesiyle yazmış: {})	{} (`{}` has its own fork: {})
+{} (fork'un tanımı bulunamadı; {} fork'u yeniden yazmadıysa: `{}` → `{}`)	{} (no definition of fork found; if {} doesn't override it: `{}` → `{}`)
+{}:{} (`{}` derlenmedi, geri alındı)	{}:{} (`{}` didn't compile, undone)
+`{}`: fork çevrilmedi, elle bakılmalı: {}	`{}`: fork not converted, look at it by hand: {}
+`{}`: {} fork/try_fork çağrısı from_rng'ye çevrildi{}	`{}`: turned {} fork/try_fork calls into from_rng{}
+, {} tanesinin tipi bulunamadı	, the type of {} wasn't found
+`{}`: {} işaretçi dönüşümünün tipi yazıldı{}	`{}`: wrote the type of {} pointer casts{}
+derleyici crate'i açamadı: {}	the compiler couldn't expand the crate: {}
+açılmış kod okunamadı: {}	couldn't read the expanded code: {}
+{}: `{}`: açılmış kodda clap bloğu bulunamadı	{}: `{}`: no clap block in the expanded code
+{}: açılmış kodda serde bloğu bulunamadı	{}: no serde block in the expanded code
+`{}`: başka crate'in klasöründen alınan {} modül dosyası `src/`'e kopyalandı	`{}`: copied {} module files from another crate's folder into `src/`
+DİKKAT: `{}`: `#[path]` ile dışarıdan alınan {} modül kopyalanınca derlenmedi	WARNING: `{}`: {} modules taken from outside by `#[path]` didn't compile once copied
+uzun `json!` doğrudan `Value` kuran koda açıldı	a long `json!` is expanded to code that builds the `Value`
+kaynak klasörünü okuyan test öğesi Rattle'da kapalı	a test item that reads the source folder is off under Rattle
+`struct {}`: son alanı boyutsuz; Rattle'da boyutsuz yapı yok	`struct {}`: its last field is unsized; Rattle has no unsized structs
+`use {}`: Rattle'da `core::arch` (işlemciye özgü komutlar, `asm!`) yok	`use {}`: Rattle has no `core::arch` (processor instructions, `asm!`)
+`impl` sınırında `Fn(&..)`: gizli `for<'a>`; kanıtsız derlenir, bu `impl`'i çağıran yerlerin kanıtı henüz üretilemiyor	`Fn(&..)` in an `impl`'s bound: a hidden `for<'a>`; it compiles unproved, but code that calls this `impl` can't be proved yet
+`impl` sınırında `for<'a>`: kanıtsız derlenir; bu `impl`'in fonksiyonlarını çağıran yerlerin kanıtı henüz üretilemiyor	`for<'a>` in an `impl`'s bound: it compiles unproved, but code that calls this `impl` can't be proved yet
+trait `impl`'i `OsStr`/`CStr`/`Path` için: Rattle'da bunlar yalnız `&` biçimiyle var, trait'i ancak `str` ve dilimler alır	a trait impl for `OsStr`/`CStr`/`Path`: Rattle has these only behind `&`; only `str` and slices take traits
+`impl {} for` dilim ya da `str`: Rattle'da henüz yok (başka crate'in trait'i ya da ilişkili tip)	`impl {} for` a slice or `str`: not in Rattle yet (another crate's trait, or an associated type)
+`const {}` üreteç parametresine dayanıyor: Rattle'da yok (yalnız `T::X`'i aynen aktarmak olur)	`const {}` depends on a generic parameter: Rattle lacks this (only passing on `T::X` works)
+`extern` bloğunda static `{}`	static `{}` in an `extern` block
+`derive({})`: prosedürel makro, Rattle'da yok	`derive({})`: a procedural macro, which Rattle lacks
+`mem::discriminant`: argümanı tip parametresiyse Rattle reddeder	`mem::discriminant`: Rattle rejects it if its argument is a type parameter
+yazılmış `clone_from` (Rattle'da `final`)	hand-written `clone_from` (`final` in Rattle)
+`as *const _` / `as *mut _`: hedef tip yazılmalı	`as *const _` / `as *mut _`: the target type has to be written
+ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister	raw pointer: compiles unproved; a proved build needs a hand proof (proofs/)
+boyutsuz tipe ham işaretçi (`*const [T]`, `*const str`, `*const dyn Trait`): Rattle reddeder	raw pointer to an unsized type (`*const [T]`, `*const str`, `*const dyn Trait`): Rattle rejects it
+`unsafe` blok: kanıtsız derlenir; kanıtlı derlemede ham işaretçi varsa elle kanıt (proofs/) ister	`unsafe` block: compiles unproved; a proved build needs a hand proof (proofs/) if it has raw pointers
+`{}` içinde `for<'a>` sınırı: kanıtsız derlenir, kanıtlı derleme bu fonksiyonu henüz denetleyemiyor	a `for<'a>` bound in `{}`: compiles unproved, but a proved build can't check this function yet
+`.{}()`: Rattle'ın kütüphanesinde bu adda fonksiyon yok	`.{}()`: Rattle's library has no function of this name
+`Pin::get_unchecked_mut`: Rattle'da yok (sabitleme dilin parçası)	`Pin::get_unchecked_mut`: not in Rattle (pinning is part of the language)
+`.{}()` ham işaretçi: kanıtsız derlenir, kanıtlı derleme elle kanıt (proofs/) ister	`.{}()` on a raw pointer: compiles unproved; a proved build needs a hand proof (proofs/)
+`.{}()`: Rattle'da sonuç Rust'tan son basamakta ayrılabilir	`.{}()`: the result may differ from Rust's in the last digit
+`Pin::{}`: Rattle'da yok (sabitleme dilin parçası)	`Pin::{}`: not in Rattle (pinning is part of the language)
+`{}`: ASCII olmayan ad; Rattle bunu okuyamıyor	`{}`: a non-ASCII name, which Rattle can't read
+dilime ya da `str`'ye sınır (`[T]: Trait`): Rattle'da bunlar yalnız `&` ile var	a bound on a slice or `str` (`[T]: Trait`): Rattle has these only behind `&`
+`{}<..> = ..` sınırı (genel ilişkili tipe eşitlik): Rattle'da yalnız `dyn` içinde var	a `{}<..> = ..` bound (equality on a generic associated type): Rattle has it only inside a `dyn`
+`{}::{}`: Rattle'ın kütüphanesinde bu adda fonksiyon yok	`{}::{}`: Rattle's library has no function of this name
+derleme betiği: Rattle'da yok	build script: Rattle has none
+öğeler kanıtlı hedef için `Vec`'e taşınamadı	couldn't move the items to a `Vec` for the proved build
+`{}` öğelerini kanıtlı hedefte `Vec`'te tutuyor (ham bellek yerine)	`{}` keeps its items in a `Vec` in the proved build (instead of raw memory)
+ChaCha çekirdeği Rattle'da vektör türleri yerine düz `u32`'lerle (üretilen sayılar aynı)	the ChaCha core uses plain `u32`s instead of vector types under Rattle (same numbers)
+ChaCha çekirdeği düz `u32`'lerle yazılamadı	couldn't write the ChaCha core on plain `u32`s
+somut yazıcıya yazma genel yardımcıya taşınamadı	couldn't move writes to a concrete writer into its generic helper
+{} yerde somut yazıcıya yazma, yazıcının genel yardımcısından	{} writes to a concrete writer go through the writer's generic helper
+başka crate'in kabı (başvuruyla) aralıkla dizinlenirken dilimi üzerinden (`(**v)[..]`)	another crate's container (by reference) is indexed by a range through its slice (`(**v)[..]`)
+başka crate'in kabı aralıkla dizinlenirken dilimi üzerinden (`(*v)[..]`)	another crate's container is indexed by a range through its slice (`(*v)[..]`)
+sözlüğün karma kurucusu dönüş tipinden (`Default::default()`)	a map's hasher comes from the return type (`Default::default()`)
+boş değişir dilim `Default::default()` ile	an empty mutable slice comes from `Default::default()`
+`Self: Iterator<Item = ..>` isteyen yöntemde alıcı `map`'ten geçirildi (öğe tipi tek yoldan bulunur)	a method that asks for `Self: Iterator<Item = ..>` gets its receiver through `map` (so the item type has one source)
+dilimin hedef tipe genel impl'i Rattle'da `&[T]` için	a slice's generic impl for a target type is for `&[T]` under Rattle
+Rattle'da aynı tipe iki kez düşen impl orada kapalı	an impl that would hit one type twice under Rattle is off there
+testte hangi `Borrow` olduğu açık yazıldı	a test names which `Borrow` it means
+`Arc<str>` başvurusu `AsRef` ile açık verildi	an `Arc<str>` is lent explicitly with `AsRef`
+`Arc<[T]>` başvurusu `AsRef` ile açık verildi	an `Arc<[T]>` is lent explicitly with `AsRef`
+testteki işlemci sorusu Rattle'da `false` (vektörlü yol orada kapalı)	a test's processor question is `false` under Rattle (the vector path is off there)
+adlı sabitlerden kurulan kalıcı dizi `const { .. }` ile	a permanent array of named constants is in `const { .. }`
+ilişkili tipi ödünç tutan yapının parametresine ömür sınırı yazıldı	a struct that keeps an associated type by reference has a lifetime bound on its parameter
+`map(AsRef::as_ref)` Rattle'da hangi tipe çevrildiği bulunan kapanışla	`map(AsRef::as_ref)` is a closure whose target type Rattle can find
+`|t| t == "x"` JSON değerinde `*t` ile (`Value == str` Rattle'da yok, `Value == &str` var)	`|t| t == "x"` on a JSON value uses `*t` (Rattle has `Value == &str`, not `Value == str`)
+`map(ToOwned::to_owned)` Rattle'da hangi tipe çevrildiği bulunan kapanışla	`map(ToOwned::to_owned)` is a closure whose target type Rattle can find
+`for x in yapı.alan`da alan yerinden alınır (Rattle, gizli alanı olan yabancı yapıyı parçalamaz)	`for x in value.field` takes the field out of its place (Rattle doesn't take apart another crate's struct with private fields)
+C'ye açılan ad `#[unsafe(..)]` ile	a name exported to C has `#[unsafe(..)]`
+serde_json'a doğrudan verilen dilim bulundu	found a slice given straight to serde_json
+serde_json'a doğrudan verilen dilim `&` ile (tip parametresi boyutsuz olamaz)	a slice given straight to serde_json is passed with `&` (a type parameter can't be unsized)
+başka crate'in dizi sabiti kopyası üzerinden (`{ m::SABIT }.iter()`; kanıt oradaki değerin adresini göremez)	another crate's constant array goes through a copy (`{ m::CONST }.iter()`; the proof can't see the address of the value there)
+kapanış içindeki `ptr::eq` küçük bir iç işlevle (kanıt, yakalanan başvurunun canlılığını orada görür)	`ptr::eq` in a closure is a small inner function (there the proof sees that the captured reference is live)
+yakalanan paniğin sürdürülmesi Rattle'da düz panik	resuming a caught panic is a plain panic under Rattle
+`transmute` ile derleme anı denetimi `const _: () = assert!(..)` ile	a compile-time check by `transmute` is `const _: () = assert!(..)`
+kapanışa uygulanan trait'in hazır yöntemleri impl'e açık yazıldı (kanıtı otomatik)	the provided methods of a trait implemented for closures are written in the impl (so the proof is automatic)
+`Self: Iterator`'a iki yoldan varan sınır açık yazıldı (kanıtı otomatik)	a bound that reaches `Self: Iterator` by two routes is written out (so the proof is automatic)
+bayttan etiketli türe `transmute` Rattle'da `match` ile (kanıtı otomatik)	`transmute` from a byte to a tagged type is a `match` under Rattle (so the proof is automatic)
+makrodaki bayt → etiketli tür `transmute`'u Rattle'da `match` ile (kanıtı otomatik)	a macro's `transmute` from a byte to a tagged type is a `match` under Rattle (so the proof is automatic)
+bayt metninden `Cow` dilim olarak yazıldı	a `Cow` from a byte string is written as a slice
+iyimser (`read_volatile`) okuma yolu Rattle'da kapalı, kilitli yol kullanılır	the optimistic (`read_volatile`) read path is off under Rattle, which uses the locked one
+yakalanan panikleri toplayan dal Rattle'da ulaşılmaz (panik programı durdurur)	the branch that collects caught panics is unreachable under Rattle (a panic ends the program)
+`thread::Builder` taşıyan yapının `Debug`'ı Rattle'da alan adsız	`Debug` of a struct with a `thread::Builder` doesn't name that field under Rattle
+`PatternID` türü kimlikle dizinleme `as_usize()` ile	indexing by a `PatternID`-like id uses `as_usize()`
+hız için yeniden yazılmış yineleyici yöntemi (`count`, `last`, `nth`) yalnız kanıtlı hedefte kapalı	iterator methods rewritten for speed (`count`, `last`, `nth`) are off only in the proved build
+`dyn Write` için impl'in Rattle ikizi kaldırıldı (orada `&dyn Write` yazıcı değil)	removed the Rattle twin of an impl for `dyn Write` (`&dyn Write` isn't a writer there)
+dilimin yerinde bırakılması yardımcıyla (Rattle'da öğe öğe)	dropping a slice in place goes through a helper (element by element under Rattle)
+`&H` (`H: ?Sized + AsRef<..>`) alan fonksiyon Rattle'da başvurunun kendisine genel	a function that takes `&H` (`H: ?Sized + AsRef<..>`) is generic over the reference itself under Rattle
+`SmallVec`'in aralıkla dizinlenmesi çevrilemedi	couldn't convert range indexing of a `SmallVec`
+{} `SmallVec` aralıkla dizinlenirken `as_slice()` ile	{} ranges of a `SmallVec` use `as_slice()`
+denetimsiz çağrı Rattle'da denetimli karşılığıyla	an unchecked call uses its checked counterpart under Rattle
+tipi atamadan belli olan gösterici dönüşümü fonksiyonla yazıldı	a pointer cast whose type the assignment decides is written as a function
+başvuru tipinin trait'i ömürlü yazılamadı	couldn't write a lifetime into a reference type's trait
+yalnız başvurusu olan tipin (`OsStr`) trait'i Rattle'da ömrü taşıyor	the trait of a type that has only a reference form (`OsStr`) carries the lifetime under Rattle
+metin veren dizinleme kapatılamadı	couldn't switch off indexing that gives text
+metin/dilim veren {} `Index` impl'i Rattle'da kapalı, crate içindeki {} kullanım yöntemle	{} `Index` impls that give text or a slice are off under Rattle; {} uses in the crate call a method
+aralıkla dizinlenen sarmalayıcı alanına indirilemedi	couldn't reduce a range-indexed wrapper to its field
+{} yerde aralık sarmalayıcının `{}` alanından alındı	{} ranges are taken from the wrapper's field `{}`
+{}: `ManuallyDrop` yuvası uygulanamadı (derlenmedi), dokunulmadı	{}: couldn't apply the `ManuallyDrop` slot (didn't compile), left as it was
+{}: `ManuallyDrop` Rattle'da güvenli yuva ({} dosya, {} `ptr::read(&*..)` yuvadan çıkarma)	{}: `ManuallyDrop` is a safe slot under Rattle ({} files, {} `ptr::read(&*..)` take it out of the slot)
+okuyucu hata metnine `Wanted` ile verilemedi	couldn't pass a reader to error text through `Wanted`
+{}: {} hata, {} metot geri; {}	{}: {} errors, {} methods undone; {}
+`into_inner(..).deref()` yerine `&*`	`&*` instead of `into_inner(..).deref()`
+`Reference` boyutlu tiplerle; metin okuma Rattle'da yer bildirir (tip parametresi `str`/dilim olamaz)	`Reference` takes sized types; reading text reports a position under Rattle (a type parameter can't be `str` or a slice)
+`push_wtf8_codepoint`: Rattle'da baytlar `push` ile	`push_wtf8_codepoint`: bytes go through `push` under Rattle
+{} `unreachable_unchecked` Rattle'da denetimli	{} `unreachable_unchecked` are checked under Rattle
+{} yerde {}	{2} ({1} places)
+  hata {}:{}: {} → {}	  error {}:{}: {} → {}
+{} `caps[..]` → `caps.get(..)`/`caps.name(..)` ({} yerde): Rattle'daki regex'te `Captures` `str` ile dizinlenemiyor	{} `caps[..]` → `caps.get(..)`/`caps.name(..)` ({} places): `Captures` can't be indexed by `str` in Rattle's regex
+`{}` Rattle'da yok	Rattle has no `{}`
+genel (generic), async ya da unsafe	generic, async or unsafe
+desen parametresi	a pattern parameter
+`{}` parametresinin tipi	the type of parameter `{}`
+{}: sabit	{}: constant
+  elle: {}	  by hand: {}
+bilinmeyen kural: {}	unknown rule: {}
+{}: Rattle'da yok	{}: not in Rattle
+bilinmeyen fonksiyon: {}	unknown function: {}
+makro: {}!	macro: {}!
+| **Toplam** | **{}** | **{}** | **{}** | **{}** |	| **Total** | **{}** | **{}** | **{}** | **{}** |
+{}: {} fonksiyon	{}: {} functions
+_yok_	_none_
+## Okunamayan dosyalar	## Unreadable files
+# rust2rattle raporu: `{}`	# rust2rattle report: `{}`
+`#[error(transparent)]` tek alan ister	`#[error(transparent)]` needs exactly one field
+hedefi `OsStr`/`Path`/`CStr` olan `Deref` Rattle'da `DerefUnsized`	a `Deref` to `OsStr`/`Path`/`CStr` is `DerefUnsized` under Rattle
+`PartialEq::eq(a, b)` metinlerde `a == b` ile	`PartialEq::eq(a, b)` on text is `a == b`
+`Flatten<I>` tipi Rattle'da iki parametreli hâliyle	the type `Flatten<I>` has two parameters under Rattle
+1/6 kabuklama	1/6 shelling
+3/6 uyum denetimi	3/6 checking against Rattle's rules
+4/6 Rattle'a girecek crate'ler	4/6 crates that enter Rattle
+{} ENGEL {}: {}	{} BLOCKER {}: {}
+kabuklamadan sonra derlenmedi	didn't compile after shelling
+procedural macro: Rattle'da yok	procedural macro: not in Rattle
+`'static` tip parametrelerine `Any` eklenemedi	couldn't add `Any` to type parameters bound by `'static`
+hedefi `dyn` olan {} `Deref`/`DerefMut` Rattle'da `DerefUnsized`	{} `Deref`/`DerefMut` to a `dyn` are `DerefUnsized` under Rattle
+`{}`: `parent_id()` Rattle'da `/proc/self/stat`'tan ({} dosya)	`{}`: `parent_id()` reads `/proc/self/stat` under Rattle ({} files)
+`#[repr({})]` bir enum'da	`#[repr({})]` on an enum
+### Engel	### Blockers
+### Not	### Notes
+{} — {} yerde: {}	{} — {} places: {}
+`self.deref()` yerine `&**self`	`&**self` instead of `self.deref()`
+`self.alan.deref()` yerine `&**self.alan`	`&**self.field` instead of `self.field.deref()`
+`ptr::eq` metinlerde adres ve uzunlukla	`ptr::eq` on text compares address and length
+`ptr::eq` dilimlerde adres ve uzunlukla	`ptr::eq` on slices compares address and length
+`Span` ile dizinleme `range()` ile	indexing by a `Span` uses `range()`
+# Rattle uyum raporu	# Rattle compatibility report
+Kabuk dosyaları hariç. **Engel**: Rattle'ın Rust lehçesi bunu reddeder. **Not**: derlenir, ama dikkat.	Shell files are left out. **Blocker**: Rattle's Rust dialect rejects it. **Note**: it compiles, but look twice.
+| Crate | Engel | Not |	| Crate | Blockers | Notes |
+# Rattle'a çeviri	# Port to Rattle
+{} crate'ten {}'i Rattle'a giriyor.	{2} of {1} crates enter Rattle.
+| Crate | Rattle'da | Köprü | Sınama |	| Crate | In Rattle | Bridge | Checks |
+| {} | {} | {} | {} |	| {} | {} | {} | {} |
+girer	yes
+girmez: {}	no: {}
+kuruldu	built
+kuruldu, {} elle	built, {} by hand
+## Köprüde elle yazılacaklar	## Bridge items to write by hand
+Rattle tarafında `unimplemented!` ile duruyorlar; derleme geçer, çağrılırsa durur.	They are `unimplemented!` on the Rattle side: the build passes, and a call stops the program.
+## Rattle için kaynakta yapılanlar	## What changed in the source for Rattle
+Proc makrolar (Rattle'da yok) aynı anlamdaki düz Rust'a açıldı. Dilim ya da `str` üzerine başka crate'in trait'i (Rattle henüz desteklemiyor) `#[cfg(not(feature = "rattle"))]` ile yalnız Rattle'da kapalı, Rust'ta duruyor.	Proc macros, which Rattle lacks, are expanded to plain Rust with the same meaning. "Off under Rattle" means `#[cfg(not(feature = "rattle"))]`: the item is still there in Rust.
+## Dosyalar	## Files
+## Sonra	## Next
+bazel build //...   # Rattle'da derle (Rattle'ın derleyicisi rattle/build'de olmalı)	bazel build //...   # compile in Rattle (its compiler has to be in rattle/build)
+bazel test //...    # testler Rattle'da; `.kanitli` hedefleri kanıtı da yapar	bazel test //...    # run the tests in Rattle; the `.kanitli` targets are proved too
+satır	line
+Taşınabilir = yalnızca Rust'ın kendisini ve projenin kendi kodunu kullanan, `async` içermeyen fonksiyon: Rattle'a neredeyse olduğu gibi kopyalanabilir.	Portable = a function that uses only Rust itself and the project's own code, with no `async`: it can go to Rattle almost as it is.
+"kayan nokta" ve "işletim sistemi" notları engel değildir (Rattle'da da var), sadece kanıtın daha zor olacağını gösterir.	"floating point" and "OS" notes aren't blockers (Rattle has both); they only mean the proof will be harder.
+`{}` — {}:{} ({} satır{})	`{}` — {}:{} ({} lines{})
+ · kayan nokta · işletim sistemi/async	 · floating point · OS/async
+Rattle'ı derlemeden kanıtlamak için: rust2rattle deposundaki `scripts/prove.sh <klasör>`.	To prove it without building Rattle: `scripts/prove.sh <folder>` in the rust2rattle repository.
+{}: {} `use pretty_assertions::..` Rattle'da kapalı, testler std makrosuyla açık	{}: {} `use pretty_assertions::..` are off under Rattle; the tests run with std's macro
+{}: {} test Rattle derlemesinde kapalı (Rattle'da olmayan test bağımlılığı); modülün kalanı açık	{}: {} tests are off in the Rattle build (a test dependency that Rattle lacks); the rest of the module is on
+{}: {} test modülü Rattle derlemesinde kapalı (Rattle'da olmayan test bağımlılığı: {}) — {}	{}: {} test modules are off in the Rattle build (a test dependency that Rattle lacks: {}) — {}
+{} {}: `cfg_select!` Rattle'da işlemci komutsuz yedek kolu seçer	{} {}: `cfg_select!` picks the fallback arm with no processor instructions under Rattle
+{} {}: {} `cfg_select!`/`cfg_if!` düz `cfg` öğelerine açıldı	{} {}: opened {} `cfg_select!`/`cfg_if!` into plain `cfg` items
+{} (yalnız Rattle'da: Rust'ta genel impl'le çakışıyor)	{} (only under Rattle: in Rust it overlaps a generic impl)
+yalnız referans biçimiyle var	there only behind a reference
+{} {}: {} `impl .. for OsStr/Path/CStr/dyn ..` Rattle'da referans biçimi için yazıldı	{} {}: {} `impl .. for OsStr/Path/CStr/dyn ..` are written for the reference form under Rattle
+{} {}: {} `self as *mut _` hedefi `Self` yazıldı	{} {}: {} `self as *mut _` name `Self` as the target
+{}: Rattle'da yazılım yolu seçili ({}; {} yer)	{}: the software path is chosen under Rattle ({}; {} places)
+{} {}: {} ham hizasız okuma Rattle'da denetimli dilim okuması	{} {}: {} raw unaligned reads are checked slice reads under Rattle
+{} {}: {} panik sonrasını sınayan test Rattle'da kapalı	{} {}: {} tests that go on after a panic are off under Rattle
+{} {}: {} dilim işaretçisi dönüşümü `slice::from_raw_parts` ile (boyutsuz işaretçi yok)	{} {}: {} slice pointer casts use `slice::from_raw_parts` (Rattle has no unsized pointers)
+{} {}: {} `target_env`/`target_feature` koşulu Rattle'da sabitlendi (Rust'ta değişmedi)	{} {}: {} `target_env`/`target_feature` conditions are fixed under Rattle (unchanged in Rust)
+{} {}: {} `include_str!` belge özniteliği kaldırıldı (Rattle'da `include_str!` yok)	{} {}: removed {} `include_str!` doc attributes (Rattle has no `include_str!`)
+{}: testlerde uyarıyı hata sayan `deny(warnings)` Rattle derlemesinde kapalı	{}: `deny(warnings)` in tests is off in the Rattle build
+{} {}: {} fonksiyon içi `thread_local!` yerel içe aktarmaları tam yolla yazıldı	{} {}: {} `thread_local!` in functions write out their imports' full paths
+{} {}: {} proc makro yeniden ihracı Rattle derlemesinde kapalı	{} {}: {} re-exports of proc macros are off in the Rattle build
+{} {}: {} fonksiyon adresinin sayıya çevrilmesi Rattle'da sabit sayı	{} {}: {} function addresses used as numbers are fixed numbers under Rattle
+{}: `NonNull<[u8]>` Rattle'da işaretçi + uzunluk yapısı ({} oluşturma yeri)	{}: `NonNull<[u8]>` is a struct of a pointer and a length under Rattle (made in {} places)
+{}: `core::arch` kullanan {} öğe Rattle'da kapalı	{}: `core::arch` items are off under Rattle ({})
+{} {}: {} `compile_error!` iletisi tek dizeye yazıldı (Rattle okuyamıyordu)	{} {}: {} `compile_error!` messages are one string now (Rattle couldn't read them)
+{} {}: {} final yöntem yazımı Rattle derlemesinde kapalı ({})	{} {}: {} overrides of final methods are off in the Rattle build ({})
+rattle-tr: Rattle'da olmayan test bağımlılığı	rattle-tr: a test dependency that Rattle lacks
+Rattle'ın MODULE.bazel'inde Rust derleyici ayarı bulunamadı	Rattle's MODULE.bazel has no Rust toolchain setting
+{}: Rattle'a giren crate'lerin klasörleri çıkarıldı	{}: took out the folders of crates that enter Rattle
+`{}`: testleri Rattle'da kurulmadı: {} içinde ASCII olmayan ad `{}` var, Rattle okuyamıyor	`{}`: its tests aren't set up in Rattle: {} has the non-ASCII name `{}`, which Rattle can't read
+`{}` kütüphanesinin `{}` özelliği kutuphaneler'de kapalı	library `{}` has its feature `{}` off in kutuphaneler

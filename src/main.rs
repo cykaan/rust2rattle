@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use syn::visit::{self, Visit};
 
+#[macro_use]
+mod dil;
+
 mod acici;
 mod aile;
 mod atomik;
@@ -209,6 +212,22 @@ pub(crate) fn pkg_spec(root: &Path, pkg: &str) -> String {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    dil::choose(&mut args);
+    match args.first().map_or("help", |a| a.as_str()) {
+        "help" | "-h" | "--help" => {
+            print!("{}", dil::help());
+            return;
+        }
+        "-V" | "--version" => {
+            println!("rust2rattle {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ if args.iter().any(|a| a == "--help" || a == "-h") => {
+            print!("{}", dil::help());
+            return;
+        }
+        _ => {}
+    }
     // `--var glam,serde`: Rattle'a taşınmış (paket deposunda olan) kütüphaneler; engel sayılmaz.
     let mut available = HashSet::new();
     // İngilizce adlar da geçer (proje herkese açık): yalnız komut (ilk argüman) ve seçenekler çevrilir.
@@ -234,6 +253,11 @@ fn main() {
             "--target" => *a = "--hedef".into(),
             "--ported" => *a = "--var".into(),
             "--inceltme" => *a = "--no-thin".into(),
+            "--partial" => *a = "--kismi".into(),
+            "--features" => *a = "--ozellikler".into(),
+            "--no-default-features" => *a = "--varsayilansiz".into(),
+            "--closed-when-proved" => *a = "--kanitta-kapali".into(),
+            "--without-serde" => *a = "--serdesiz".into(),
             _ => {}
         }
     }
@@ -249,11 +273,11 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "kopru") {
         let Some(shell) = args.get(1) else {
-            eprintln!("usage / kullanım: rust2rattle bridge <shell.rs>  (kopru)");
+            eprintln!("usage: rust2rattle bridge <shell.rs>");
             std::process::exit(2);
         };
         if let Err(e) = kopru::run(Path::new(shell)) {
-            eprintln!("rust2rattle kopru: {e}");
+            esay!("rust2rattle kopru: {e}");
             std::process::exit(1);
         }
         return;
@@ -305,7 +329,7 @@ fn main() {
             "inek" => inek::run(&root),
             other => vec![format!("bilinmeyen kural: {other}")],
         };
-        lines.iter().for_each(|l| println!("- {l}"));
+        lines.iter().for_each(|l| say!("- {l}"));
         return;
     }
     if args.first().is_some_and(|a| a == "bagla") {
@@ -314,14 +338,14 @@ fn main() {
         find_crates(&root, &mut have);
         program::find_parts(&root, &have.into_iter().flat_map(|c| c.external).collect());
         for line in bagla::run(&root) {
-            println!("- {line}");
+            say!("- {line}");
         }
         return;
     }
     if args.first().is_some_and(|a| a == "betik") {
         let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
         for line in betik::run(&root) {
-            println!("{line}");
+            say!("{line}");
         }
         return;
     }
@@ -343,7 +367,7 @@ fn main() {
             .chain(gercek::run(&root))
             .chain(yerel::run(&root))
         {
-            println!("{line}");
+            say!("{line}");
         }
         return;
     }
@@ -353,14 +377,14 @@ fn main() {
         find_crates(&root, &mut all);
         let _ = sabit::TESTS_BUILT.set(all.iter().map(|c| c.pkg.clone()).collect());
         for line in yerel::run(&root) {
-            println!("{line}");
+            say!("{line}");
         }
         return;
     }
     if args.first().is_some_and(|a| a == "tipyaz") {
         let root = PathBuf::from(args.get(1).cloned().unwrap_or_else(|| ".".into()));
         for line in tipyaz::run(&root, target.as_deref()) {
-            println!("{line}");
+            say!("{line}");
         }
         return;
     }
@@ -371,17 +395,17 @@ fn main() {
         for c in &crates {
             match makro::expand_crate(&c.dir) {
                 Ok((changed, problems)) => {
-                    changed.iter().for_each(|f| println!("açıldı: {f}"));
-                    problems.iter().for_each(|p| println!("açılamadı: {p}"));
+                    changed.iter().for_each(|f| say!("açıldı: {f}"));
+                    problems.iter().for_each(|p| say!("açılamadı: {p}"));
                 }
-                Err(e) => eprintln!("{}: {e}", c.dir.display()),
+                Err(e) => esay!("{}: {e}", c.dir.display()),
             }
             match turet::expand_serde(&root, &c.dir, &c.pkg) {
                 Ok((changed, problems)) => {
-                    changed.iter().for_each(|f| println!("serde açıldı: {f}"));
-                    problems.iter().for_each(|p| println!("açılamadı: {p}"));
+                    changed.iter().for_each(|f| say!("serde açıldı: {f}"));
+                    problems.iter().for_each(|p| say!("açılamadı: {p}"));
                 }
-                Err(e) => eprintln!("{}: serde: {e}", c.dir.display()),
+                Err(e) => esay!("{}: serde: {e}", c.dir.display()),
             }
         }
         return;
@@ -394,12 +418,12 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "bicim") {
         let (Some(root), Some(serde)) = (args.get(1), bicim::SERDE.get()) else {
-            eprintln!("usage / kullanım: rust2rattle bicim --serde <serde> <project>");
+            eprintln!("usage: rust2rattle bicim --serde <serde> <project>");
             std::process::exit(2);
         };
         let root = fs::canonicalize(root).unwrap_or_else(|_| PathBuf::from(root));
         for line in bicim::run(&root, serde) {
-            println!("{line}");
+            say!("{line}");
         }
         return;
     }
@@ -444,9 +468,7 @@ fn main() {
             None => std::env::var("RATTLE_DIR").ok(),
         };
         let (Some(rattle), Some(root)) = (rattle, args.get(1).cloned()) else {
-            eprintln!(
-                "usage / kullanım: rust2rattle port --rattle <rattle-tr checkout> [--no-thin] [--kismi] [--ozellikler a,b] [--varsayilansiz] [--kanitta-kapali a,b] [--serde <serde>] [--serdesiz] <project>"
-            );
+            esay!("usage: rust2rattle port --rattle <checkout> [options] <crate>; see rust2rattle --help");
             std::process::exit(2);
         };
         if let Some(f) = closed.filter(|f| !f.is_empty()) {
@@ -458,7 +480,7 @@ fn main() {
             let _ = port::FEATURES.set((r, no_default, extra));
         }
         if let Err(e) = port::run(Path::new(&root), Path::new(&rattle), &available, thin) {
-            eprintln!("rust2rattle port: {e}");
+            esay!("rust2rattle port: {e}");
             std::process::exit(1);
         }
         return;
@@ -473,7 +495,7 @@ fn main() {
             None => std::env::var("RATTLE_DIR").ok(),
         };
         let root = args.get(1).cloned().unwrap_or_else(|| ".".into());
-        print!("{}", check_rattle(Path::new(&root), rattle.as_deref().map(Path::new), &available));
+        print!("{}", dil::out(&check_rattle(Path::new(&root), rattle.as_deref().map(Path::new), &available)));
         return;
     }
     // `kabukla --rattle <rattle-tr>`: Rattle'ın kütüphanesinde ve projede olmayan metotlar da dışa bağlı.
@@ -494,11 +516,15 @@ fn main() {
         args.remove(0);
     }
     let root = args.first().cloned().unwrap_or_else(|| ".".into());
+    if !Path::new(&root).is_dir() {
+        eprintln!("rust2rattle: no folder `{root}`, and no such command; see rust2rattle --help");
+        std::process::exit(2);
+    }
     if !matches!(mode, Mode::Report) {
         analyze(Path::new(&root), &available, mode);
     }
     let (funcs, skipped) = analyze(Path::new(&root), &available, Mode::Report);
-    print!("{}", report(&root, &funcs, &skipped, &available));
+    print!("{}", dil::out(&report(&root, &funcs, &skipped, &available)));
 }
 
 /// Bütün crate'leri bulur, fonksiyonları toplar ve dolaylı bağımlılıkları işler.
@@ -558,7 +584,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
         if let Some(ra) = &mut ra {
             let shells: Vec<PathBuf> = parsed.iter().map(|p| p.4.clone()).filter(|p| p.to_string_lossy().ends_with("_kabuk.rs")).collect();
             let n = incelt::crate_files(ra, &ctx, &shells, target_of(&mode));
-            eprintln!("{}: {n} fonksiyon geri alındı", c.name);
+            esay!("{}: {n} fonksiyon geri alındı", c.name);
             continue;
         }
         if matches!(mode, Mode::Shell) {
@@ -578,7 +604,7 @@ fn analyze(root: &Path, available: &HashSet<String>, mode: Mode) -> (Vec<Func>, 
                     let dest = path.with_file_name(format!("{}_kabuk.rs", path.file_stem().unwrap_or_default().to_string_lossy()));
                     fs::write(path, parent).expect("dosya yazılamadı");
                     fs::write(&dest, kabuk).expect("kabuk yazılamadı");
-                    eprintln!("{rel}: {} öğe kabuğa → {}", moved.len(), moved.join(", "));
+                    esay!("{rel}: {} öğe kabuğa → {}", moved.len(), moved.join(", "));
                 }
             }
             continue;
@@ -614,7 +640,7 @@ fn check_rattle(root: &Path, rattle: Option<&Path>, available: &HashSet<String>)
 fn check_results(root: &Path, rattle: Option<&Path>, available: &HashSet<String>) -> Vec<(String, uyum::Findings)> {
     let library = rattle.map(uyum::library_names).unwrap_or_default();
     if rattle.is_none() {
-        eprintln!("--rattle verilmedi: kütüphane metotları denetlenmeyecek");
+        esay!("--rattle verilmedi: kütüphane metotları denetlenmeyecek");
     }
     let mut crates = Vec::new();
     find_crates(root, &mut crates);

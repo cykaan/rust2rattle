@@ -1,0 +1,85 @@
+#!/bin/bash
+# Prove a crate in Rattle without building Rattle's compiler, which takes hours.
+#
+#   scripts/prove.sh strsim           a library from rattle-tr/kutuphaneler
+#   scripts/prove.sh path/to/crate    a crate that `rust2rattle port` has converted
+#   scripts/prove.sh --tests strsim   its unit tests are proved too
+#
+# It downloads a prebuilt compiler (150 MB), checks its SHA-256, and fetches the library's sources from GitHub. All of
+# it goes to ~/.cache/rust2rattle (RUST2RATTLE_CACHE), 2 GB in all. Needs x86-64 Linux, git, curl, zstd and python3.
+# On two cores the first proof took half a minute, download included. Most crates need 2 to 4 GB of memory; serde_core needs about 28.
+set -euo pipefail
+
+NAME=prover-2026-12-30
+REPO=cykaan/rattle-tr
+COMMIT=cc95909cdeb2565bb7783c87a250919bcb768db0
+SHA=7c49c8dbc8d678776ee91592b65db697dfaf9ad2c563e61bc6886f2f21695fd3
+
+tests=()
+if [ "${1:-}" = --tests ]; then
+  tests=(--testli)
+  shift
+fi
+if [ $# -ne 1 ] || [ "$1" = -h ] || [ "$1" = --help ]; then
+  sed -n '2,/^set /{/^set /!s/^# \{0,1\}//p}' "$0"
+  exit 2
+fi
+if [ "$(uname -sm)" != "Linux x86_64" ]; then
+  echo "prove.sh: Rattle runs only on x86-64 Linux" >&2
+  exit 2
+fi
+for tool in git curl zstd python3 sha256sum; do
+  command -v "$tool" > /dev/null || { echo "prove.sh: needs $tool" >&2; exit 2; }
+done
+
+here=$(cd "$(dirname "$0")" && pwd)
+cache=${RUST2RATTLE_CACHE:-$HOME/.cache/rust2rattle}/$NAME
+mkdir -p "$cache"
+
+if [ ! -e "$cache/ready" ]; then
+  package=${RATTLE_PROVER:-$cache/rattle-prover.tar.zst}
+  if [ ! -e "$package" ]; then
+    echo "downloading the compiler ..."
+    raw=https://raw.githubusercontent.com/$REPO/$NAME/rattle-prover.tar.zst
+    curl -fL --progress-bar "$raw.0" "$raw.1" > "$package.part"
+    mv "$package.part" "$package"
+  fi
+  echo "$SHA  $package" | sha256sum --check --quiet || { echo "prove.sh: $package is damaged; delete it and run this again" >&2; exit 1; }
+  zstd -dqc "$package" | tar x -C "$cache"
+
+  echo "fetching the sources ..."
+  rm -rf "$cache/rattle-tr"
+  git init -q "$cache/rattle-tr"
+  (
+    cd "$cache/rattle-tr"
+    git remote add origin "https://github.com/$REPO"
+    git sparse-checkout set rattle/library rattle/logic rattle/third_party rattle/antt antt/lib antt/port antt/third_party kutuphaneler
+    git fetch -q --depth 1 --filter=blob:none origin "$COMMIT"
+    git -c advice.detachedHead=false checkout -q FETCH_HEAD
+  )
+  sed -i "s|@CACHE@|$cache|" "$cache/rattle-prover/kanit/secenekler"
+  touch "$cache/ready"
+  [ -n "${RATTLE_PROVER:-}" ] || rm -f "$package"
+fi
+
+crate=$1
+if [ ! -d "$crate" ] && [ -d "$cache/rattle-tr/kutuphaneler/$crate" ]; then
+  crate=$cache/rattle-tr/kutuphaneler/$crate
+fi
+if [ ! -e "$crate/BUILD.bazel" ]; then
+  echo "prove.sh: no library called \`$1\`, and no converted crate there (run \`rust2rattle port\` on it first)" >&2
+  exit 2
+fi
+if ! grep -q '\.kanitli"' "$crate/BUILD.bazel"; then
+  # `port` writes no proved target for a crate with raw pointers, whose proof has to be written by hand.
+  tests+=(--zorla)
+fi
+export TMPDIR=${TMPDIR:-/tmp}
+echo "proving $1 ..."
+if python3 "$here/yerel-rattle.py" --kanit --en "${tests[@]}" --derleyici "$cache/rattle-prover" \
+  --rattle "$cache/rattle-tr/rattle" --kayit "$cache/rattle-tr/kutuphaneler" "$crate"; then
+  echo "Proved means free of undefined behaviour. It says nothing about panics or right answers."
+else
+  echo "Not proved. That doesn't have to mean a bug: raw pointers, for one, need a proof written by hand."
+  exit 1
+fi

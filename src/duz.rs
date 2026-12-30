@@ -2488,7 +2488,7 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
             fs::write(p, new).ok();
             if let Some(e) = check(root, pkg, &[]) {
                 if std::env::var("R2R_BICIM_AYRINTI").is_ok() {
-                    eprintln!("{}: yerel tipler taşınmadı: {:?}", p.display(), e.iter().map(|x| &x.0).take(4).collect::<Vec<_>>());
+                    esay!("{}: yerel tipler taşınmadı: {:?}", p.display(), e.iter().map(|x| &x.0).take(4).collect::<Vec<_>>());
                 }
                 fs::write(p, t).ok();
             }
@@ -2594,14 +2594,14 @@ pub(crate) fn run(root: &Path, dir: &Path, pkg: &str, others: &HashSet<PathBuf>,
             }
             let new = hits.into_iter().filter(|u| back.insert(*u)).count();
             if std::env::var("R2R_BICIM_AYRINTI").is_ok() {
-                eprintln!("{what}: {} hata, {new} metot geri; {last}", errs.len());
+                esay!("{what}: {} hata, {new} metot geri; {last}", errs.len());
                 for (m, at) in errs.iter().take(6) {
                     let line = at.first().and_then(|(p, b)| {
                         let t = &texts[w.files.iter().position(|f| f.path == *p)?];
                         let a = t.get(..*b)?.rfind('\n').map_or(0, |x| x + 1);
                         t.get(a..)?.lines().next().map(|l| l.trim().chars().take(140).collect::<String>())
                     });
-                    eprintln!("    {m} | {}", line.unwrap_or_default());
+                    esay!("    {m} | {}", line.unwrap_or_default());
                 }
             }
             let stop = std::env::var("R2R_BICIM_BIRAK").is_ok_and(|v| what.contains(&v));

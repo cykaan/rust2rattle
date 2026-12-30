@@ -146,13 +146,13 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));
     gated.extend(crate::gercek::before_shelling(&root));
-    eprintln!("1/6 kabuklama");
+    esay!("1/6 kabuklama");
     analyze(&root, available, Mode::Shell);
     if thin {
-        eprintln!("2/6 inceltme (rust-analyzer; birkaç dakika sürebilir)");
+        esay!("2/6 inceltme (rust-analyzer; birkaç dakika sürebilir)");
         analyze(&root, available, Mode::Thin(None));
     } else {
-        eprintln!("2/6 inceltme atlandı (--no-thin)");
+        esay!("2/6 inceltme atlandı (--no-thin)");
     }
     gated.extend(crate::kapi::lift_constructors(&root));
     gated.extend(analyze(&root, available, Mode::Gate).1);
@@ -230,7 +230,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::ayikla::type_self_casts(&root));
     gated.extend(crate::ayikla::gate_arch_uses(&root));
     gated.extend(crate::kapat::gate(&root, &rattle, available));
-    eprintln!("3/6 uyum denetimi");
+    esay!("3/6 uyum denetimi");
     // `--kismi`: engelli öğeler (ve onlara bağlı olanlar) Rattle derlemesinde kapanır; crate eksik API ile girer.
     if crate::kismi::on() {
         gated.extend(crate::kismi::run(&root, &rattle, available));
@@ -249,7 +249,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
         })
         .collect();
 
-    eprintln!("4/6 Rattle'a girecek crate'ler");
+    esay!("4/6 Rattle'a girecek crate'ler");
     let mut crates = Vec::new();
     find_crates(&root, &mut crates);
     let workspace: toml::Table = fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| t.parse().ok()).unwrap_or_default();
@@ -257,7 +257,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     infos.sort_by(|a, b| a.rel.cmp(&b.rel));
     exclude_dependents(&mut infos);
 
-    eprintln!("5/6 köprüler ve sınama");
+    esay!("5/6 köprüler ve sınama");
     for i in infos.iter_mut().filter(|i| i.out.is_none()) {
         let mut files = Vec::new();
         if !crate::program::is_program(&i.dir) {
@@ -363,9 +363,9 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     }
     gated.extend(crate::bagla::run(&root));
 
-    eprintln!("6/6 Bazel dosyaları");
+    esay!("6/6 Bazel dosyaları");
     let written = bazel(&root, &module_dir, &infos)?;
-    print!("{}", summary(&infos, &written, &gated));
+    print!("{}", crate::dil::out(&summary(&infos, &written, &gated)));
     Ok(())
 }
 
@@ -458,7 +458,7 @@ fn info(c: &Crate, root: &Path, workspace: &toml::Table, blockers: Option<usize>
     } else {
         match blockers {
             Some(0) => None,
-            Some(n) => Some(format!("uyum denetiminde {n} engel (`rust2rattle check` ayrıntıyı verir)")),
+            Some(n) => Some(format!("uyum denetiminde {n} engel (`rust2rattle check` ayrıntıyı verir, `port --partial` onları Rattle'da kapatır)")),
             None => Some("uyum denetimi okuyamadı".into()),
         }
     };
@@ -1396,7 +1396,7 @@ fn summary(infos: &[Info], written: &[String], gated: &[String]) -> String {
         let _ = writeln!(s, "- {w}");
     }
     if !ins.is_empty() {
-        s += "\n## Sonra\n\n```sh\nbazel build //...   # Rattle'da derle (Rattle'ın derleyicisi rattle/build'de olmalı)\nbazel test //...    # testler Rattle'da; `.kanitli` hedefleri kanıtı da yapar\n```\n";
+        s += "\n## Sonra\n\n```sh\nbazel build //...   # Rattle'da derle (Rattle'ın derleyicisi rattle/build'de olmalı)\nbazel test //...    # testler Rattle'da; `.kanitli` hedefleri kanıtı da yapar\n```\n\nRattle'ı derlemeden kanıtlamak için: rust2rattle deposundaki `scripts/prove.sh <klasör>`.\n";
     }
     s
 }

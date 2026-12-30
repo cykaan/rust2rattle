@@ -247,7 +247,7 @@ fn slices(text: &str) -> Vec<Edit> {
             }
             if body.stray {
                 if std::env::var_os("R2R_IZ").is_some() {
-                    eprintln!("cyuz: `{name}` dilime çevrilemedi");
+                    esay!("cyuz: `{name}` dilime çevrilemedi");
                 }
                 bad = Some((name, own.is_empty()));
                 break;

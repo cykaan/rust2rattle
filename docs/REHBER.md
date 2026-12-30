@@ -1,5 +1,7 @@
 # rust2rattle rehberi
 
+> Araç raporlarını artık İngilizce yazar. Bu rehberdeki Türkçe çıktılar için komuta `--tr` ekleyin ya da `RUST2RATTLE_LANG=tr` yazın.
+
 Komutların ayrıntısı, neye nasıl baktıkları ve Rustreal üzerindeki ölçümler. Kısa tanıtım: [README](../README.md).
 
 Rust projelerini [Rattle](https://github.com/cykaan/rattle-tr)'a taşımaya hazırlayan araç. Kodun
