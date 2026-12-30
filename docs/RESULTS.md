@@ -18,6 +18,11 @@ those parts. This page sorts the crates by how much of `src/` changed:
 has, so an edited line counts in both. *`cfg` lines* are attributes, which mostly switch code off. `scripts/results.py`
 makes these tables; each folder's `BENIOKU.md` (Turkish) says which tests ran. `scripts/prove.sh <crate>` runs a proof.
 
+On 30 December 2026, `prove.sh` proved 88 of the 103 in one run with the prebuilt compiler, half of them in 40 seconds
+or less, on a machine with 8 GB of memory. The other 15 need `serde_core` or `typenum`, which don't fit there: block-buffer,
+crypto-common, digest, hybrid-array, idna, serde, serde_core, serde_json, serde_spanned, sha2, smallvec, toml,
+toml_datetime, typenum and url. Those were proved earlier on bigger machines, some with older versions of the fork.
+
 ## The published code
 
 | Crate | Version | Lines | Added | Gone | `cfg` lines | What differs in the proved build |
@@ -78,7 +83,7 @@ What you get here is a crate with the same interface, not a proof of the origina
 
 | Crate | Version | Lines | Added | Gone | `cfg` lines | What differs in the proved build |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| [winnow](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/winnow) | 1.0.5 | 17,470 | 0 | 18 | 33 | **only the `stream` module**: `parser`, `ascii` and `binary` don't compile in Rattle |
+| [winnow](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/winnow) | 1.0.5 | 17,470 | 0 | 18 | 32 | **only the `stream` module**: `parser`, `ascii` and `binary` don't compile in Rattle |
 | [unicode-bidi](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/unicode-bidi) | 0.3.18 | 3,027 | 64 | 1 | 54 | the class tables only (what idna uses), not the paragraph algorithm |
 | [syn](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/syn) | 3.0.10 | 27,810 | 602 | 20 | 62 | `Cursor` is a slice and an index, token buffers are never freed; `proc-macro` and `full` are off. Same output as the original on 433,000 lines |
 | [regex](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/regex) | 1.13.2 | 1,544 | 34 | 10 | 18 | its own suite gives the same results in Rust with the proved build's settings; `caps["name"]` is `caps.name("name")` |
