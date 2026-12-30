@@ -286,13 +286,14 @@ def kanitla(kw, d):
             if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
             if k: yaz(m)
         return son
-    k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', antt(kw, d, 'proofs', '--antt') or otomatik())
+    dilim = ['--sliced'] if kw.get('sliced') and not kw.get('testli') else []  # Bazel'de testli hâl hep dilimsizdir
+    k, m = kanit_adimi('theorem', kw, d, b, [*alt_soz, c], f'{o}.theorem', [*(antt(kw, d, 'proofs', '--antt') or otomatik()), *dilim])
     if not k and kw.get('testli') and not os.path.getsize(f'{o}.theorem'):  # testi olmayan crate: derleyici boş dosya yazar
         print(f"{kw['name']}: testi yok, eklenecek kanıt yok ({time.time()-t:.0f} sn)"); os.remove(f'{o}.theorem'); return 0
     if not k:
         hepsi = list(dict.fromkeys([f'{K}/{n}.contracts' for n in STDSIRA] + [sozlesme(x) for x in b if not x.startswith(STD)] + [c]))
-        k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem'])
-    print(f"{kw['name']}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
+        k, m = kanit_adimi('typing', kw, d, b, hepsi, f'{o}.typing', [f'{o}.theorem', *dilim])
+    print(f"{kw['name']}{' (dilimli)' if dilim else ''}: {'KANITLANDI' if not k else 'kanıt DÜŞTÜ'} ({time.time()-t:.0f} sn)")
     if "step or memory limit" in str(m): print('  ipucu: işlev uzun; `R2R_BOL=4000 rust2rattle kural bol .` onu daha küçük parçalara böler')
     if k: yaz(m)
     # Her biri yüzlerce MB. Kayıtta başka bir crate'in kullandığı sözleşme kalır (onun altındakiler de bunu okur).
