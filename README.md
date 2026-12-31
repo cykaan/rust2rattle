@@ -92,10 +92,10 @@ scripts/prove.sh --close my-crate
 switches that function off in the Rattle build, with whatever calls it, and goes on. It lists everything it switched
 off, says how many functions are left, and fails if fewer than half are. Your Rust build keeps all of them.
 
-**How well does it do?** We tried 20 crates picked at random from the 2,000 most downloaded, with no edit by hand. 10 were
-proved, among them `sea-query` (33,000 lines, 83% of its functions) and seven with at most a tenth switched off. 7 were
-not, and 3 use serde, whose proof needs more memory than our test machine has.
-[docs/SAMPLE.md](docs/SAMPLE.md) has all 20. It works best on safe code. Containers and locks built on raw pointers mostly
+**How well does it do?** On most crates, not well yet. We ran it once on 20 crates picked at random from the 2,000 most
+downloaded, with no edit by hand and no fix to the tool in between: 3 were proved with their purpose intact. On an earlier 20,
+whose problems we had fixed as we saw them, it was 10, among them `sea-query` (33,000 lines, 83% of its functions).
+[docs/SAMPLE.md](docs/SAMPLE.md) has all 40, and why the rest failed. It works best on safe code. Containers and locks built on raw pointers mostly
 end up switched off, and code that calls the operating system or C stays in Rust, assumed rather than proved.
 
 To look before you port, or to choose the steps yourself, see `rust2rattle check` and `rust2rattle --help`.

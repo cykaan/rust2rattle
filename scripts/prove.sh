@@ -44,7 +44,8 @@ if [ -n "$close" ]; then
   tool=${RUST2RATTLE:-$here/../target/release/rust2rattle}
   [ -x "$tool" ] || tool=$(command -v rust2rattle) || { echo "prove.sh: --close needs rust2rattle (cargo install --path $here/..)" >&2; exit 2; }
 fi
-cache=${RUST2RATTLE_CACHE:-$HOME/.cache/rust2rattle}/$NAME
+# The checksum is in the name, so that a new package doesn't go on using what an older one left. Older ones can be deleted.
+cache=${RUST2RATTLE_CACHE:-$HOME/.cache/rust2rattle}/$NAME-${SHA:0:12}
 mkdir -p "$cache"
 if [ "$(df -Pk "$cache" | awk 'NR == 2 { print $4 }')" -lt 5000000 ]; then
   echo "prove.sh: under 5 GB free in $cache; a proof that runs out of space fails" >&2

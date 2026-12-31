@@ -566,4 +566,4 @@ proc-macro2'nin testleri değişmeden geçiyor; proc-macro2'nin bir doctest'i ö
 `rust2rattle port --auto --rattle <rattle-tr> <crate>`: kayıtta olmayan bağımlılıkları da indirip çevirir
 (`<crate>/rattle-deps`), köprü kurulamazsa kabuksuz dener. `scripts/prove.sh --close <crate>`: kanıtlayıcının takıldığı
 öğeyi Rattle derlemesinde kapatıp yeniden dener; kapananları ve payını yazar, yarıdan fazlası kapanırsa başarısız sayar.
-20 yabancı crate'teki sonuç: [SAMPLE.md](SAMPLE.md).
+40 yabancı crate'teki sonuç: [SAMPLE.md](SAMPLE.md). Araç ayarlanmadan ölçülen ikinci 20'de amacı bozulmadan kanıtlanan 3.

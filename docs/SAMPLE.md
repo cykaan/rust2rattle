@@ -37,3 +37,39 @@ macro makes aren't counted. "Proved" says that what is left has no undefined beh
 | safetensors 0.8.0 | not tried: needs serde | |
 | typetag 0.2.23 | not tried: needs serde | |
 | wezterm-input-types 0.1.0 | ported; proof not tried: needs serde | |
+
+## A second twenty, with the tool left alone
+
+On 31 December we took the next 20 crates of the same shuffled list, wrote the list and the rule down first, and ran
+`port --auto` and `prove.sh --close` once with the tool as it was (`bc8d98e`). Nothing was fixed in between, so **this is
+the number to expect for a crate that we haven't seen**:
+
+- **3 of 20 are proved with their purpose intact:** gix-features, hex-literal and unicode-ccc.
+- 2 more pass our rule (at most half switched off), but what people use them for is among the parts that are off.
+- 1 is proved itself, but a library under it isn't.
+- 14 are not proved.
+
+| Crate | Result | Off |
+| --- | --- | ---: |
+| gix-features 0.50.0 | proved, with `gix-trace`; code that calls the system is assumed | 2 of 117 |
+| hex-literal 1.1.0 | proved | 0 of 4 |
+| unicode-ccc 0.4.0 | proved | 0 of 1 |
+| munge 0.4.7 | proved in name only: its helpers are, but the `munge!` macro is off | 15 of 40 |
+| tikv-jemallocator 0.8.0 | proved in name only: the allocator itself is off | 6 of 20 |
+| graphql-parser 0.4.1 | itself proved, but `combine`, which it is built on, is mostly off | 64 of 175 |
+| rustybuzz 0.20.1 | not finished: its seven new libraries are proved, but it needs `serde_core`, too big for 8 GB of memory | |
+| fallible-iterator 0.3.0 | not finished: no answer within an hour | |
+| google-cloud-gax 1.16.0 | not finished: porting its 24 libraries took over 40 minutes | |
+| value-bag-sval2 1.14.1 | no: it only re-exports `sval`, which is mostly off | 0 of 0 |
+| cmake 0.1.58 | no: over half is off, since Rattle has no `Command` | 35 of 52 |
+| same-file 1.0.6 | no: our bug, on trait objects written without `dyn` | |
+| rustc-demangle 0.1.28 | no: our bug, an edit that broke a macro | |
+| block 0.1.6 | no: our bug, the published crate names a test crate that isn't published | |
+| cranelift-codegen-shared 0.139.1 | no: needs Rust 1.98, and we had 1.97 | |
+| dbus 0.9.12 | no: needs the C library `dbus-1`, which we didn't have | |
+| memmap2 0.9.12 | no: maps memory through the system | |
+| polling 3.12.0 | no: waits for events through the system | |
+| psm 0.1.32 | no: assembly, built by a build script | |
+| smithay-clipboard 0.7.3 | no: talks to Wayland | |
+
+If we fix those bugs, this table stays as it is.
