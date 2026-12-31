@@ -9,7 +9,8 @@ scripts/prove.sh --close <crate>
 ```
 
 on each, with no edit by hand. The first time, before `--deps` and `--close` existed, 3 of the 20 were proved. We fixed
-what we saw go wrong and ran them again, so **the tool has been tuned on this sample**: expect it to do worse on yours.
+what we saw go wrong and ran them again, so **the tool has been tuned on this sample**: expect it to do worse on yours. On 31 December
+`emath` and `maybe-owned` were run again after two more fixes.
 
 *Off* counts the functions that are switched off in the Rattle build, tests and other platforms left out. Functions that a
 macro makes aren't counted. "Proved" says that what is left has no undefined behaviour, and nothing about what is off.
@@ -21,9 +22,9 @@ macro makes aren't counted. "Proved" says that what is left has no undefined beh
 | fs_extra 1.3.0 | proved | 0 of 49 |
 | humansize 2.1.3 | proved, with `libm` | 0 of 26 |
 | nohash-hasher 0.2.0 | proved | 0 of 30 |
-| emath 0.38.1 | proved | 1 of 399 |
+| emath 0.38.1 | proved | 0 of 399 |
 | swc_visit 3.0.0 | proved | 3 of 36 |
-| maybe-owned 0.3.4 | proved | 2 of 14 |
+| maybe-owned 0.3.4 | proved; the 2 have a version for Rattle, also proved, that asks for `Clone` instead of `ToOwned<Owned = T>` | 2 of 14 |
 | sea-query 1.0.2 | proved | 256 of 1540 |
 | thread-id 5.1.0 | proved, but all it does is one call to the system, and that call is assumed | 1 of 5 |
 | wezterm-color-types 0.3.0 | itself proved (4 of 76 off), but two of the eight libraries it uses kept under half of their functions | |

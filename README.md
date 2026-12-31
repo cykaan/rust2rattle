@@ -71,7 +71,7 @@ and slower in its place.
 the `unsafe` code in the originals. [docs/RESULTS.md](docs/RESULTS.md) has every crate, how many lines changed and what
 is different. `scripts/results.py` makes it from the two sources, so you can check it.
 
-With the compiler that `prove.sh` downloads, 88 of the 103 crates of that day were proved again in one run, on a machine with 8 GB of
+With the compiler that `prove.sh` downloads, 90 of the 105 crates were proved again in one run, on a machine with 8 GB of
 memory. The other 15 need `serde_core` or `typenum`, which are too big for it; they were proved earlier on bigger
 machines.
 
