@@ -354,6 +354,7 @@ pub(crate) fn gate_clone_from(root: &Path) -> Vec<String> {
             if !text.contains("fn clone_from") {
                 continue;
             }
+            let text = crate::cikar::clone_by_clone_from(&text).unwrap_or(text);
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let mut at = CloneFroms(vec![]);
             syn::visit::Visit::visit_file(&mut at, &ast);
@@ -3092,6 +3093,57 @@ fn final_in_macros(ast: &syn::File, finals: &std::collections::HashMap<String, H
     out
 }
 
+/// `impl Iterator for X { iterator_methods!(..); }` (indexmap): makro adı → içinde çağrıldığı trait'ler.
+fn macros_in_impls(ast: &syn::File, out: &mut std::collections::HashMap<String, HashSet<String>>) {
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    for i in items {
+        let syn::Item::Impl(im) = i else { continue };
+        let Some(tr) = im.trait_.as_ref().and_then(|(_, p, _)| p.segments.last()) else { continue };
+        for x in &im.items {
+            if let syn::ImplItem::Macro(m) = x
+                && let Some(name) = m.mac.path.segments.last()
+            {
+                out.entry(name.ident.to_string()).or_default().insert(tr.ident.to_string());
+            }
+        }
+    }
+}
+
+/// O makroların kollarındaki `final` yöntemler: satırı ve adı.
+fn final_in_method_macros(
+    ast: &syn::File,
+    used: &std::collections::HashMap<String, HashSet<String>>,
+    finals: &std::collections::HashMap<String, HashSet<String>>,
+) -> Vec<(usize, String)> {
+    use proc_macro2::{Delimiter, TokenTree};
+    let mut items = vec![];
+    crate::dilim::items_deep(&ast.items, &mut items);
+    let mut out = vec![];
+    for i in items {
+        let syn::Item::Macro(m) = i else { continue };
+        let Some(traits) = m.ident.as_ref().and_then(|n| used.get(&n.to_string())) else { continue };
+        for arm in m.mac.tokens.clone() {
+            let TokenTree::Group(g) = arm else { continue };
+            if g.delimiter() != Delimiter::Brace {
+                continue;
+            }
+            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+            for w in inner.windows(2) {
+                let [TokenTree::Ident(f), TokenTree::Ident(name)] = w else { continue };
+                let tr = traits.iter().find(|t| finals.get(*t).is_some_and(|n| n.contains(&name.to_string())));
+                if f == "fn"
+                    && name != "clone_from"
+                    && let Some(tr) = tr
+                {
+                    out.push((f.span().start().line, format!("{tr}::{name}")));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Rattle'da `final` olan trait yöntemlerinin kendi yazılmış sürümleri (hashbrown'ın `Iterator::fold`'u) Rattle
 /// derlemesinde kapanır; trait'in sağladığı aynı sonucu verir (yalnız hız farkı). `clone_from` ayrı kuralda.
 pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
@@ -3130,6 +3182,10 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
     for c in &crates {
         let mut files = Vec::new();
         crate::rust_files(&c.dir.join("src"), &crate_dirs, &mut files);
+        let mut used = std::collections::HashMap::new();
+        for ast in files.iter().filter_map(|f| syn::parse_file(&fs::read_to_string(f).ok()?).ok()) {
+            macros_in_impls(&ast, &mut used);
+        }
         let mut touched = false;
         for f in files.iter().filter(|f| !crate::is_shell(&f.display().to_string())) {
             let Ok(text) = fs::read_to_string(f) else { continue };
@@ -3137,6 +3193,7 @@ pub(crate) fn gate_final_overrides(root: &Path, rattle: &Path) -> Vec<String> {
             let mut h = Hits(&finals, vec![]);
             syn::visit::Visit::visit_file(&mut h, &ast);
             h.1.extend(final_in_macros(&ast, &finals));
+            h.1.extend(final_in_method_macros(&ast, &used, &finals));
             if h.1.is_empty() {
                 continue;
             }
@@ -3178,5 +3235,14 @@ mod tek_test_testleri {
         std::fs::write(&f, "use rand::Rng;\n#[test]\nfn a() { rand::x() }\n").unwrap();
         assert_eq!(super::gate_single_tests(&f, &dev), 0);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn yontem_makrosundaki_final() {
+        let ast = syn::parse_file("macro_rules! methods {\n    ($e:expr) => {\n        fn next(&mut self) {}\n        fn collect<C>(self) -> C { $e }\n    };\n}\nimpl Iterator for X {\n    methods!(f);\n}").unwrap();
+        let mut used = std::collections::HashMap::new();
+        super::macros_in_impls(&ast, &mut used);
+        let finals = [("Iterator".to_string(), std::collections::HashSet::from(["collect".to_string()]))].into();
+        assert_eq!(super::final_in_method_macros(&ast, &used, &finals), [(4, "Iterator::collect".to_string())]);
     }
 }

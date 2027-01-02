@@ -505,7 +505,14 @@ fn rattle_errors(root: &Path, wanted: &dyn Fn(&Crate) -> bool, core: bool) -> Ve
             }
         }
     }
-    out
+    settled(out)
+}
+
+/// Bulunamayan bir tip, onunla ilgisi olmayan yerde de "type annotations needed" dedirtir (indexmap: `usize::from(a <= b)`).
+/// Öteki hatalar sürdükçe bunlar yüzünden öğe kapanmaz.
+fn settled(all: Vec<(PathBuf, usize, String)>) -> Vec<(PathBuf, usize, String)> {
+    let vague = |why: &str| why.starts_with("Rust: type annotations needed");
+    if all.iter().all(|(_, _, why)| vague(why)) { all } else { all.into_iter().filter(|(_, _, why)| !vague(why)).collect() }
 }
 
 /// Hedef satırları içeren öğelerin önüne `MARK` koyar. Döner: yeni kapanan öğe sayısı.
@@ -961,5 +968,13 @@ mod tests {
         let mut at = vec![];
         test_lines(&ast.items, &["git".to_string()], &names, &mut at);
         assert_eq!(at, [2]);
+    }
+
+    #[test]
+    fn belirsiz_tip_ancak_tek_basina_sayilir() {
+        let e = |why: &str| (PathBuf::from("a.rs"), 1, format!("Rust: {why}"));
+        let vague = e("type annotations needed for `u8`");
+        assert_eq!(settled(vec![vague.clone(), e("cannot find type `A`")]), [e("cannot find type `A`")]);
+        assert_eq!(settled(vec![vague.clone()]), [vague]);
     }
 }

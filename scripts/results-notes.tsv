@@ -24,7 +24,7 @@ http-body-util	`Default` for `BoxBody` needs `E: 'static`
 hybrid-array	147 array sizes instead of 700; uninitialised arrays are arrays of `Option`
 idna_mapping	its table is split, since the prover takes constants of at most 10,000 elements. Checked in Rust against the original on every `char`
 unicode-joining-type	its table is split, since the prover takes constants of at most 10,000 elements. Checked in Rust against the original on every `char`
-indexmap	**not the real crate**: a small `IndexMap` and `IndexSet` with the same interface, written from scratch on `HashMap`
+indexmap	no `Slice` type (its last field is unsized), so no `as_slice` or `get_range`; look up with `&"x"`, not `"x"`
 itertools	`take_while_ref`, `set_from`, `EitherOrBoth::insert_left`, `insert_right` and their four callers are off
 itoa	**a safe rewrite** with the same interface
 jpeg-decoder	runs without `rayon`

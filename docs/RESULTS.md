@@ -1,6 +1,6 @@
 # Results
 
-105 published crates have a proved build in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler). **Proved** means that Rattle's
+106 published crates have a proved build in [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler). **Proved** means that Rattle's
 checker accepted a proof that the crate has no undefined behaviour, as long as its callers are safe code. It says nothing
 about panics or right answers, and nobody outside this project has reviewed the ports.
 
@@ -12,7 +12,7 @@ those parts. This page sorts the crates by how much of `src/` changed:
 | --- | ---: |
 | [The published code](#the-published-code): no line of code added | 15 |
 | [Small edits](#small-edits): up to 2% of the lines added or gone | 31 |
-| [Parts replaced](#parts-replaced): more than that, or most of the crate is off | 59 |
+| [Parts replaced](#parts-replaced): more than that, or most of the crate is off | 60 |
 
 *Lines* are lines of code in the published `src/`, tests included. *Added* and *gone* count the lines that only one side
 has, so an edited line counts in both. *`cfg` lines* are attributes, which mostly switch code off. `scripts/results.py`
@@ -93,6 +93,7 @@ What you get here is a crate with the same interface, not a proof of the origina
 | [idna](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/idna) | 1.1.0 | 1,380 | 47 | 34 | 10 |  |
 | [unicode-ident](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/unicode-ident) | 1.0.27 | 688 | 24 | 2 | 13 |  |
 | [simd-adler32](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/simd-adler32) | 0.3.10 | 1,068 | 39 | 39 | 23 | SIMD is off |
+| [indexmap](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/indexmap) | 2.15.0 | 6,514 | 263 | 6 | 215 | no `Slice` type (its last field is unsized), so no `as_slice` or `get_range`; look up with `&"x"`, not `"x"` |
 | [shlex](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/shlex) | 2.0.1 | 367 | 16 | 4 | 4 |  |
 | [futures-channel](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/futures-channel) | 0.3.34 | 884 | 44 | 0 | 29 | the hand-made locks are a std `Mutex` |
 | [sha2](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler/sha2) | 0.11.3 | 2,191 | 120 | 17 | 20 | aliases are written out; only the software backend |
@@ -147,6 +148,5 @@ What you get here is a crate with the same interface, not a proof of the origina
 
 ## Not counted
 
-- **indexmap** is in the folder, but it is a small `IndexMap` and `IndexSet` with the same interface, written from scratch on `HashMap`.
 - **lock_api** needs the address of a `?Sized` value, and **errno** is only calls into libc. Neither compiles in Rattle.
 - **fastrand** and **cpufeatures** compile there and have no proof.

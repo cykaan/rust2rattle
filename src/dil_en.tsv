@@ -652,3 +652,13 @@ köprü kurulamadı: dosyalar geri alındı, dışa dokunan kod kabuğa taşınm
 , {} makrodan üretilenler de (sayıya girmez)	, and what {} macros make (not in the count)
 `T::from(0.5)`'teki sayının tipi (`f64`) yazıldı	the number in `T::from(0.5)` has its type (`f64`)
 `T: ToOwned<Owned = T>` yerine Rattle'da `T: Clone`	`T: Clone` instead of `T: ToOwned<Owned = T>` under Rattle
+dilimi saran boyutsuz tipi yalnız yöntem çağırmak için kuran {} yer Rattle'da doğrudan içteki dilimle	under Rattle, {} places that built an unsized slice wrapper only to call its methods use the inner slice
+dilimi saran boyutsuz tipin yöntemleri içteki dilime indirilemedi	the methods of an unsized slice wrapper couldn't be turned into ones of the inner slice
+testlerde aranan metinler `&".."` diye yazılamadı	the strings looked up in tests couldn't be written `&".."`
+{}:{} `struct {}`: son alanı boyutsuz; Rattle'da boyutsuz yapı yok	{}:{} `struct {}`: its last field is unsized, which Rattle's structs can't have
+genel aramaya metin veren {} test onu `&".."` diye yazıyor{}	{} tests that give a string to a generic lookup write it `&".."`{}
+; `String` anahtarı metinle arayan {} test Rattle'da kapalı	; {} tests that look up a `String` key by a string are off under Rattle
+ham adresle yapılan {} çoklu ödünç ve {} süzerek çıkarma Rattle'da güvenli kodla	{} borrows of several items and {} extract-if loops that use raw pointers are safe code under Rattle
+çoklu ödünç ve süzerek çıkarma güvenli koda çevrilemedi	borrows of several items and extract-if couldn't be made safe code
+ham adres üreten {} test kanıtlı hedefte kapalı	{} tests that make a raw address are off in the proved target
+ham adres üreten testler kapatılamadı	tests that make a raw address couldn't be turned off

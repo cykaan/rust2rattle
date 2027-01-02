@@ -166,6 +166,7 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::pinmakro::run(&root));
     gated.extend(crate::ucucu::run(&root));
     gated.extend(crate::izdusum::run(&root));
+    gated.extend(crate::zarf::run(&root));
     gated.extend(crate::igne::run(&root));
     gated.extend(crate::vektorsuz::run(&root));
     gated.extend(crate::kapali::before_shelling(&root));
@@ -204,6 +205,9 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
         }
     }
     gated.extend(closed);
+    if crate::kismi::on() {
+        gated.extend(crate::zarf::close(&root));
+    }
     // Kapanan impl'i crate'in kendisi kullanıyorsa (`*other == *self`) sonraki kuralların bütün denemeleri düşer:
     // önce karşılaştırmalar.
     gated.extend(crate::kiyas::run(&root));
@@ -230,6 +234,9 @@ pub(crate) fn run(root: &Path, rattle: &Path, available: &HashSet<String>, thin:
     gated.extend(crate::muhur::run(&root));
     gated.extend(crate::tampon::run(&root));
     gated.extend(crate::dongu::run(&root));
+    gated.extend(crate::cikar::run(&root));
+    gated.extend(crate::cikar::address_tests(&root));
+    gated.extend(crate::arama::run(&root));
     gated.extend(crate::sabit::run(&root));
     gated.extend(crate::sabit::materialize_trait_defaults(&root));
     gated.extend(crate::sabit::trait_consts_to_fns(&root));

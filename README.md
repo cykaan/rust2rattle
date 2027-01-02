@@ -56,7 +56,7 @@ With `<` it would be fine, and Rattle would still say no: a raw pointer needs a 
 
 ## What has been proved
 
-105 crates from crates.io have a proved build in
+106 crates from crates.io have a proved build in
 [rattle-tr/kutuphaneler](https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler). For more than half of them
 that is **not the code you use today**: where the original relies on `unsafe`, the Rattle build often has something safer
 and slower in its place.
@@ -65,13 +65,13 @@ and slower in its place.
 | --- | ---: | --- |
 | The published code, no line added | 15 | `regex-syntax`, `png`, `rustc-hash`, `strsim`, `clap` |
 | Small edits, up to 2% of the lines | 31 | `aho-corasick`, `itertools`, `quick-xml`, `log`, `base64` |
-| Parts replaced | 59 | `bytes`, `serde`, `hashbrown`, `syn`, `once_cell` |
+| Parts replaced | 60 | `bytes`, `serde`, `hashbrown`, `syn`, `once_cell` |
 
 `bytes`, for one, is an `Arc<Vec<u8>>` and a range there, and hashbrown's table is a `Vec`. Their proofs say nothing about
 the `unsafe` code in the originals. [docs/RESULTS.md](docs/RESULTS.md) has every crate, how many lines changed and what
 is different. `scripts/results.py` makes it from the two sources, so you can check it.
 
-With the compiler that `prove.sh` downloads, 90 of the 105 crates were proved again in one run, on a machine with 8 GB of
+With the compiler that `prove.sh` downloads, 90 of the 105 crates there at the time were proved again in one run, on a machine with 8 GB of
 memory. The other 15 need `serde_core` or `typenum`, which are too big for it; they were proved earlier on bigger
 machines.
 

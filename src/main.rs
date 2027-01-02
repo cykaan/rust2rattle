@@ -25,6 +25,7 @@ mod dil;
 
 mod acici;
 mod aile;
+mod arama;
 mod atomik;
 mod ayikla;
 mod ayrik;
@@ -38,6 +39,7 @@ mod birkez;
 mod bol;
 mod bosyer;
 mod boylu;
+mod cikar;
 mod cyuz;
 mod denetimli;
 mod deyim;
@@ -108,6 +110,7 @@ mod yazici;
 mod yer;
 mod yerel;
 mod yuva;
+mod zarf;
 
 /// Ne yapılacak: rapor, kabuklama ya da inceltme (`--hedef` ile rust-analyzer'ın hedefi).
 enum Mode {
@@ -314,6 +317,8 @@ fn main() {
         let lines = match args.get(1).map_or("", |s| s.as_str()) {
             "kiyas" => kiyas::run(&root),
             "baslik" => baslik::run(&root),
+            "cikar" => cikar::run(&root),
+            "arama" => arama::run(&root),
             "beklenen" => beklenen::run(&root),
             "imza" => imza::run(&root),
             "yazici" => yazici::run(&root),
@@ -341,6 +346,7 @@ fn main() {
             "dongu" => dongu::run(&root),
             "pinmakro" => pinmakro::run(&root),
             "esanli" => esanli::run(&root),
+            "zarf" => zarf::run(&root),
             "izdusum" => izdusum::run(&root),
             "son" => son::run(&root),
             "karma" => karma::run(&root),

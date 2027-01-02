@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 LIBS = os.path.join(sys.argv[1], 'kutuphaneler')
 SITE = 'https://github.com/cykaan/rattle-tr/tree/main/kutuphaneler'
 RENAMED = {'regex-lite': ('regex-lite', '0.1.9')}
-NOT_THE_CRATE = {'indexmap'}
+NOT_THE_CRATE = set()
 PARTIAL = {'winnow', 'unicode-bidi'}  # most of the crate is switched off, whatever the numbers say
 FEW = 2.0  # percent
 
@@ -108,7 +108,6 @@ What you get here is a crate with the same interface, not a proof of the origina
 
 ## Not counted
 
-- **indexmap** is in the folder, but it is {notes.pop('indexmap').split(': ', 1)[1]}.
 - **lock_api** needs the address of a `?Sized` value, and **errno** is only calls into libc. Neither compiles in Rattle.
 - **fastrand** and **cpufeatures** compile there and have no proof.
 """

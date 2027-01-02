@@ -174,6 +174,16 @@ rewrites `self` through raw memory (itertools' `insert_left`) stays out of the p
 code stays. The safe table also compiles as Rust, so hashbrown's own tests run on it. hashbrown is proved this way, which
 says nothing of the original table's `unsafe` code.
 
+`indexmap` is the published crate, ported by these rules with `port --kismi`:
+
+- `kural zarf`: `Slice` wraps `[Bucket<K, V>]` in an unsized struct, which Rattle doesn't have. Calls that the crate makes
+  through it go to the element type instead; the `Slice` API itself is off.
+- `kural cikar`: `get_disjoint_mut` splits the slice in order and `extract_if` takes the tail out with `split_off`, both
+  without raw pointers. 800,000 random operations gave the same results as the original.
+- `kural arama`: tests write `map.get(&"x")`, since a type parameter can't be `str`.
+- A `clone` written with `clone_from` keeps calling the crate's own version. Rattle's default `clone_from` calls `clone`,
+  so without this rule the two would call each other until the stack ran out.
+
 `scripts/kayit-dene.sh <rattle-tr> <list> <out>` ports every crate in a list (`scripts/kayit-listesi.txt`) and runs
 `bazel test //...` in real Rattle, then writes a summary (`ozet.txt`) and the first errors with locations
 (`hatalar.txt`). Rust checks don't see everything Rattle rejects, so a crate goes into the rattle-tr registry only

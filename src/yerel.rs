@@ -1479,12 +1479,34 @@ fn quick_overrides(text: &str) -> Vec<Edit> {
             }
         }
     }
-    if !text.contains("Iterator for") {
+    /// Gövdesi yalnız trait yöntemleri olan makro (`impl Iterator for X { iterator_methods!(f); }`, indexmap): kolunda
+    /// `next` yazan `Iterator`'ın, `next_back` yazan `DoubleEndedIterator`'ın yöntemlerini veriyor.
+    fn method_macros(ts: TokenStream, out: &mut Vec<Edit>) {
+        let v: Vec<T> = ts.into_iter().collect();
+        for w in v.windows(4) {
+            let [T::Ident(m), T::Punct(_), T::Ident(_), T::Group(arms)] = w else { continue };
+            if m != "macro_rules" {
+                continue;
+            }
+            for arm in arms.stream() {
+                let T::Group(g) = arm else { continue };
+                let inner: Vec<T> = g.stream().into_iter().collect();
+                let has = |n: &str| inner.windows(2).any(|w| matches!(w, [T::Ident(f), T::Ident(m)] if f == "fn" && m == n));
+                let whole = g.delimiter() == Delimiter::Brace && !inner.iter().any(|t| matches!(t, T::Ident(i) if i == "impl"));
+                let of = [("next", "Iterator"), ("next_back", "DoubleEndedIterator")];
+                for (_, tr) in of.iter().filter(|(n, _)| whole && has(n)) {
+                    body(g.stream(), names(tr).unwrap(), out);
+                }
+            }
+        }
+    }
+    if !text.contains("Iterator for") && !text.contains("macro_rules!") {
         return vec![];
     }
     let Ok(ts) = text.parse::<TokenStream>() else { return vec![] };
     let mut out = vec![];
-    walk(ts, &mut out);
+    walk(ts.clone(), &mut out);
+    method_macros(ts, &mut out);
     // Yeniden çalıştırmada zaten kapalı olana dokunma.
     out.retain(|(r, new): &Edit| !text[..r.start].trim_end().ends_with(new.trim_end()));
     out
@@ -2198,6 +2220,11 @@ mod tests {
         let t = done(
             quick_overrides,
             "impl<T> Iterator for A<T> { type Item = u8; fn next(&mut self) {} #[inline] fn count(self) -> usize { fn nth() {} 1 } } impl Iterator for B { m! { fn last(self: Self); fn next(self); } } impl X { fn count() {} } macro_rules! k { () => { impl DoubleEndedIterator for C { fn nth_back() {} } } }",
+        );
+        assert_eq!(t.matches("r2r_kanit").count(), 3, "{t}");
+        let t = done(
+            quick_overrides,
+            "macro_rules! m { ($f:expr) => { fn next(&mut self) {} fn count(self) {} fn nth(&mut self) {} }; } macro_rules! d { () => { fn next_back() {} fn nth_back() {} fn nth() {} }; }",
         );
         assert_eq!(t.matches("r2r_kanit").count(), 3, "{t}");
         let t = done(

@@ -565,6 +565,10 @@ pub(crate) fn off_in_rattle(attrs: &[syn::Attribute]) -> bool {
 /// ve projede yoksa neden (ör. `Vec::from_path_lossy`: bir kütüphanenin `Vec`'e eklediği fonksiyon).
 pub(crate) fn unknown_assoc(segs: &[String], library: &HashSet<String>, own: &HashSet<String>, external: &HashSet<String>) -> Option<String> {
     let [.., ty, f] = segs else { return None };
+    // Adlar başta bir kez toplanır; kuralların sonradan yazdığı işlevler bizimdir.
+    if f.starts_with("r2r") {
+        return None;
+    }
     let std_ty = ty.starts_with(|c: char| c.is_uppercase())
         || ["f32", "f64", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "str", "char", "mem", "ptr", "cmp", "iter", "array"].contains(&ty.as_str());
     (std_ty && !external.contains(&segs[0]) && !library.is_empty() && !library.contains(f) && !own.contains(f) && f.starts_with(|c: char| c.is_lowercase()))

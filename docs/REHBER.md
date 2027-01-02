@@ -322,6 +322,18 @@ yerler `SWAPS`'ta sayılıdır ve her birini içeren öğenin ikizi yazılır. S
 Kanıt güvenli tablo içindir, özgün `unsafe` tablo için bir şey söylemez. Güvenli tablo düz Rust'ta da derlenir:
 `cargo test --features rattle` crate'in kendi testlerini onun üstünde koşturur.
 
+**Boyutsuz sarmalayıcı (`src/zarf.rs`, `kural zarf`).** `struct Slice<K, V> { entries: [Bucket<K, V>] }` (indexmap): Rattle'da
+son alanı boyutsuz yapı yok. Crate'in kendi içinde bu tip üzerinden yaptığı çağrılar ikizde eleman tipinin yöntemlerine gider;
+tipin dışarıya açık arayüzü `--kismi` ile kapanır.
+
+**Ham adressiz iki iş (`src/cikar.rs`, `kural cikar`).** `p.add(i)` ile birkaç elemanı birden ödünç veren işlev dilimi sırayla böler
+(`r2r_pick`); `set_len` ile kuyruğu gezen `ExtractCore`, kuyruğu `split_off` ile ayırır. Yapı adım adım tanınmazsa dokunulmaz.
+Aynı dosyada: `clone`'u `clone_from` ile yazılmış tipte `clone_from` tipin kendi yöntemi olur, yoksa trait'in varsayılanıyla
+birbirlerini sonsuza dek çağırırlar. Ham adres üreten testler yalnız kanıtlı hedefte kapanır.
+
+**Metinle arama (`src/arama.rs`, `kural arama`).** Genel parametre `str` olamadığından testlerde `map.get("x")`, `map.get(&"x")` yazılır.
+Anahtarı `String` olan haritada bu derlenmez; o test Rattle'da kapanır.
+
 **Uzun işlevler (`src/bol.rs`).** Kanıt aracının tek işlev için adım ve bellek sınırı var. Dönüştürücü 12.000 parçayı (token)
 aşan işlevi kendisi böler, her parça yerinde çağrılan kapanış olur ve ayrı kanıtlanır (`build_map-closure-23`); özgün projeye
 dokunulmaz. Önce büyük döngü ve koşullar, yetmezse ardışık küçük deyimler ayrılır; `return`, `?`, `break`, `continue`
